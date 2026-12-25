@@ -127,7 +127,7 @@ export class MarketplaceService {
         `SELECT id,inquiry_id,specialist_id,sender_user_id,body,created_at,message_seq::text AS message_seq
          FROM inquiry_messages WHERE inquiry_id=$1 AND specialist_id=$2
            AND ($3::bigint IS NULL OR message_seq<$3::bigint)
-         ORDER BY message_seq DESC LIMIT $4`,[inquiryId,specialistId,seq,limit+1]);
+         ORDER BY inquiry_messages.message_seq DESC LIMIT $4`,[inquiryId,specialistId,seq,limit+1]);
       const page=rows.slice(0,limit);
       const last=page[page.length-1];
       const nextCursor=rows.length>limit&&last?seqCursor(scope,last.message_seq):null;
