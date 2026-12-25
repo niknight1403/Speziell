@@ -15,8 +15,9 @@ function required(name: string, minLength = 1): string {
 }
 
 const secret = required('AUTH_SECRET', 32);
-const publicUrl = process.env.PUBLIC_URL ?? 'http://localhost:3000';
-const { db } = createDb(required('DATABASE_URL'));
+const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
+const publicUrl = process.env.PUBLIC_URL || (domain ? `https://${domain}` : 'http://localhost:3000');
+const { db, pool } = createDb(required('DATABASE_URL'));
 const getAuthUser = createGetAuthUser(db, secret);
 const app = Fastify({ logger: true });
 
@@ -38,4 +39,11 @@ await app.register(speziellRoutes, {
   intakeUrl: process.env.INTAKE_URL ?? `${publicUrl}/anfrage`,
   webhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
 });
+// Beim Deployment laufende Anfragen zu Ende führen, dann die Verbindungen schließen.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    void app.close().then(() => pool.end()).then(() => process.exit(0), () => process.exit(1));
+  });
+}
+
 await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });

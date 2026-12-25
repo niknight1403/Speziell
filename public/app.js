@@ -110,7 +110,10 @@ async function showHome() {
   const { items } = await api('GET', '/inquiries?limit=100');
   if (!items.length) list.append(el('p', { textContent: 'Noch keine Anfragen.' }));
   for (const item of items) {
-    list.append(button(STATUS[item.status] + ' · ' + item.id.slice(0, 8), () => showInquiry(item.id, me)));
+    list.append(el('button', { type: 'button', className: 'row', onclick: () => run(() => showInquiry(item.id, me)) },
+      el('strong', { textContent: item.niche }),
+      el('small', { textContent: new Date(item.updated_at).toLocaleDateString('de-DE') + ' · Nr. ' + item.id.slice(0, 8) }),
+      el('span', { textContent: STATUS[item.status] })));
   }
   view.replaceChildren(...parts, list);
 }

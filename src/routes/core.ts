@@ -34,11 +34,14 @@ export interface CoreRouteOptions { db: DbExecutor; secret: string }
 export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: FastifyInstance, { db, secret }) => {
   const getAuthUser = createGetAuthUser(db, secret);
   const allowAuth = createRateLimiter(10, 60_000);
+  // Hinter dem Railway-Proxy ist request.ip für alle gleich; die echte Adresse steht in X-Real-IP.
+  const clientIp = (request: { ip: string; headers: Record<string, unknown> }) =>
+    (process.env.RAILWAY_ENVIRONMENT_ID && String(request.headers['x-real-ip'] ?? '')) || request.ip;
 
   app.post('/auth/register', async (request, reply) => {
     const body = Register.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
-    if (!allowAuth(`register:${request.ip}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+    if (!allowAuth(`register:${clientIp(request)}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
     const { rows } = await db.query<{ id: string }>(
       'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
       [body.data.email, await hashPassword(body.data.password), body.data.role]);
@@ -49,7 +52,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   app.post('/auth/login', async (request, reply) => {
     const body = Login.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
-    if (!allowAuth(`login:${request.ip}:${body.data.email}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+    if (!allowAuth(`login:${clientIp(request)}:${body.data.email}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
     const { rows } = await db.query<{ id: string; password_hash: string }>(
       'SELECT id, password_hash FROM users WHERE email = $1', [body.data.email]);
     if (!rows[0] || !(await verifyPassword(body.data.password, rows[0].password_hash))) {

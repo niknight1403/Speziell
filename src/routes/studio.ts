@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { DbExecutor } from '../billing/entitlementService.js';
@@ -6,6 +5,7 @@ import type { Actor } from '../marketplace/marketplaceService.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { ShowcaseError } from '../showcase/showcaseService.js';
 import { StudioService } from '../studio/studioService.js';
+import { staticFile } from './staticFile.js';
 
 export interface StudioRouteOptions {
   db: DbExecutor;
@@ -73,9 +73,8 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
       .send(file.data);
   }));
 
-  const page = (url: string, name: string, type: string) => app.get(url, (_request, reply) => guard(reply, async () =>
-    reply.type(type).header('content-security-policy', PAGE_CSP).header('x-content-type-options', 'nosniff')
-      .send(await readFile(`public/studio/${name}`, 'utf8'))));
+  const page = (url: string, name: string, type: string) =>
+    staticFile(app, url, `public/studio/${name}`, type, { 'content-security-policy': PAGE_CSP });
   page('/studio', 'index.html', 'text/html; charset=utf-8');
   page('/studio/app.js', 'app.js', 'text/javascript; charset=utf-8');
   page('/studio/style.css', 'style.css', 'text/css; charset=utf-8');
