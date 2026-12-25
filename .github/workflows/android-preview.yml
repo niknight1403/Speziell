@@ -36,8 +36,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libpulse0
-          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" | tee android-out/emulator-libraries.txt
-          ! grep -F 'not found' android-out/emulator-libraries.txt
+          # The SDK launcher loads its bundled Qt/Android emulator libraries itself.
+          "$ANDROID_HOME/emulator/emulator" -version | tee android-out/emulator-version.txt
+          "$ANDROID_HOME/emulator/emulator" -accel-check | tee android-out/emulator-accel.txt
           sudo chmod 666 /dev/kvm
       - name: Real Android guest test
         run: |
@@ -46,8 +47,17 @@ jobs:
           emu="$sdk/emulator/emulator"
           "$emu" -version
           "$emu" -accel-check
-          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6'
-          "$emu" -list-avds | grep -Fx SpeziellTest
+          export ANDROID_USER_HOME="$RUNNER_TEMP/speziell-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdm="$sdk/cmdline-tools/latest/bin/avdmanager"
+          echo no | "$avdm" create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6' --path "$ANDROID_AVD_HOME/SpeziellTest.avd"
+          "$avdm" list avd | tee android-out/avd-manager.txt
+          "$emu" -list-avds 2>&1 | tee android-out/avd-emulator.txt
+          ls -la "$ANDROID_AVD_HOME"
+          test -s "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini"
+          test -s "$ANDROID_AVD_HOME/SpeziellTest.ini"
+          grep -Fx SpeziellTest android-out/avd-emulator.txt || { echo 'AVD not visible to emulator'; exit 1; }
           "$sdk/platform-tools/adb" start-server
           "$emu" -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -verbose > android-out/emulator.log 2>&1 &
           emu_pid=$!
