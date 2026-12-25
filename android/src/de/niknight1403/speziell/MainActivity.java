@@ -87,11 +87,11 @@ public final class MainActivity extends Activity {
                 if(OriginPolicy.allowed(value)||"blob".equals(scheme)||"data".equals(scheme))return null;
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon) { if(OriginPolicy.allowed(url)){lastPage=url;failed=false;failure.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);progress.setVisibility(View.VISIBLE);} else {w.stopLoading();showFailure();} }
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon) { if(OriginPolicy.allowed(url)){lastPage=url;failed=false;failure.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);progress.setVisibility(View.VISIBLE);} else {android.util.Log.w("SpeziellWeb","Rejected main-frame origin");w.stopLoading();showFailure();} }
             @Override public void onPageFinished(WebView w,String url) { progress.setVisibility(View.GONE); }
-            @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError error) { if(req.isForMainFrame())showFailure(); }
-            @Override public void onReceivedHttpError(WebView w,WebResourceRequest req,WebResourceResponse error) { if(req.isForMainFrame())showFailure(); }
-            @Override public void onReceivedSslError(WebView w,SslErrorHandler handler,SslError error) {handler.cancel();showFailure();}
+            @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError error) { if(req.isForMainFrame()){android.util.Log.w("SpeziellWeb","Main-frame WebView error code: "+error.getErrorCode());showFailure();} }
+            @Override public void onReceivedHttpError(WebView w,WebResourceRequest req,WebResourceResponse error) { if(req.isForMainFrame()){android.util.Log.w("SpeziellWeb","Main-frame HTTP status: "+error.getStatusCode());showFailure();} }
+            @Override public void onReceivedSslError(WebView w,SslErrorHandler handler,SslError error) {handler.cancel();android.util.Log.w("SpeziellWeb","TLS error code: "+error.getPrimaryError());showFailure();}
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView w,int value){progress.setProgress(value);if(value==100)progress.setVisibility(View.GONE);}

@@ -97,6 +97,9 @@ jobs:
             android-out/offline-launch.txt
             android-out/crash.txt
             android-out/install.txt
+            android-out/online-network.txt
+            android-out/host-health.txt
+            android-out/guest-dns.txt
           if-no-files-found: error
           retention-days: 7
   publish:
