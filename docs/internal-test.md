@@ -90,3 +90,6 @@ Nachfolgende Sprints können dieselben geschützten Testhelfer erweitern.
 Bei gewaltsam beendetem manuellem Test vor Cleanup bleibt ggf. ausschließlich
 das markierte dedizierte Wegwerf-Schema zurück; nicht gegen eine vorhandene
 Datenbank erneut laufen und keine beliebigen Schemas entfernen.
+
+## S29 zusätzlicher Restore-Drill
+Der vollständige interne Test verwendet jetzt die Docker-Hülle und zwei getrennte frische PostgreSQL-Datenbanken. Der direkte Node-Test erwartet zusätzlich die von der Hülle erzeugten lokalen Ziel- und Container-Identitäten; ohne diese bricht er vor Quellwrites ab. Siehe [Backup-/Restore-Nachweis](backup-restore-drill.md). Es wird kein Archiv veröffentlicht.

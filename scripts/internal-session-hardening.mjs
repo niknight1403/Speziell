@@ -156,6 +156,8 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     const final=(await db.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM pilot_candidates) AS candidates")).rows[0];
     check(JSON.stringify(baseline)===JSON.stringify(final),'S27_UNEXPECTED_MARKETPLACE_OR_ACCOUNT_MUTATION');
     console.log('PASS S27 exact 500+5 bounded real PG expiry cleanup, valid revocation preserved, other session active, no account/pilot/credit/public gate mutations.');
+    // Runtime-only synthetic proof handed to the immediately following isolated backup drill.
+    return {revokedToken:first,validToken:second};
   }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S27_'+phase+'_'+code);}
   finally{if(sibling)await sibling.stop();}
 }
