@@ -12,7 +12,13 @@ export class FeatureError extends Error {
 }
 
 interface Thread { inquiry_status: string; customer_id: string; owner_user_id: string; match_status: string; unlocked?: boolean; contact_granted?: boolean; contact_name?: string; contact_email?: string; contact_phone?: string }
-interface Message { id: string; inquiry_id: string; specialist_id: string; sender_user_id: string; body: string; created_at: string }
+interface Message { id: string; inquiry_id: string; specialist_id: string; sender_user_id: string; body: string; created_at: string; message_seq?:string }
+type ParticipantRole='CUSTOMER'|'SPECIALIST';
+const seqCursor=(scope:string,seq:string)=>Buffer.from(JSON.stringify([scope,seq])).toString('base64url');
+function decodeSeqCursor(cursor:string,scope:string):string{
+  try{const data:unknown=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'));if(Array.isArray(data)&&data.length===2&&data[0]===scope&&typeof data[1]==='string'&&/^[1-9][0-9]{0,18}$/.test(data[1])&&BigInt(data[1])<=9223372036854775807n)return data[1];}catch{}
+  throw new FeatureError('BAD_CURSOR');
+}
 
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?[+-]\d{2}(:\d{2})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,50 +97,115 @@ export class MarketplaceService {
     });
   }
 
-  /** Sprint 14: Nachrichten je Anfrage und Betrieb. */
-  async listMessages(inquiryId: string, specialistId: string, actor: Actor) {
-    return inTransaction(this.db, async db=>{
-    const thread = await this.loadThread(inquiryId, specialistId,db,true);
-    if (actor.role !== 'ADMIN' && actor.userId !== thread.customer_id && actor.userId !== thread.owner_user_id) {
-      throw new FeatureError('NOT_FOUND');
-    }
-    const { rows } = await db.query<Message>(
-      `SELECT id, inquiry_id, specialist_id, sender_user_id, body, created_at
-       FROM inquiry_messages
-       WHERE inquiry_id = $1 AND specialist_id = $2
-       ORDER BY created_at DESC, id DESC
-       LIMIT 200`,
-      [inquiryId, specialistId],
-    );
-    return { messages: rows.reverse().map(row=>({...row,body:this.sharedContact(thread)?row.body:maskKnownContacts(row.body,[thread.contact_name,thread.contact_email,thread.contact_phone])})) };
+  private participant(thread:Thread,actor:Actor):ParticipantRole|null{
+    if(actor.role==='CUSTOMER'&&actor.userId===thread.customer_id)return 'CUSTOMER';
+    if(actor.role==='SPECIALIST'&&actor.userId===thread.owner_user_id)return 'SPECIALIST';
+    return null;
+  }
+
+  private async readState(db:DbExecutor,inquiryId:string,specialistId:string,role:ParticipantRole,userId:string){
+    const {rows}=await db.query<{unread_count: string;last_read_message_id:string|null}>(
+      `SELECT (SELECT count(*)::text FROM inquiry_messages msg
+        WHERE msg.inquiry_id=$1 AND msg.specialist_id=$2 AND msg.sender_user_id<>$4
+          AND msg.message_seq>COALESCE(r.last_read_seq,0)) AS unread_count,
+        (SELECT id FROM inquiry_messages x WHERE x.message_seq=r.last_read_seq) AS last_read_message_id
+       FROM (SELECT 1) v LEFT JOIN inquiry_message_read_markers r
+         ON r.inquiry_id=$1 AND r.specialist_id=$2 AND r.reader_role=$3`,
+      [inquiryId,specialistId,role,userId]);
+    return {unreadCount:Number(rows[0]?.unread_count??0),lastReadMessageId:rows[0]?.last_read_message_id??null};
+  }
+
+  /** Stable sequence cursor scoped to one thread. Latest page first, older pages chronological. */
+  async listMessages(inquiryId:string,specialistId:string,actor:Actor,limit=200,cursor?:string){
+    const scope=inquiryId+':'+specialistId;
+    const seq=cursor?decodeSeqCursor(cursor,scope):null;
+    return inTransaction(this.db,async db=>{
+      const thread=await this.loadThread(inquiryId,specialistId,db,true);
+      const role=this.participant(thread,actor);
+      if(!role&&actor.role!=='ADMIN')throw new FeatureError('NOT_FOUND');
+      const {rows}=await db.query<Message & {message_seq:string}>(
+        `SELECT id,inquiry_id,specialist_id,sender_user_id,body,created_at,message_seq::text AS message_seq
+         FROM inquiry_messages WHERE inquiry_id=$1 AND specialist_id=$2
+           AND ($3::bigint IS NULL OR message_seq<$3::bigint)
+         ORDER BY inquiry_messages.message_seq DESC LIMIT $4`,[inquiryId,specialistId,seq,limit+1]);
+      const page=rows.slice(0,limit);
+      const last=page[page.length-1];
+      const nextCursor=rows.length>limit&&last?seqCursor(scope,last.message_seq):null;
+      const read=role?await this.readState(db,inquiryId,specialistId,role,actor.userId):{unreadCount:null,lastReadMessageId:null};
+      return {messages:page.reverse().map(({message_seq,...row})=>({...row,mine:row.sender_user_id===actor.userId,
+        body:this.sharedContact(thread)?row.body:maskKnownContacts(row.body,[thread.contact_name,thread.contact_email,thread.contact_phone])})),nextCursor,...read};
     });
   }
 
-  /** Sprint 14: clientMessageId macht Wiederholungen nach Netzfehlern gefahrlos. */
-  async sendMessage(inquiryId: string, specialistId: string, actor: Actor, body: string, clientMessageId: string) {
-    return inTransaction(this.db, async db=>{
-    const thread = await this.loadThread(inquiryId, specialistId,db,true);
-    if (actor.userId !== thread.customer_id && actor.userId !== thread.owner_user_id) {
-      throw new FeatureError(actor.role === 'ADMIN' ? 'FORBIDDEN' : 'NOT_FOUND');
-    }
-    if (thread.inquiry_status === 'CANCELED' || thread.match_status === 'DECLINED') {
-      throw new FeatureError('NOT_ALLOWED_NOW');
-    }
-    // Kontaktdaten erst nach Freischaltung oder Buchung dieses Betriebs.
-    const text = this.sharedContact(thread) ? body : maskKnownContacts(body,[thread.contact_name,thread.contact_email,thread.contact_phone]);
-    const { rows } = await db.query<Message>(
-      `INSERT INTO inquiry_messages (inquiry_id, specialist_id, sender_user_id, body, client_message_id)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (sender_user_id, client_message_id)
-       DO UPDATE SET client_message_id = EXCLUDED.client_message_id
-       RETURNING id, inquiry_id, specialist_id, sender_user_id, body, created_at`,
-      [inquiryId, specialistId, actor.userId, text, clientMessageId],
-    );
-    const message = rows[0];
-    if (!message || message.inquiry_id !== inquiryId || message.specialist_id !== specialistId || message.body !== text) {
-      throw new FeatureError('DUPLICATE_MESSAGE_ID');
-    }
-    return message;
+  /** Only the actual participants can explicitly advance their own visible boundary. */
+  async markRead(inquiryId:string,specialistId:string,actor:Actor,messageId:string){
+    if(actor.role==='ADMIN')throw new FeatureError('FORBIDDEN');
+    return inTransaction(this.db,async db=>{
+      const thread=await this.loadThread(inquiryId,specialistId,db,true);
+      const role=this.participant(thread,actor);
+      if(!role)throw new FeatureError('NOT_FOUND');
+      const {rows}=await db.query<{message_seq:string}>(
+        'SELECT message_seq::text AS message_seq FROM inquiry_messages WHERE inquiry_id=$1 AND specialist_id=$2 AND id=$3',
+        [inquiryId,specialistId,messageId]);
+      if(!rows[0])throw new FeatureError('NOT_FOUND');
+      await db.query(`INSERT INTO inquiry_message_read_markers (inquiry_id,specialist_id,reader_role,last_read_seq)
+        VALUES ($1,$2,$3,$4::bigint)
+        ON CONFLICT (inquiry_id,specialist_id,reader_role) DO UPDATE SET last_read_seq=EXCLUDED.last_read_seq,updated_at=NOW()
+        WHERE inquiry_message_read_markers.last_read_seq<EXCLUDED.last_read_seq`,[inquiryId,specialistId,role,rows[0].message_seq]);
+      return this.readState(db,inquiryId,specialistId,role,actor.userId);
+    });
+  }
+
+  /** Participant-only inbox: metadata, never a body or contact preview. */
+  async inbox(actor:Actor,limit:number,cursor?:string){
+    if(actor.role==='ADMIN')throw new FeatureError('FORBIDDEN');
+    const scope='inbox:'+actor.role+':'+actor.userId;
+    const seq=cursor?decodeSeqCursor(cursor,scope):null;
+    const {rows}=await this.db.query<{inquiry_id:string;specialist_id:string;niche:string;company_name:string;inquiry_status:string;
+      match_status:string;last_message_at:string;last_seq:string;unread_count:string}>(
+      `SELECT i.id AS inquiry_id,m.specialist_id,n.name_de AS niche,sp.company_name,
+         i.status AS inquiry_status,m.status AS match_status,last.created_at AS last_message_at,last.message_seq::text AS last_seq,
+         (SELECT count(*)::text FROM inquiry_messages x WHERE x.inquiry_id=i.id AND x.specialist_id=m.specialist_id
+          AND x.sender_user_id<>$1 AND x.message_seq>COALESCE(r.last_read_seq,0)) AS unread_count
+       FROM inquiry_matches m JOIN inquiries i ON i.id=m.inquiry_id JOIN niches n ON n.id=i.niche_id
+       JOIN specialist_profiles sp ON sp.id=m.specialist_id
+       JOIN LATERAL (SELECT message_seq,created_at FROM inquiry_messages WHERE inquiry_id=i.id AND specialist_id=m.specialist_id
+         ORDER BY message_seq DESC LIMIT 1) last ON TRUE
+       LEFT JOIN inquiry_message_read_markers r ON r.inquiry_id=i.id AND r.specialist_id=m.specialist_id AND r.reader_role=$2
+       WHERE (($2='CUSTOMER' AND i.customer_id=$1) OR ($2='SPECIALIST' AND sp.user_id=$1))
+         AND ($3::bigint IS NULL OR last.message_seq<$3::bigint)
+       ORDER BY last.message_seq DESC LIMIT $4`,[actor.userId,actor.role,seq,limit+1]);
+    const page=rows.slice(0,limit),last=page[page.length-1];
+    return {items:page.map(({last_seq,unread_count,...row})=>({...row,unreadCount:Number(unread_count)})),
+      nextCursor:rows.length>limit&&last?seqCursor(scope,last.last_seq):null};
+  }
+
+  /** Serialize sequence allocation for a thread; replay cannot create another message. */
+  async sendMessage(inquiryId:string,specialistId:string,actor:Actor,body:string,clientMessageId:string){
+    return inTransaction(this.db,async db=>{
+      const thread=await this.loadThread(inquiryId,specialistId,db,true);
+      if(!this.participant(thread,actor))throw new FeatureError(actor.role==='ADMIN'?'FORBIDDEN':'NOT_FOUND');
+      if(thread.inquiry_status==='CANCELED'||thread.match_status==='DECLINED')throw new FeatureError('NOT_ALLOWED_NOW');
+      // Serialize same-thread writes under the inquiry share lock; nextval is
+      // allocated only after acquiring this lock, hence order follows commits.
+      if(this.db.transaction)await db.query('SELECT id FROM inquiry_matches WHERE inquiry_id=$1 AND specialist_id=$2 FOR UPDATE',[inquiryId,specialistId]);
+      const redact=(value:string)=>maskKnownContacts(value,[thread.contact_name,thread.contact_email,thread.contact_phone]);
+      const shared=this.sharedContact(thread),text=shared?body:redact(body);
+      const {rows}=await db.query<Message>(
+        `INSERT INTO inquiry_messages (inquiry_id,specialist_id,sender_user_id,body,client_message_id,created_at)
+         VALUES ($1,$2,$3,$4,$5,clock_timestamp())
+         ON CONFLICT (sender_user_id,client_message_id) DO NOTHING
+         RETURNING id,inquiry_id,specialist_id,sender_user_id,body,created_at`,[inquiryId,specialistId,actor.userId,text,clientMessageId]);
+      let message=rows[0];
+      if(!message){
+        const found=await db.query<Message>(
+          'SELECT id,inquiry_id,specialist_id,sender_user_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1 AND client_message_id=$2',
+          [actor.userId,clientMessageId]);
+        message=found.rows[0];
+      }
+      if(!message||message.inquiry_id!==inquiryId||message.specialist_id!==specialistId||
+        !(message.body===text||(!shared&&redact(message.body)===text)||(shared&&message.body===redact(body))))throw new FeatureError('DUPLICATE_MESSAGE_ID');
+      return {...message,mine:true,body:shared?message.body:redact(message.body)};
     });
   }
 
@@ -184,6 +255,7 @@ export class MarketplaceService {
          FROM inquiry_matches m JOIN specialist_profiles sp ON sp.id = m.specialist_id WHERE sp.user_id = $1`,
       ),
       sentMessages: await read(`SELECT inquiry_id, specialist_id, body, created_at FROM inquiry_messages WHERE sender_user_id = $1`),
+      readMarkers: await read(`SELECT r.inquiry_id,r.specialist_id,r.reader_role,r.updated_at,m.id AS last_read_message_id FROM inquiry_message_read_markers r JOIN inquiries i ON i.id=r.inquiry_id JOIN specialist_profiles sp ON sp.id=r.specialist_id JOIN inquiry_messages m ON m.message_seq=r.last_read_seq WHERE (r.reader_role='CUSTOMER' AND i.customer_id=$1) OR (r.reader_role='SPECIALIST' AND sp.user_id=$1)`),
     };
   }
 

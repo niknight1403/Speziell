@@ -87,6 +87,17 @@ describe('Sprints 14-19', () => {
     const { db } = scripted(['JOIN inquiry_matches m', [thread]], ['INSERT INTO inquiry_messages', [message]]);
     await expect(new MarketplaceService(db).sendMessage(INQ, SPEC, customer, 'Neu', MSG)).rejects.toMatchObject({ code: 'DUPLICATE_MESSAGE_ID' });
   });
+  it('lehnt einen kaputten oder fremden Nachrichten-Cursor vor DB-Zugriff ab',async()=>{
+    const service=new MarketplaceService(scripted().db);
+    await expect(service.listMessages(INQ,SPEC,customer,10,'kaputt')).rejects.toMatchObject({code:'BAD_CURSOR'});
+    const foreign=Buffer.from(JSON.stringify(['anderer-thread','12'])).toString('base64url');
+    await expect(service.listMessages(INQ,SPEC,customer,10,foreign)).rejects.toMatchObject({code:'BAD_CURSOR'});
+  });
+  it('verbietet ADMIN einen eigenen Lesemarker und fremden Nutzern den Marker',async()=>{
+    await expect(new MarketplaceService(scripted().db).markRead(INQ,SPEC,admin,MSG)).rejects.toMatchObject({code:'FORBIDDEN'});
+    const {db}=scripted(['JOIN inquiry_matches m',[thread]]);
+    await expect(new MarketplaceService(db).markRead(INQ,SPEC,stranger,MSG)).rejects.toMatchObject({code:'NOT_FOUND'});
+  });
   it('Limit sperrt und öffnet nach dem Fenster', () => {
     let time = 0;
     const allow = createRateLimiter(2, 1000, () => time);
@@ -109,9 +120,9 @@ describe('Sprints 14-19', () => {
     expect((await new MarketplaceService(db).platformFees('2026-12', admin)).totalFeeEur).toBe('0.30');
   });
   it('Export fragt nur mit der eigenen Nutzer-ID', async () => {
-    const { db, calls } = scripted(['FROM inquiries', []], ['FROM specialist_profiles', []], ['FROM inquiry_matches', []], ['FROM inquiry_messages', []]);
+    const { db, calls } = scripted(['FROM inquiries', []], ['FROM specialist_profiles', []], ['FROM inquiry_matches', []], ['FROM inquiry_messages', []],['FROM inquiry_message_read_markers',[]]);
     await new MarketplaceService(db).exportOwnData(customer);
-    expect(calls).toEqual([[customer.userId], [customer.userId], [customer.userId], [customer.userId]]);
+    expect(calls).toEqual([[customer.userId], [customer.userId], [customer.userId], [customer.userId],[customer.userId]]);
   });
 });
 
@@ -223,7 +234,7 @@ describe('Speziell: Monetarisierung und Schaufenster', () => {
   it('maskiert alte Kontaktnachrichten auch nach Freischaltung bzw. angenommener Quote ohne Freigabe', async () => {
     const raw={...message,body:'Test Name test@example.invalid 0123456789'};
     for(const state of [{unlocked:true},{match_status:'ACCEPTED'}]) {
-      const {db}=scripted(['FROM inquiries i',[{...thread,...state,contact_name:'Test Name',contact_granted:false}]],['FROM inquiry_messages',[raw]]);
+      const {db}=scripted(['FROM inquiries i',[{...thread,...state,contact_name:'Test Name',contact_granted:false}]],['FROM inquiry_messages',[raw]],['LEFT JOIN inquiry_message_read_markers',[{unread_count:'1',last_read_message_id:null}]]);
       const result=await new MarketplaceService(db).listMessages(INQ,SPEC,owner);
       expect(result.messages[0]?.body).not.toMatch(/Test Name|example.invalid|0123456789/);
     }

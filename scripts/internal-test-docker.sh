@@ -18,13 +18,23 @@ cid=''
 cleanup() {
   local result=$?
   trap - EXIT
-  if [[ "$cid" =~ ^[0-9a-f]{12,64}$ ]]; then
+  if [[ "$cid" =~ ^[0-9a-f]{64}$ ]]; then
     docker stop -t 10 "$cid" >/dev/null 2>&1 || true
-    local remaining
-    if ! remaining="$(docker ps -a --filter "id=$cid" --format '{{.ID}}')"; then
-      echo 'INTERNAL_CONTAINER_CLEANUP_UNVERIFIED' >&2; exit 1
-    fi
-    if [[ -n "$remaining" ]]; then echo 'INTERNAL_CONTAINER_CLEANUP_FAILED' >&2; exit 1; fi
+    local remaining verified=0 attempt
+    # --rm removal is asynchronous after docker stop on some runners.
+    # Check only our returned container ID, never prune other containers.
+    for attempt in $(seq 1 40); do
+      if ! remaining="$(docker ps -a --no-trunc --filter "id=$cid" --format '{{.ID}}')"; then
+        echo 'INTERNAL_CONTAINER_CLEANUP_UNVERIFIED' >&2; exit 1
+      fi
+      if [[ -z "$remaining" ]]; then verified=1; break; fi
+      [[ "$remaining" == "$cid" ]] || { echo 'INTERNAL_CONTAINER_ID_MISMATCH' >&2; exit 1; }
+      # If the owned --rm container still exists after initial grace period,
+      # explicitly remove only this exact ID; a concurrent removal is harmless.
+      if [[ "$attempt" == 20 ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+      sleep .25
+    done
+    [[ "$verified" == 1 ]] || { echo 'INTERNAL_CONTAINER_CLEANUP_FAILED' >&2; exit 1; }
     echo 'PASS ephemeral dedicated PostgreSQL container removed.'
   fi
   exit "$result"
@@ -37,7 +47,7 @@ trap 'exit 143' TERM
 cid="$(POSTGRES_USER="$role" POSTGRES_DB="$db" POSTGRES_PASSWORD="$password" docker run -d --rm \
   --name "speziell-internal-$suffix" --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m \
   -p 127.0.0.1::5432 -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD postgres:16)"
-[[ "$cid" =~ ^[0-9a-f]{12,64}$ ]]
+[[ "$cid" =~ ^[0-9a-f]{64}$ ]]
 mapping="$(docker port "$cid" 5432/tcp)"
 [[ "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo 'INTERNAL_DB_NOT_LOOPBACK' >&2; exit 1; }
 port="${BASH_REMATCH[1]}"

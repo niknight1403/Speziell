@@ -21,6 +21,8 @@ const id = z.string().uuid();
 const InquiryParams = z.object({ inquiryId: id });
 const ThreadParams = z.object({ inquiryId: id, specialistId: id });
 const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(300).optional() });
+const MessageListQuery=z.object({limit:z.coerce.number().int().min(1).max(200).default(200),cursor:z.string().max(300).optional()}).strict();
+const ReadBody=z.object({messageId:id}).strict();
 const MessageBody = z.object({ body: z.string().trim().min(1).max(2000), clientMessageId: id }).strict();
 const MonthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 
@@ -63,8 +65,13 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
   route('get', '/inquiries/:inquiryId/history', InquiryParams, (p, u) => service.history(p.inquiryId, u), params);
   route('post', '/inquiries/:inquiryId/matches/:specialistId/decline', ThreadParams,
     (p, u) => service.declineMatch(p.inquiryId, p.specialistId, u), params);
-  route('get', '/inquiries/:inquiryId/matches/:specialistId/messages', ThreadParams,
-    (p, u) => service.listMessages(p.inquiryId, p.specialistId, u), params);
+  route('get','/messages/inbox',ListQuery,(q,u)=>service.inbox(u,q.limit,q.cursor),query);
+  route('get','/inquiries/:inquiryId/matches/:specialistId/messages',ThreadParams.extend(MessageListQuery.shape).strict(),
+    (p,u)=>service.listMessages(p.inquiryId,p.specialistId,u,p.limit,p.cursor),
+    r=>({...r.params as object,...r.query as object}));
+  route('post','/inquiries/:inquiryId/matches/:specialistId/messages/read',ThreadParams.extend(ReadBody.shape).strict(),
+    (p,u)=>service.markRead(p.inquiryId,p.specialistId,u,p.messageId),
+    r=>{const b=ReadBody.safeParse(r.body);return b.success?{...r.params as object,...b.data}:{};},createRateLimiter(60,60_000));
   route('post', '/inquiries/:inquiryId/matches/:specialistId/messages', ThreadParams.extend({ body: z.string(), clientMessageId: id }),
     (i, u) => service.sendMessage(i.inquiryId, i.specialistId, u, i.body, i.clientMessageId),
     (r) => {
