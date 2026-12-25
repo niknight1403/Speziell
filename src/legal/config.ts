@@ -75,3 +75,9 @@ export function legalRevision(config: LegalConfig): string | null {
   if (!config.imprint || !config.privacy) return null;
   return createHash('sha256').update(JSON.stringify(config)).digest('hex');
 }
+
+
+/** Public registration requires an independent operator launch decision, not just legal text. */
+export function publicSignupAllowed(config: LegalConfig, env: LegalEnv): boolean {
+  return Boolean(config.imprint && config.privacy && env.PUBLIC_SIGNUP_APPROVED==='true');
+}

@@ -64,3 +64,7 @@ Play-Signatur**. Jede neue Build-Signatur kann eine Neuinstallation der Beta
 notwendig machen; eine spätere Produktions-App benötigt einen eigenen sicher
 verwalteten Signaturschlüssel. CI installiert genau die gebaute APK im Android-
 Emulator und prüft öffentlich erreichbare Loginseiten und Offline-Hinweis.
+
+## Private Datenschutz-Bearbeitung
+
+Siehe [begrenzte Operator-CLI und Prüfprozess](docs/privacy-operator.md). Keine Produktionsdaten für Tests verwenden; Dry-run ist Standard. Neue öffentliche Registrierungen benötigen vollständig freigegebene Rechtshinweise sowie die unabhängige Betreiberentscheidung PUBLIC_SIGNUP_APPROVED=true (Standard AUS).

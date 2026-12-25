@@ -6,7 +6,7 @@ let token = localStorage.getItem('token');
 
 const ERRORS = {
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_CREDENTIALS: 'E-Mail oder Passwort ist falsch.',
-  EMAIL_TAKEN: 'Diese E-Mail ist bereits registriert.', RATE_LIMITED: 'Zu viele Versuche. Bitte kurz warten.',
+  EMAIL_TAKEN: 'Diese E-Mail ist bereits registriert.', LEGAL_NOTICES_REQUIRED:'Neue Registrierungen sind bis zur vollständigen Freigabe der Rechtshinweise gesperrt.', PUBLIC_SIGNUP_CLOSED:'Neue Registrierungen sind noch nicht öffentlich freigegeben.', RATE_LIMITED: 'Zu viele Versuche. Bitte kurz warten.',
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
 };
@@ -74,12 +74,24 @@ function showLogin() {
     localStorage.setItem('token', token);
     await showHome();
   };
+  const registration = form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],
+    ['role', 'Ich bin', 'select', 'CUSTOMER', [['CUSTOMER', 'Kunde / Kundin'], ['SPECIALIST', 'Handwerksbetrieb']]]],
+    'Konto anlegen', (d) => enter('/auth/register', d));
+  const signupButton=registration.querySelector('button[type=submit]');
+  const fields=registration.querySelectorAll('input,select');
+  const notice=el('p',{textContent:'Neue Registrierungen sind bis zur vollständigen rechtlichen und öffentlichen Freigabe gesperrt. Bestehende Konten können sich anmelden.'});
+  const updateSignup=()=>{
+    const ready=window.speziellPublicSignupAllowed===true;
+    signupButton.disabled=!ready;
+    fields.forEach(node=>{node.disabled=!ready;});
+    notice.hidden=ready;
+  };
+  updateSignup();
+  if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
   view.replaceChildren(
     box('Anmelden', form([['email', 'E-Mail', 'email'], ['password', 'Passwort', 'password']], 'Anmelden',
       (d) => enter('/auth/login', d))),
-    box('Neu registrieren', form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],
-      ['role', 'Ich bin', 'select', 'CUSTOMER', [['CUSTOMER', 'Kunde / Kundin'], ['SPECIALIST', 'Handwerksbetrieb']]]],
-      'Konto anlegen', (d) => enter('/auth/register', d))),
+    box('Neu registrieren', notice, registration),
   );
 }
 

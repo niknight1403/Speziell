@@ -16,6 +16,7 @@
     "smoke": "node scripts/smoke.mjs && node scripts/smoke-studio.mjs",
     "db:up": "docker compose up -d --wait",
     "maintenance": "node --env-file-if-exists=.env scripts/maintenance.mjs",
+    "privacy": "node --env-file-if-exists=.env scripts/privacy-request.mjs",
     "smoke:studio": "node scripts/smoke-studio.mjs"
   },
   "dependencies": {

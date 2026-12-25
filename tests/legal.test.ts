@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { readLegalConfig, legalStatus, legalRevision } from '../src/legal/config.js';
+import { readLegalConfig, legalStatus, legalRevision, publicSignupAllowed } from '../src/legal/config.js';
 import { imprintPage, privacyPage } from '../src/legal/pages.js';
 import { webRoutes } from '../src/routes/web.js';
 import { studioRoutes } from '../src/routes/studio.js';
@@ -15,6 +15,7 @@ const synthetic = () => ({
   LEGAL_OPERATOR_COUNTRY: 'Deutschland',
   LEGAL_OPERATOR_EMAIL: 'operator-'+Math.random().toString(36).slice(2)+'@ci-fixture-renderer.de',
   LEGAL_IMPRINT_APPROVED: 'true',
+  PUBLIC_SIGNUP_APPROVED: 'true',
   LEGAL_IMPRINT_REVIEW_DATE: '2026-01-01',
   LEGAL_IMPRINT_ADDITIONAL: 'Synthetischer Test des HTML-Renderers.',
   LEGAL_PRIVACY_APPROVED: 'true',
@@ -61,6 +62,19 @@ describe('Legal configuration',()=>{
     }
     expect(readLegalConfig({...synthetic(),LEGAL_PRIVACY_RETENTION:'TODO: Aufbewahrung erst noch prüfen.'},now).privacy).toBeNull();
   });
+  it('requires an independent exact-true public signup decision in addition to both legal notices',()=>{
+    const env=synthetic();
+    const config=readLegalConfig(env,now);
+    expect(publicSignupAllowed(config,env)).toBe(true);
+    for(const flag of [undefined,'','false','True','1','yes',' true ']) {
+      expect(publicSignupAllowed(config,{...env,PUBLIC_SIGNUP_APPROVED:flag})).toBe(false);
+    }
+    for(const key of ['LEGAL_IMPRINT_APPROVED','LEGAL_PRIVACY_APPROVED','LEGAL_OPERATOR_EMAIL','LEGAL_PRIVACY_RETENTION']) {
+      const bad={...env,[key]:''};
+      expect(publicSignupAllowed(readLegalConfig(bad,now),bad)).toBe(false);
+    }
+    expect(legalRevision(readLegalConfig({...env,PUBLIC_SIGNUP_APPROVED:'false'},now))).toBe(legalRevision(config));
+  });
   it('binds readiness to exact approved notice revision',()=>{
     const env=synthetic();
     const original=legalRevision(readLegalConfig(env,now));
@@ -101,7 +115,7 @@ describe('Public legal links and routes',()=>{
         expect(r.body).toContain('Noch nicht vollständig konfiguriert');
         expect(r.body).not.toContain('PRIVATE-NOT-APPROVED');
       }
-      expect((await a.inject('/legal/status')).json()).toEqual({imprintConfigured:false,privacyConfigured:false});
+      expect((await a.inject('/legal/status')).json()).toEqual({imprintConfigured:false,privacyConfigured:false,publicSignupAllowed:false});
       for (const path of ['/','/anfrage','/studio']) {
         const r=await a.inject(path);
         expect(r.statusCode).toBe(200);
@@ -124,8 +138,18 @@ describe('Public legal links and routes',()=>{
       expect(pr.body).toContain(env.LEGAL_PRIVACY_RETENTION);
       expect(pr.body).not.toContain('NEVER_PUBLIC_TEST_SECRET');
       expect(im.headers['x-robots-tag']).toBeUndefined();
-      expect((await a.inject('/legal/status')).json()).toEqual({imprintConfigured:true,privacyConfigured:true});
+      expect((await a.inject('/legal/status')).json()).toEqual({imprintConfigured:true,privacyConfigured:true,publicSignupAllowed:true});
     } finally { await a.close(); }
+  });
+  it('public status exposes only the effective signup decision, not configuration values',async()=>{
+    const env={...synthetic(),PUBLIC_SIGNUP_APPROVED:'false'};
+    const a=await app(env);
+    try {
+      const r=await a.inject('/legal/status');
+      expect(r.json()).toEqual({imprintConfigured:true,privacyConfigured:true,publicSignupAllowed:false});
+      expect(r.body).not.toContain('PUBLIC_SIGNUP_APPROVED');
+      expect(r.body).not.toContain(env.LEGAL_OPERATOR_NAME);
+    } finally {await a.close();}
   });
   it('keeps legal links on SEO showcase pages',()=>{
     const html=seoPage('mikrozement','heinsberg',[],{publicUrl:'https://example.org',mediaUrl:'https://example.org/media',intakeUrl:'https://example.org/anfrage'});

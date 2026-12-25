@@ -15,6 +15,7 @@ jobs:
       LEGAL_OPERATOR_EMAIL: 'ci-check@fixture-ci-legal.de'
       LEGAL_IMPRINT_REVIEW_DATE: '2026-01-01'
       LEGAL_IMPRINT_APPROVED: 'true'
+      PUBLIC_SIGNUP_APPROVED: 'true' # synthetic isolated CI, never a deployment default
       LEGAL_PRIVACY_REVIEW_DATE: '2026-01-01'
       LEGAL_PRIVACY_APPROVED: 'true'
       LEGAL_PRIVACY_BASES: 'Nur synthetische CI-Renderer-Konfigurationsprobe.'
@@ -60,3 +61,4 @@ jobs:
           npm run smoke
           node --check public/studio/app.js
           CI=true SPEZIELL_PILOT_TEST=1 node scripts/smoke-pilot.mjs
+          CI=true SPEZIELL_PRIVACY_TEST=1 node scripts/test-privacy.mjs
