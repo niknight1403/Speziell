@@ -34,15 +34,29 @@ async function request(method, path, body) {
   try { res = await fetch(path, { method, headers, body: payload }); } catch { throw new Error('Keine Verbindung zum Server.'); }
   if (!res.ok) {
     const code = (await res.json().catch(() => ({}))).error;
-    if (res.status === 401 && token) signOut();
+    if (res.status === 401 && token) clearLocalSession();
     throw new Error(ERRORS[code] ?? 'Etwas ist schiefgelaufen. Bitte versuche es erneut.');
   }
   return res;
 }
 const api = async (...args) => (await request(...args)).json();
 
-function signOut() { token = null; sessionStorage.removeItem('studio-token'); showLogin(); }
-logout.addEventListener('click', () => { say(''); signOut(); });
+function clearLocalSession(){token=null;sessionStorage.removeItem('studio-token');showLogin();}
+async function signOut(){
+  const previous=token;
+  clearLocalSession();message.dataset.logoutStatus='pending';say('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
+  if(!previous){message.dataset.logoutStatus='confirmed';say('Abgemeldet.');return;}
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  let confirmed=false;
+  try{
+    const response=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+previous},cache:'no-store',signal:controller.signal});
+    confirmed=response.status===401||(response.ok&&(await response.json()).revoked===true);
+  }catch{}finally{clearTimeout(timer);}
+  message.dataset.logoutStatus=confirmed?'confirmed':'failed';
+  if(!confirmed)say('Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.',true);
+  else if(!token)say('Sitzung beendet.');
+}
+logout.addEventListener('click',()=>{void signOut();});
 
 function button(text, work, quiet = false) {
   const node = el('button', { type: 'button', textContent: text, className: quiet ? 'quiet' : '' });

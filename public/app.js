@@ -23,7 +23,7 @@ async function api(method, path, body) {
   if (token) headers.authorization = 'Bearer ' + token;
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
-  if (res.status === 401 && token) { signOut(); }
+  if (res.status === 401 && token) { clearLocalSession(); }
   if (!res.ok) {const err=new Error(ERRORS[json.error] || 'Fehler: ' + (json.error || res.status));err.code=json.error;err.status=res.status;throw err;}
   return json;
 }
@@ -193,7 +193,21 @@ function form(fields, label, submit) {
   return node;
 }
 
-function signOut() { token = null; localStorage.removeItem('token'); showLogin(); }
+function clearLocalSession(){token=null;localStorage.removeItem('token');showLogin();}
+async function signOut(){
+  const previous=token;
+  clearLocalSession();msg.dataset.logoutStatus='pending';msg.textContent='Lokal abgemeldet. Serverabmeldung wird bestätigt …';
+  if(!previous){msg.dataset.logoutStatus='confirmed';msg.textContent='Abgemeldet.';return;}
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  let confirmed=false;
+  try{
+    const response=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+previous},cache:'no-store',signal:controller.signal});
+    confirmed=response.status===401||(response.ok&&(await response.json()).revoked===true);
+  }catch{}finally{clearTimeout(timer);}
+  msg.dataset.logoutStatus=confirmed?'confirmed':'failed';
+  if(!confirmed)msg.textContent='Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.';
+  else if(!token)msg.textContent='Sitzung beendet.';
+}
 
 function showLogin() {
   logout.hidden = true;

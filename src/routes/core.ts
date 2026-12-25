@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { createToken, hashPassword, readToken, verifyPassword } from '../auth/auth.js';
+import { createToken, hashPassword, readAuthorization, verifyPassword } from '../auth/auth.js';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
@@ -9,13 +9,14 @@ import { createRateLimiter } from '../marketplace/rateLimiter.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
   return async (request: { headers: Record<string, unknown> }): Promise<Actor | null> => {
-    const header = String(request.headers['authorization'] ?? '');
-    if (!header.startsWith('Bearer ')) return null;
-    const userId = readToken(header.slice(7), secret);
-    if (!userId) return null;
-    // Rolle immer aus der Datenbank, damit gelöschte Konten sofort gesperrt sind.
-    const { rows } = await db.query<{ role: Actor['role'] }>('SELECT role FROM users WHERE id = $1', [userId]);
-    return rows[0] ? { userId, role: rows[0].role } : null;
+    const session=readAuthorization(request.headers['authorization'],secret);
+    if(!session)return null;
+    // Role stays database-authoritative; a revoked or deleted identity never authenticates.
+    const {rows}=await db.query<{role:Actor['role']}>(
+      `SELECT role FROM users WHERE id=$1 AND NOT EXISTS
+        (SELECT 1 FROM revoked_sessions WHERE token_hash=$2)`,[session.userId,session.digest]);
+    return rows[0]&&['CUSTOMER','SPECIALIST','ADMIN'].includes(rows[0].role)?{userId:session.userId,role:rows[0].role}:null;
+
   };
 }
 
@@ -40,6 +41,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
 
 
   app.post('/auth/register', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const body = Register.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
     // Do not create a new account until both separately reviewed notices and the independent launch decision are approved.
@@ -58,6 +60,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   });
 
   app.post('/auth/login', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const body = Login.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
     if (!allowAuth(`login:${request.ip}:${body.data.email}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
@@ -67,6 +70,23 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
       return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
     }
     return reply.code(200).send({ token: createToken(rows[0].id, secret) });
+  });
+
+  // Header bearer only; cannot target any other session by supplying an ID/token in the body.
+  app.post('/auth/logout',async (request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    if(request.body!==undefined&&request.body!==null)return reply.code(400).send({error:'VALIDATION_FAILED'});
+    const session=readAuthorization(request.headers['authorization'],secret);
+    if(!session)return reply.code(401).send({error:'UNAUTHORIZED'});
+    try{
+      // Idempotent even after successful prior revocation, with the original expiry.
+      await db.query('INSERT INTO revoked_sessions (token_hash,expires_at) VALUES ($1,to_timestamp($2)) ON CONFLICT DO NOTHING',
+        [session.digest,session.expiresAtSec]);
+      return reply.code(200).send({revoked:true});
+    }catch{
+      request.log.error('Serverseitige Sitzungsabmeldung fehlgeschlagen');
+      return reply.code(503).send({error:'SESSION_REVOCATION_UNAVAILABLE'});
+    }
   });
 
   app.get('/niches', async () => {

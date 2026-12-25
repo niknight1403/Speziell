@@ -28,6 +28,7 @@ export const webRoutes: FastifyPluginAsync<WebRouteOptions> = async (app: Fastif
   legalRoutes(app, opts.publicDir, opts.legalEnv ?? process.env);
 
   app.get('/me', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const user = await opts.getAuthUser(request);
     if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
     return reply.code(200).send({ role: user.role });
