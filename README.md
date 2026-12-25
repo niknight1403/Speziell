@@ -101,3 +101,7 @@ verschlüsselte Abnahme- und APK-Bundles gelangen in Actions. Die temporäre
 Transport-Zertifikatsdatei in android/ ist öffentlich; ihr separater privater
 Entschlüsselungsschlüssel bleibt außerhalb von Git/CI. Für spätere interne
 Releases Zertifikat und Transportprozess erneut autorisieren/rotieren.
+
+## S21: isolierte interne Testumgebung
+
+Details und 0-€-Testablauf: [dedizierter temporärer PostgreSQL-/Browser-Test](docs/internal-test.md). Keine reale Datenbank, keine öffentliche Registrierung oder Pilotaktivierung.

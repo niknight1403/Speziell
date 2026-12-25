@@ -63,3 +63,8 @@ jobs:
           CI=true SPEZIELL_PILOT_TEST=1 node scripts/smoke-pilot.mjs
           CI=true SPEZIELL_PRIVACY_TEST=1 node scripts/test-privacy.mjs
           CI=true SPEZIELL_MOBILE_TEST=1 node scripts/smoke-mobile-browser.mjs
+
+      - name: S21 isolated closed-signup internal fixture
+        env:
+          SPEZIELL_INTERNAL_TEST: '1'
+        run: npm run test:internal:docker
