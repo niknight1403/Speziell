@@ -8,13 +8,22 @@ export interface PilotMetrics {
   inquiries: number;
   offers: number;
 }
+export const normalizeCompanyName = (name: string) => name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
+// Approximate Heinsberg city centre, consistent with the existing market acceptance fixtures.
+// Profile coordinates are user-provided; operators must verify identity and location too.
+export function withinPilotRadius(latitude: number, longitude: number): boolean {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude)>90 || Math.abs(longitude)>180) return false;
+  const rad=Math.PI/180;
+  const a=Math.sin((latitude-51.06)*rad/2)**2 + Math.cos(51.06*rad)*Math.cos(latitude*rad)*Math.sin((longitude-6.1)*rad/2)**2;
+  return 6371*2*Math.asin(Math.sqrt(Math.min(1,a)))<=30;
+}
 export interface CandidateKeys { nameKey: string; urlKey: string; sourceUrl: string }
 export function candidateKeys(name: string, value: string): CandidateKeys {
   const url = new URL(value);
   // A source is only stored as evidence; never requested by the server.
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || !url.hostname.includes('.') ||
       url.hostname.endsWith('.local') || /^(?:\d|\[)/.test(url.hostname)) throw new Error('INVALID_SOURCE');
-  const nameKey = name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
+  const nameKey = normalizeCompanyName(name);
   if (nameKey.length < 2) throw new Error('INVALID_NAME');
   url.hash = '';
   url.search = '';
@@ -36,6 +45,6 @@ export function pilotPlan(day: number, state: PilotState, legal: boolean, m: Pil
   ];
   return goals.map(g => ({ id: g.id, title: g.title, from: g.from, to: g.to, completed: g.completed, target: g.target,
     status: g.completed >= g.target ? 'complete'
-      : g.legal && !legal ? 'blocked' : state === 'finished' ? 'missed' : state === 'paused' ? 'paused'
-        : day < g.from ? 'planned' : day > g.to ? 'overdue' : 'ready' }));
+      : state === 'finished' ? 'missed' : g.legal && !legal ? 'blocked' : state === 'paused' ? 'paused'
+        : day < g.from ? 'planned' : day > g.to ? 'overdue' : 'ready', reason: g.completed < g.target && g.legal && !legal ? 'Rechtliches Gate zum Abgleich nicht freigegeben' : null }));
 }

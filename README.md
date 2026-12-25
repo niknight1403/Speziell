@@ -49,35 +49,18 @@ Für einen verifizierten Reverse Proxy können dessen tatsächliche Adressen als
 `TRUST_PROXY_CIDRS` gesetzt werden. Standardmäßig werden Forwarded-Header nicht
 als Client-IP vertraut. Keine Wildcard oder pauschale Proxy-Freigabe verwenden.
 
+## Android 0.1.0 Beta 1
 
-## Privater Pilot-Autopilot (Heinsberg 52525)
+Die Android-Beta ist eine kleine native WebView-Hülle für die bereitgestellte
+Speziell-Web-App mit Anfragen- und Studio-Navigation, sicherem HTTPS-Origin,
+opt-in Standort, Systemdateiauswahl und Offline-Hinweis. Internet ist für
+Anmeldung, Daten und Anfragen erforderlich. Kein eingebetteter API-Schlüssel,
+kein alternatives Backend und kein behaupteter Offline-Marktplatz.
 
-Im **Studio** mit einem vorhandenen ADMIN-Konto anmelden, „Pilot öffnen“ wählen,
-private Kandidaten-JSON importieren und den 14-Tage-Pilot starten. Das Zusatzbudget
-beträgt unveränderlich 0 €. Der Autopilot berechnet Fortschritt und Aufgaben aus
-einem persistenten Pilotplan. Ein interner Abgleich läuft bei Start, einmal je
-Stunde während der Dienst aktiv ist und bei einem Dashboard-Abruf. Im Schlafmodus
-besteht keine garantierte Hintergrundausführung; der nächste Start holt fällige
-Schritte nach. Pause verhindert neue operative Freigaben, verlängert aber nicht
-den Kalenderzeitraum. Der Pilot endet nach 14 Tagen.
-
-Der JSON-Import erwartet ein Array (höchstens 50 Einträge je Import, insgesamt 200):
-`{"name":"Beispielbetrieb","city":"Heinsberg","niche":"mikrozement","sourceUrl":"https://example.org/leistungen","evidence":"Öffentliche Leistungsbeschreibung geprüft","status":"candidate"}`.
-Zulässige Nischen sind `mikrozement` und `sonderanfertigung`.
-Nur neutrale geschäftliche Recherchedaten importieren, keine privaten Angaben.
-Normalisierte Namen und URLs werden dedupliziert. Quellen werden **nicht**
-automatisch aufgerufen, es wird niemand automatisch kontaktiert.
-
-Vor Kontaktfreigaben muss ein Admin die tatsächlich geprüften Rechtstexte und
-den Opt-in-Prozess nachvollziehbar bestätigen. Diese Bestätigung ist keine
-automatische Rechtsprüfung oder Rechtstextgenerator. Kandidaten werden erst
-nach vorliegender dokumentierter Einwilligung einzeln freigegeben; ein Freigabe-
-Datensatz sendet keine Nachrichten. Feedback wird manuell belegt, aktive
-Betriebsprofile erfordern eine echte passende Profil-ID. Qualifizierte
-Anfragen werden nach Prüfung der freiwilligen Teilnahme und des regionalen
-Bezugs (ca. 30 km) einzeln einer vorhandenen qualifizierten Anfrage im Zeitfenster
-zugeordnet; Angebote zählen konservativ als unterschiedliche verknüpfte Anfragen
-mit tatsächlichem Angebot und Statushistorie im Pilotzeitraum. Nach Ablauf wird
-der erste finale Abgleich gespeichert und eine begründete Entscheidung ermöglicht.
-Es gibt keine Bezahl-, Versand-, Veröffentlichungs- oder Registrierungsautomation
-und keine automatisch behaupteten Kunden, Aufträge oder Umsätze.
+`android/build-preview.sh` benötigt JDK 21 und Android SDK 36.0.0; es prüft die
+Origin-Regeln und erzeugt eine getrennte, nicht debuggable Preview-APK mit einer
+lokal erzeugten Beta-Signatur. Diese ist **keine dauerhafte Produktions- oder
+Play-Signatur**. Jede neue Build-Signatur kann eine Neuinstallation der Beta
+notwendig machen; eine spätere Produktions-App benötigt einen eigenen sicher
+verwalteten Signaturschlüssel. CI installiert genau die gebaute APK im Android-
+Emulator und prüft öffentlich erreichbare Loginseiten und Offline-Hinweis.

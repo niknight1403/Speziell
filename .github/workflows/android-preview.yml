@@ -1,0 +1,139 @@
+name: Speziell Android Beta
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android-preview.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: speziell-android-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: { distribution: temurin, java-version: '21' }
+      - name: Install Android SDK and emulator image
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64' 'emulator' 'platform-tools'
+          test -x "$sdk/build-tools/36.0.0/aapt2"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/cmdline-tools/latest/bin" "$sdk/emulator" "$sdk/platform-tools" >> "$GITHUB_PATH"
+      - name: Build and verify signed beta APK
+        run: bash android/build-preview.sh android-out
+      - name: Prepare emulator runtime and KVM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          # The SDK launcher loads its bundled Qt/Android emulator libraries itself.
+          "$ANDROID_HOME/emulator/emulator" -version | tee android-out/emulator-version.txt
+          "$ANDROID_HOME/emulator/emulator" -accel-check | tee android-out/emulator-accel.txt
+          sudo chmod 666 /dev/kvm
+      - name: Real Android guest test
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          emu="$sdk/emulator/emulator"
+          "$emu" -version
+          "$emu" -accel-check
+          export ANDROID_USER_HOME="$RUNNER_TEMP/speziell-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdm="$sdk/cmdline-tools/latest/bin/avdmanager"
+          echo no | "$avdm" create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6' --path "$ANDROID_AVD_HOME/SpeziellTest.avd"
+          "$avdm" list avd | tee android-out/avd-manager.txt
+          "$emu" -list-avds 2>&1 | tee android-out/avd-emulator.txt
+          ls -la "$ANDROID_AVD_HOME"
+          test -s "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini"
+          test -s "$ANDROID_AVD_HOME/SpeziellTest.ini"
+          grep -Fx SpeziellTest android-out/avd-emulator.txt || { echo 'AVD not visible to emulator'; exit 1; }
+          "$sdk/platform-tools/adb" start-server
+          "$emu" -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -verbose > android-out/emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid" || { echo 'Emulator exited before guest boot'; exit 1; }
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+          bash android/emulator-smoke.sh android-out
+      - name: Save failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Speziell-Android-Failure-Diagnostics
+          path: |
+            android-out/emulator.log
+            android-out/*.xml
+            android-out/*.png
+            android-out/*.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Speziell-Android-Beta
+          path: |
+            android-out/Speziell-0.1.0-beta.1.apk
+            android-out/SHA256SUMS
+            android-out/SOURCE_REVISION
+            android-out/package.txt
+            android-out/signature.txt
+            android-out/*.xml
+            android-out/*.png
+            android-out/launch.txt
+            android-out/offline.txt
+            android-out/offline-launch.txt
+            android-out/crash.txt
+            android-out/install.txt
+            android-out/online-network.txt
+            android-out/host-health.txt
+            android-out/guest-dns.txt
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    # Only the owner's explicitly requested beta release from main. PR runs cannot publish.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify matching backend CI and publish immutable beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag='v0.1.0-android-beta.1'
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; never replace it.'
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[0].conclusion // "pending"')
+            if [ "$result" = success ]; then break; fi
+            if [ "$result" != pending ] && [ -n "$result" ]; then exit 1; fi
+            sleep 10
+          done
+          [ "$result" = success ]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          [ "$latest" = "$GITHUB_SHA" ]
+          mkdir evidence
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n Speziell-Android-Beta -D evidence
+          [ "$(cat evidence/SOURCE_REVISION)" = "$GITHUB_SHA" ]
+          (cd evidence && sha256sum -c SHA256SUMS)
+          test -s evidence/app-live.xml && test -s evidence/studio-live.xml && test -s evidence/offline-ui.xml
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Speziell Android 0.1.0 Beta 1' --notes 'Erste separate Android-Beta (native WebView-Hülle der live bereitgestellten Speziell-Web-App). Verifizierte Preview-Signatur, kein Play-/Produktiv-Signaturschlüssel. Android 8+; Internet für Inhalte erforderlich. CI: Backend/DB und echter Android-Emulator inkl. App, Studio und Offline-Hinweis. Das Beta-Paket kann wegen einer neuen Preview-Signatur später eine Neuinstallation benötigen; keine Produktion-Updategarantie.' evidence/Speziell-0.1.0-beta.1.apk evidence/SHA256SUMS evidence/SOURCE_REVISION evidence/signature.txt

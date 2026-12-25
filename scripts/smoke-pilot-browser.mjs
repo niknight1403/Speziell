@@ -10,7 +10,7 @@ async function waitFor(fn,timeout=20000){
   do{try{const value=await fn();if(value)return value;}catch{}await sleep(250);}while(Date.now()<end);
   throw new Error('Pilot-Browser: Wartezeit abgelaufen');
 }
-export async function verifyPilotBrowser(token,expected) {
+export async function verifyPilotBrowser(token,expected,candidate) {
   const chrome=process.env.CHROME_BIN||execFileSync('which',['google-chrome'],{encoding:'utf8'}).trim();
   const profile=await mkdtemp(join(tmpdir(),'speziell-pilot-ci-'));
   const child=spawn(chrome,['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','pipe']});
@@ -58,6 +58,9 @@ export async function verifyPilotBrowser(token,expected) {
     }
     assert.equal(await val("document.body.innerText.includes('Zusatzbudget 0 €')"),true);
     assert.equal(await val("document.body.innerText.includes('Gesperrt')"),true);
+    await val("document.querySelector('textarea').value="+JSON.stringify(JSON.stringify([candidate])));
+    await val("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Kandidaten privat importieren').click()");
+    await waitFor(()=>val("document.getElementById('message').textContent.includes('0 neu, 1 Duplikate')"));
     console.log('Pilot: echter Chromium Studio-Login, Pilot-Dashboard, 320/390px ohne horizontalen Überlauf.');
   }catch(e){console.error(errorLog);throw e;}
   finally{

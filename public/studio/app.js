@@ -277,7 +277,7 @@ async function showPilot() {
       el('p',{textContent:c.evidence}),hint('Öffentliche Quelle: '+c.source_url),
       ...(suggested.length ? suggested.map(x=>hint('Namensgleiches Profil zur manuellen Kontrolle: '+x.company_name+' · '+x.city+' · '+x.postal_code+' · '+x.profile_id)) : []),
       choices.length ? form([kind,note,profile],'Aktion bestätigen', async () => {
-        if (!confirm(PILOT_ACTIONS[kind.input.value]+'? Es wird weder eine Nachricht gesendet noch eine Seite veröffentlicht.')) return '';
+        if (!confirm(PILOT_ACTIONS[kind.input.value]+'? '+(kind.input.value==='activate'?'Bestätige die Betriebsidentität und den regionalen Bezug. ':'')+'Es wird weder eine Nachricht gesendet noch eine Seite veröffentlicht.')) return '';
         const data = {action:kind.input.value,evidence:note.input.value,confirmed:true};
         if (kind.input.value==='activate') {
           if (!profile.input.value) throw new Error('Bitte tatsächliche Profil-ID prüfen und eintragen.');
@@ -309,7 +309,7 @@ async function showPilot() {
     section('Reale Kennzahlen',el('div',{className:'pilot-grid'},...metrics.map(([label,count,target])=>el('div',{className:'pilot-metric'},
       el('strong',{textContent:String(count)+(target?' / '+target:'')}),hint(label)))),
       hint('Recherche und interne Freigaben sind keine Anfragen, versandten Kontakte oder Umsätze. Anfragen/Angebote werden nur aus zugeordneten realen Datensätzen gezählt.')),
-    section('14-Tage-Plan',...p.tasks.map(t=>el('div',{className:'item'},el('h3',{textContent:t.title}),hint('Tag '+t.from+'–'+t.to+' · '+PILOT_TASKS[t.status]+' · '+t.completed+'/'+t.target)))),
+    section('14-Tage-Plan',...p.tasks.map(t=>el('div',{className:'item'},el('h3',{textContent:t.title}),hint('Tag '+t.from+'–'+t.to+' · '+PILOT_TASKS[t.status]+' · '+t.completed+'/'+t.target),t.reason?hint(t.reason):null))),
     section('Rechtliches Freigabegate',el('p',{textContent:d.legalVerified?'Vom Admin bestätigt – keine automatische juristische Prüfung':'Gesperrt – keine Kontaktfreigaben oder Anfragezuordnungen'}),
       d.legalEvidence?hint('Letzter interner Nachweis: '+d.legalEvidence):null,legalControl),
     section('Private Fachbetriebs-Pipeline',hint('Import erwartet name, city, niche (mikrozement oder sonderanfertigung), sourceUrl, evidence und status: candidate. Kein Opt-in durch Import. Duplikate werden abgefangen.'),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateKeys, elapsedDay, pilotPlan, type PilotMetrics } from '../src/pilot/plan.js';
+import { candidateKeys, elapsedDay, pilotPlan, withinPilotRadius, type PilotMetrics } from '../src/pilot/plan.js';
 
 const zero: PilotMetrics = { candidates:0,optedIn:0,approved:0,feedback:0,profiles:0,inquiries:0,offers:0 };
 describe('Pilot plan',()=>{
@@ -24,6 +24,15 @@ describe('Pilot plan',()=>{
     expect(pilotPlan(14,'finished',true,zero).find(t=>t.id==='offers')?.status).toBe('missed');
     expect(pilotPlan(7,'paused',true,zero).find(t=>t.id==='profiles')?.status).toBe('paused');
   });
+});
+it('retains the legal blocker reason in the final missed task',()=>{
+  expect(pilotPlan(14,'finished',false,zero).find(t=>t.id==='offers')).toMatchObject({status:'missed',reason:'Rechtliches Gate zum Abgleich nicht freigegeben'});
+});
+it('checks real profile coordinates in the 30 km pilot area',()=>{
+  expect(withinPilotRadius(51.06,6.1)).toBe(true);
+  expect(withinPilotRadius(51.05,6.2)).toBe(true);
+  expect(withinPilotRadius(52,13)).toBe(false);
+  expect(withinPilotRadius(NaN,6.1)).toBe(false);
 });
 describe('Candidate import normalization',()=>{
   it('deduplicates equivalent names and URLs, removes tracking and fragments',()=>{

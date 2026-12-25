@@ -1,5 +1,5 @@
 import type { DbExecutor } from '../billing/entitlementService.js';
-import { candidateKeys, elapsedDay, pilotPlan, type PilotMetrics, type PilotState } from './plan.js';
+import { candidateKeys, elapsedDay, pilotPlan, normalizeCompanyName, withinPilotRadius, type PilotMetrics, type PilotState } from './plan.js';
 
 type CandidateStatus = 'candidate' | 'opted_in' | 'approved' | 'feedback' | 'active' | 'withdrawn';
 type Action = 'opt_in' | 'approve' | 'feedback' | 'activate' | 'withdraw';
@@ -8,6 +8,8 @@ type Candidate = {
   id: string; name: string; city: string; niche: string; source_url: string; evidence: string; status: CandidateStatus;
   profile_id: string | null;
 };
+type ProfileEvidence = { name: string; company_name: string; latitude: number; longitude: number };
+const verifiedProfile = (p: ProfileEvidence) => normalizeCompanyName(p.name)===normalizeCompanyName(p.company_name) && withinPilotRadius(p.latitude,p.longitude);
 type Pilot = {
   state: PilotState; started_at: Date | null; ends_at: Date | null; legal_verified_at: Date | null;
   legal_evidence: string | null; last_tick_at: Date | null; snapshot: Record<string, unknown>;
@@ -41,12 +43,14 @@ export class PilotService {
   private requireLegal(p: Pilot) { if (!p.legal_verified_at) conflict('PILOT_LEGAL_REQUIRED'); }
   private async measure(tx: DbExecutor, p: Pilot): Promise<PilotMetrics> {
     // Candidate evidence is private research; it is never counted as a registration or contact.
-    const counts = (await tx.query<Pick<PilotMetrics,'candidates'|'optedIn'|'approved'|'feedback'|'profiles'>>(
-      "SELECT count(*)::int AS candidates, count(*) FILTER (WHERE c.status IN ('opted_in','approved','feedback','active'))::int AS \"optedIn\", count(*) FILTER (WHERE c.status IN ('approved','feedback','active'))::int AS approved, count(*) FILTER (WHERE c.feedback_at IS NOT NULL AND c.status <> 'withdrawn')::int AS feedback, count(*) FILTER (WHERE c.status='active' AND EXISTS (SELECT 1 FROM specialist_profiles sp JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE sp.id=c.profile_id AND n.slug=c.niche AND sn.is_enabled AND n.is_active))::int AS profiles FROM pilot_candidates c")).rows[0];
+    const counts = (await tx.query<Pick<PilotMetrics,'candidates'|'optedIn'|'approved'|'feedback'>>(
+      "SELECT count(*)::int AS candidates, count(*) FILTER (WHERE c.status IN ('opted_in','approved','feedback','active'))::int AS \"optedIn\", count(*) FILTER (WHERE c.status IN ('approved','feedback','active'))::int AS approved, count(*) FILTER (WHERE c.feedback_at IS NOT NULL AND c.status <> 'withdrawn')::int AS feedback FROM pilot_candidates c")).rows[0];
+    const active = (await tx.query<ProfileEvidence>("SELECT c.name,sp.company_name,sp.latitude,sp.longitude FROM pilot_candidates c JOIN specialist_profiles sp ON sp.id=c.profile_id JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE c.status='active' AND n.slug=c.niche AND sn.is_enabled AND n.is_active")).rows;
+    const profiles=active.filter(verifiedProfile).length;
     const linked = (await tx.query<Pick<PilotMetrics,'inquiries'|'offers'>>(
       "SELECT count(*)::int AS inquiries, (SELECT count(DISTINCT i2.id)::int FROM inquiry_matches m JOIN pilot_inquiries pi2 ON pi2.inquiry_id=m.inquiry_id JOIN inquiries i2 ON i2.id=pi2.inquiry_id JOIN inquiry_details d2 ON d2.inquiry_id=i2.id WHERE pi2.linked_at >= $1 AND pi2.linked_at < $2 AND i2.created_at >= $1 AND i2.created_at < $2 AND d2.qualified_at >= $1 AND d2.qualified_at < $2 AND i2.status <> 'CANCELED' AND m.status IN ('QUOTED','ACCEPTED') AND m.quoted_amount_eur > 0 AND EXISTS (SELECT 1 FROM inquiry_status_history h WHERE h.inquiry_id=i2.id AND h.to_status='QUOTED' AND h.changed_at >= $1 AND h.changed_at < $2)) AS offers FROM pilot_inquiries pi JOIN inquiry_details d ON d.inquiry_id=pi.inquiry_id JOIN inquiries i ON i.id=pi.inquiry_id WHERE pi.linked_at >= $1 AND pi.linked_at < $2 AND i.created_at >= $1 AND i.created_at < $2 AND d.qualified_at >= $1 AND d.qualified_at < $2 AND i.status <> 'CANCELED'",
       [p.started_at, p.ends_at])).rows[0];
-    return { ...counts, ...linked };
+    return { ...counts, profiles, ...linked };
   }
   private async reconcile(tx: DbExecutor, p: Pilot, now: Date) {
     // Freeze first final observation to avoid rewriting the retrospective result indefinitely.
@@ -77,7 +81,7 @@ export class PilotService {
       const matchingProfiles = (await tx.query("SELECT DISTINCT c.id AS candidate_id,sp.id AS profile_id,sp.company_name,sp.city,sp.postal_code FROM pilot_candidates c JOIN specialist_profiles sp ON lower(trim(sp.company_name))=lower(trim(c.name)) JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE c.status='feedback' AND n.slug=c.niche AND sn.is_enabled AND n.is_active LIMIT 200")).rows;
       const audit = (await tx.query('SELECT id::text,event,candidate_id,evidence,created_at FROM pilot_audit ORDER BY created_at DESC,id DESC LIMIT 60')).rows;
       return { region: 'Heinsberg', postalCode: '52525', radiusKm: 30, durationDays: 14, start: p.started_at, end: p.ends_at,
-        lastTickAt: now, legalEvidence: p.legal_evidence, legalVerified: Boolean(p.legal_verified_at),
+        lastTickAt: p.state==='finished' && p.snapshot.state==='finished' ? p.last_tick_at : now, legalEvidence: p.legal_evidence, legalVerified: Boolean(p.legal_verified_at),
         canApproveOutreach: p.state === 'running' && Boolean(p.legal_verified_at),
         plan, decision: p.decision, decisionEvidence: p.decision_evidence,
         candidates, linked, availableInquiries, matchingProfiles, audit };
@@ -117,13 +121,12 @@ export class PilotService {
     return this.locked(async (tx,p,now) => {
       if (p.state === 'finished') conflict('PILOT_FINISHED');
       const count = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM pilot_candidates')).rows[0].n;
-      if (count + candidates.length > 200) conflict('PILOT_CANDIDATE_LIMIT');
       let added = 0;
       for (const c of normalized) {
         const result = await tx.query<{ id: string }>(
           'INSERT INTO pilot_candidates (name,city,niche,source_url,evidence,name_key,url_key) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id',
           [c.name,c.city,c.niche,c.sourceUrl,c.evidence,c.nameKey,c.urlKey]);
-        if (result.rows[0]) { added++; await this.audit(tx,actor,'candidate_imported',undefined,result.rows[0].id); }
+        if (result.rows[0]) { added++; if (count+added>200) conflict('PILOT_CANDIDATE_LIMIT'); await this.audit(tx,actor,'candidate_imported',undefined,result.rows[0].id); }
       }
       await this.reconcile(tx,p,now);
       return { added, duplicates: candidates.length - added };
@@ -146,9 +149,9 @@ export class PilotService {
         if (action === 'feedback') await tx.query("UPDATE pilot_candidates SET status='feedback',feedback_at=$2,updated_at=$2 WHERE id=$1",[id,now]);
         if (action === 'activate') {
           if (!profileId) throw new PilotError(400,'VALIDATION_FAILED');
-          const exists = (await tx.query(
-            'SELECT sp.id FROM specialist_profiles sp JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE sp.id=$1 AND n.slug=$2 AND n.is_active AND sn.is_enabled AND NOT EXISTS (SELECT 1 FROM pilot_candidates WHERE profile_id=$1)',[profileId,c.niche])).rows[0];
-          if (!exists) conflict('PILOT_PROFILE_UNVERIFIED');
+          const exists = (await tx.query<Omit<ProfileEvidence,'name'>>(
+            'SELECT sp.company_name,sp.latitude,sp.longitude FROM specialist_profiles sp JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE sp.id=$1 AND n.slug=$2 AND n.is_active AND sn.is_enabled AND NOT EXISTS (SELECT 1 FROM pilot_candidates WHERE profile_id=$1)',[profileId,c.niche])).rows[0];
+          if (!exists || !verifiedProfile({...exists,name:c.name})) conflict('PILOT_PROFILE_UNVERIFIED');
           await tx.query("UPDATE pilot_candidates SET status='active',profile_id=$2,activated_at=$3,updated_at=$3 WHERE id=$1",[id,profileId,now]);
         }
       }

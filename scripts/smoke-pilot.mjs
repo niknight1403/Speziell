@@ -42,7 +42,7 @@ try {
   const imported=await post('/import',[candidate,{...candidate,name:'anderer Testname',sourceUrl:'http://www.example.org/leistungen?x=y'}]);
   assert.deepEqual(imported,{added:1,duplicates:1});
   assert.deepEqual((await get()).plan.metrics,{candidates:1,optedIn:0,approved:0,feedback:0,profiles:0,inquiries:0,offers:0});
-  await verifyPilotBrowser(admin,'Recherche – unkontaktiert');
+  await verifyPilotBrowser(admin,'Recherche – unkontaktiert',candidate);
   await post('/control',{action:'start'});
   const c=(await get()).candidates[0];
   const change=(action,extra={},status=200)=>post('/candidates/'+c.id,{action,evidence:note,confirmed:true,...extra},status);
@@ -61,8 +61,17 @@ try {
   const {specialistId}=await request('PUT','/specialist/profile',specialist,{
     companyName:name,postalCode:'52525',city:'Heinsberg',latitude:51.06,longitude:6.1,serviceRadiusKm:30,
     nicheId:niche,methodSummary:'CI-Test',portfolioTitle:'CI-Test',portfolioImageKey:'test.jpg'});
+  await db.query("UPDATE specialist_profiles SET company_name='Fremdbetrieb CI' WHERE id=$1",[specialistId]);
+  await change('activate',{profileId:specialistId},409);
+  await db.query("UPDATE specialist_profiles SET company_name=$2,latitude=52,longitude=13 WHERE id=$1",[specialistId,name]);
+  await change('activate',{profileId:specialistId},409);
+  await db.query("UPDATE specialist_profiles SET latitude=51.06,longitude=6.1 WHERE id=$1",[specialistId]);
   await change('activate',{profileId:specialistId});
   assert.equal((await get()).plan.metrics.profiles,1);
+  await db.query("UPDATE specialist_profiles SET company_name='Geänderter Fremdname CI' WHERE id=$1",[specialistId]);
+  assert.equal((await get()).plan.metrics.profiles,0);
+  await db.query("UPDATE specialist_profiles SET company_name=$2 WHERE id=$1",[specialistId,name]);
+  await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
   const {inquiryId}=await request('POST','/inquiries',customer,{nicheId:niche},201);
   const link={inquiryId,evidence:note,confirmed:true};
   await post('/inquiries',link,409);
@@ -73,7 +82,8 @@ try {
   await post('/inquiries',link);
   assert.equal((await get()).plan.metrics.inquiries,1);
   assert.equal((await get()).plan.metrics.offers,0);
-  await request('POST','/inquiries/'+inquiryId+'/match',customer,{customerLat:51.06,customerLon:6.1,limit:50});
+  const match=await request('POST','/inquiries/'+inquiryId+'/match',customer,{customerLat:51.06,customerLon:6.1,limit:50});
+  assert.ok(match.matches.some(x=>x.specialist_id===specialistId),'The actual specialist must pass tag and portfolio matching');
   await request('POST','/inquiries/'+inquiryId+'/transition',specialist,{targetStatus:'QUOTED',specialistId,quotedAmountEur:1200});
   let state=await get();
   assert.equal(state.plan.metrics.offers,1);
