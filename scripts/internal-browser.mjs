@@ -68,7 +68,7 @@ export async function withInternalBrowser(base,work) {
       const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
       // Never print the expression or protocol error, which may contain a
       // generated test password or token.
-      if(r.exceptionDetails)throw new Error('BROWSER_EVALUATION_FAILED');
+      if(r.exceptionDetails){const type=r.exceptionDetails.exception?.className;throw new Error('BROWSER_EVALUATION_FAILED'+(['TypeError','ReferenceError','SyntaxError','DOMException','Error'].includes(type)?'_'+type.toUpperCase():''));}
       return r.result.value;
     };
     const visible=selector=>evaluate("!!document.querySelector("+JSON.stringify(selector)+") && document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect().width>0");

@@ -5,7 +5,7 @@ import {purgeExpiredRevocations} from '../dist/auth/revocations.js';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 export async function testSessionHardening({db,base,accounts,authSecret,startSibling}){
   const customer=accounts.find(a=>a.role==='CUSTOMER'),specialist=accounts.find(a=>a.role==='SPECIALIST'),admin=accounts.find(a=>a.role==='ADMIN');
-  let sibling;
+  let sibling,phase='SERVER';
   async function raw(origin,method,path,token,body){
     const res=await fetch(origin+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
     return {status:res.status,json:await res.json(),cache:res.headers.get('cache-control')};
@@ -74,6 +74,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     // Actual app and Studio browser logout, keeping the old token ONLY in the
     // ephemeral browser JS context until the replay probe completes.
     for(const studio of [false,true]){
+      phase=studio?'STUDIO_REMOTE_LOGOUT':'APP_REMOTE_LOGOUT';
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,logout}=browser;
         await go(studio?'/studio':'/');await login(studio?admin:customer);
@@ -88,6 +89,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     // A deliberately failed real network request in the isolated browser:
     // clear local state and show the truthful warning; do not claim remote success.
     for(const studio of [false,true]){
+      phase=studio?'STUDIO_NETWORK_FAILURE':'APP_NETWORK_FAILURE';
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,logout,simulateLogoutNetworkFailure,simulateLogoutProxyFailure}=browser;
         await go(studio?'/studio':'/');await login(customer);
@@ -100,8 +102,8 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
         // Fixture cleanup: explicitly revoke this synthetic token after proving the failure.
         check(await evaluate("(async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+window.__s27old}});delete window.__s27old;return r.status})()")===200,'S27_FAILED_LOGOUT_FIXTURE_CLEANUP');
         if(!studio){
-          await login(customer);await evaluate("window.__s27old=localStorage.getItem('token');true");
-          simulateLogoutProxyFailure();await logout(key,'failed');
+          phase='APP_PROXY_RELOGIN';await login(customer);await evaluate("window.__s27old=localStorage.getItem('token');true");
+          phase='APP_PROXY_FAILURE';simulateLogoutProxyFailure();await logout(key,'failed');
           check(await evaluate("document.getElementById('msg').textContent.includes('kann bis zu ihrem Ablauf noch gültig sein')"),'S27_PROXY_DENIAL_FALSE_CONFIRMATION');
           check(await evaluate("(async()=>{const r=await fetch('/me',{headers:{authorization:'Bearer '+window.__s27old}});return r.status})()")===200,'S27_PROXY_DENIAL_ACTUAL_SESSION_WRONG');
           check(await evaluate("(async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+window.__s27old}});delete window.__s27old;return r.status})()")===200,'S27_PROXY_FIXTURE_CLEANUP');
@@ -112,22 +114,23 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     // successful login. Releasing old logout first revokes the old bearer;
     // delayed protected request returns 401. Neither response may alter new UI/session.
     for(const studio of [false,true]){
+      const label=studio?'STUDIO':'APP';phase=label+'_RACE_INITIAL';
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,role,logout,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest}=browser;
         await go(studio?'/studio':'/');await login(customer);
         const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',endpoint=studio?'/studio/me':'/me',statusId=studio?'message':'msg';
         const digest=await evaluate("(async()=>{const t="+store+".getItem("+JSON.stringify(key)+");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))).map(x=>x.toString(16).padStart(2,'0')).join('')})()");
-        holdSessionRequests(endpoint);
+        phase=label+'_RACE_HOLD';holdSessionRequests(endpoint);
         await evaluate("window.__s27oldOutcome='pending';void api('GET',"+JSON.stringify(endpoint)+").then(()=>{window.__s27oldOutcome='resolved';}).catch(e=>{window.__s27oldOutcome=e.code||'OTHER';});true");
         await waitHeldSessionRequest('protected');
         await evaluate("document.getElementById('logout').click()");
-        await waitHeldSessionRequest('logout');
+        await waitHeldSessionRequest('logout');phase=label+'_RACE_RELOGIN';
         check(await evaluate(store+'.getItem('+JSON.stringify(key)+')===null'),'S27_DELAYED_LOGOUT_NOT_LOCALLY_CLEARED');
         await login(specialist);
         check(await role()==='SPECIALIST','S27_NEW_LOGIN_BEFORE_OLD_RESPONSE_FAILED');
-        await releaseHeldSessionRequest('logout');
+        phase=label+'_RACE_RELEASE_LOGOUT';await releaseHeldSessionRequest('logout');
         await waitFor(async()=> (await db.query('SELECT count(*)::int AS n FROM revoked_sessions WHERE token_hash=$1',[digest])).rows[0].n===1,'S27_DELAYED_OLD_REVOCATION_NOT_PERSISTED');
-        await releaseHeldSessionRequest('protected');
+        phase=label+'_RACE_RELEASE_PROTECTED';await releaseHeldSessionRequest('protected');
         await waitFor(()=>evaluate("window.__s27oldOutcome==='STALE_SESSION'"),'S27_STALE_401_NOT_IGNORED');
         check(await role()==='SPECIALIST','S27_OLD_RESPONSE_CLEARED_NEW_SESSION');
         check(await evaluate("!document.getElementById("+JSON.stringify(statusId)+").dataset.logoutStatus&&!document.getElementById('logout').hidden"),'S27_OLD_RESPONSE_OVERWROTE_NEW_STATUS');
@@ -148,5 +151,6 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     const final=(await db.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM pilot_candidates) AS candidates")).rows[0];
     check(JSON.stringify(baseline)===JSON.stringify(final),'S27_UNEXPECTED_MARKETPLACE_OR_ACCOUNT_MUTATION');
     console.log('PASS S27 exact 500+5 bounded real PG expiry cleanup, valid revocation preserved, other session active, no account/pilot/credit/public gate mutations.');
-  }finally{if(sibling)await sibling.stop();}
+  }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S27_'+phase+'_'+code);}
+  finally{if(sibling)await sibling.stop();}
 }
