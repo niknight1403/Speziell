@@ -82,7 +82,12 @@ export async function withInternalBrowser(base,work) {
       await waitFor(()=>visible('input[type=email]'),'LOGIN_FORM_MISSING');
       // Real rendered form; no direct token injection, no public registration.
       await evaluate("(()=>{const form=Array.from(document.querySelectorAll('form')).find(f=>f.querySelector('input[type=email]:not(:disabled)')&&f.querySelector('input[type=password]:not(:disabled)'));if(!form)throw Error('login');form.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";form.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";form.querySelector('button[type=submit]').click();return true;})()");
-      await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');
+      try{await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');}
+      catch(err){
+        const flags=await evaluate("(()=>{const s=(document.getElementById('msg')||document.getElementById('message'))?.textContent||'';return {rate:s.includes('Zu viele'),credentials:s.includes('Passwort')&&s.includes('falsch'),network:s.includes('Keine Verbindung'),invalid:!!document.querySelector('[aria-invalid=true]'),disabled:!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Anmelden'&&b.disabled),token:!!(localStorage.getItem('token')||sessionStorage.getItem('studio-token'))}})()");
+        console.log('S28 fixture login diagnostic '+JSON.stringify(flags));
+        throw err;
+      }
     };
     const logout=async (storageKey,expected='confirmed')=>{
       const storage=storageKey==='studio-token'?'sessionStorage':'localStorage';
@@ -137,7 +142,7 @@ export async function withInternalBrowser(base,work) {
       const spec=keys[key];if(!spec||typeof shift!=='boolean'||(shift&&key!=='Tab'))throw new Error('S28_KEY_NOT_APPROVED');
       const [value,code,vk]=spec;
       const opts={key:value,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers:shift?8:0};
-      await cdp('Input.dispatchKeyEvent',{type:'keyDown',...opts});
+      await cdp('Input.dispatchKeyEvent',{type:'keyDown',...opts,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:key==='Space'?{text:' ',unmodifiedText:' '}: {})});
       await cdp('Input.dispatchKeyEvent',{type:'keyUp',...opts});
     };
     const reflow=async(width,height,big=false)=>{

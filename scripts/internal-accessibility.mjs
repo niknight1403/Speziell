@@ -48,7 +48,8 @@ export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
     await waitFor(()=>b.evaluate("document.activeElement.id==="+JSON.stringify(root)),'S28_SKIP_TARGET_FAILED');
     if(probe){
       await pressText(b,'Anmelden');
-      await waitFor(()=>b.evaluate("document.activeElement.matches('input[type=email]')&&document.activeElement.getAttribute('aria-invalid')==='true'"),'S28_NATIVE_INVALID_NOT_FOCUSED');
+      try{await waitFor(()=>b.evaluate("document.activeElement.matches('input[type=email]')&&document.activeElement.getAttribute('aria-invalid')==='true'"),'S28_NATIVE_INVALID_NOT_FOCUSED',3000);}
+      catch(err){console.log('S28 native invalid diagnostic '+JSON.stringify(await b.evaluate("(()=>{const e=document.activeElement,field=document.querySelector('input[type=email]:not(:disabled)');return {active:e.tagName,activeType:e.type||null,activeInvalid:e.getAttribute('aria-invalid'),emailRequired:field?.required,emailValueLength:field?.value.length,emailMissing:field?.validity.valueMissing,emailInvalid:field?.getAttribute('aria-invalid'),errors:document.querySelectorAll('.field-error').length,invalids:document.querySelectorAll('[aria-invalid=true]').length}})()")));throw err;}
       check(await b.evaluate("(()=>{const e=document.activeElement;const id=e.dataset.a11yError;return !!id&&e.getAttribute('aria-describedby').split(' ').includes(id)&&document.getElementById(id)?.textContent.includes('Bitte');})()"),'S28_FIELD_ERROR_NOT_LINKED');
     }
     const sel=studio?'#main form':'#view form';
