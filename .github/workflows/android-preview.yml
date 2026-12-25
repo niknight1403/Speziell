@@ -1,4 +1,4 @@
-name: Speziell Android Beta
+name: Speziell Android Internal Beta
 on:
   pull_request:
     paths: ['android/**', '.github/workflows/android-preview.yml']
@@ -17,7 +17,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with: { persist-credentials: false }
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with: { distribution: temurin, java-version: '21' }
       - name: Install Android SDK and emulator image
@@ -68,72 +70,57 @@ jobs:
             sleep 3
           done
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
-          bash android/emulator-smoke.sh android-out
-      - name: Save failure diagnostics
+          apk="$PWD/android-out/Speziell-0.1.0-beta.2-intern.apk"
+          bash android/emulator-smoke.sh android-out/cycle1 "$apk"
+          (cd android-out && sha256sum -c SHA256SUMS)
+          bash android/emulator-smoke.sh android-out/cycle2 "$apk"
+          (cd android-out && sha256sum -c SHA256SUMS)
+          echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
+      - name: Verify source revision and encrypt internal delivery
+        run: |
+          set -euo pipefail
+          expected="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(cat android-out/SOURCE_REVISION)" = "$expected"
+          (cd android-out && sha256sum -c SHA256SUMS)
+          test -s android-out/cycle1/app-live.xml && test -s android-out/cycle2/app-live.xml
+          test -s android-out/cycle1/offline-ui.xml && test -s android-out/cycle2/offline-ui.xml
+          test -s android-out/cycle1/signup-ui.xml && test -s android-out/cycle2/signup-ui.xml
+          cert=android/internal-delivery-beta2.pem
+          fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
+          test "$fingerprint" = 'B0:89:B9:64:81:1C:B6:70:AB:76:F1:BB:15:18:B6:6A:04:7E:BD:97:35:9A:DA:4A:E0:D3:F6:49:AD:C8:4C:D5'
+          # Public repository: only authenticated-encrypted byte archives are
+          # transferable. The corresponding private key is not available in CI.
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta2-Internal.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz"
+          (cd "$RUNNER_TEMP" && sha256sum Speziell-Beta2-Internal.cms > Speziell-Beta2-Internal.cms.sha256)
+      - name: Upload encrypted internal evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Speziell-Beta2-Internal-Encrypted
+          path: |
+            ${{ runner.temp }}/Speziell-Beta2-Internal.cms
+            ${{ runner.temp }}/Speziell-Beta2-Internal.cms.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Encrypt failure diagnostics (no raw public artifact)
+        if: failure()
+        run: |
+          set -euo pipefail
+          test -d android-out || exit 0
+          cert=android/internal-delivery-beta2.pem
+          fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
+          test "$fingerprint" = 'B0:89:B9:64:81:1C:B6:70:AB:76:F1:BB:15:18:B6:6A:04:7E:BD:97:35:9A:DA:4A:E0:D3:F6:49:AD:C8:4C:D5'
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta2-failure.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta2-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta2-Failure.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta2-failure.tar.gz"
+      - name: Upload encrypted failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Speziell-Android-Failure-Diagnostics
-          path: |
-            android-out/emulator.log
-            android-out/*.xml
-            android-out/*.png
-            android-out/*.txt
+          name: Speziell-Beta2-Internal-Failure-Encrypted
+          path: ${{ runner.temp }}/Speziell-Beta2-Failure.cms
           if-no-files-found: warn
-          retention-days: 7
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Speziell-Android-Beta
-          path: |
-            android-out/Speziell-0.1.0-beta.1.apk
-            android-out/SHA256SUMS
-            android-out/SOURCE_REVISION
-            android-out/package.txt
-            android-out/signature.txt
-            android-out/*.xml
-            android-out/*.png
-            android-out/launch.txt
-            android-out/offline.txt
-            android-out/offline-launch.txt
-            android-out/crash.txt
-            android-out/install.txt
-            android-out/online-network.txt
-            android-out/host-health.txt
-            android-out/guest-dns.txt
-          if-no-files-found: error
-          retention-days: 7
-  publish:
-    # Only the owner's explicitly requested beta release from main. PR runs cannot publish.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: android
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - name: Verify matching backend CI and publish immutable beta
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag='v0.1.0-android-beta.1'
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'Release already exists; never replace it.'
-            exit 0
-          fi
-          for i in $(seq 1 30); do
-            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[0].conclusion // "pending"')
-            if [ "$result" = success ]; then break; fi
-            if [ "$result" != pending ] && [ -n "$result" ]; then exit 1; fi
-            sleep 10
-          done
-          [ "$result" = success ]
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          [ "$latest" = "$GITHUB_SHA" ]
-          mkdir evidence
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n Speziell-Android-Beta -D evidence
-          [ "$(cat evidence/SOURCE_REVISION)" = "$GITHUB_SHA" ]
-          (cd evidence && sha256sum -c SHA256SUMS)
-          test -s evidence/app-live.xml && test -s evidence/studio-live.xml && test -s evidence/offline-ui.xml
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Speziell Android 0.1.0 Beta 1' --notes 'Erste separate Android-Beta (native WebView-Hülle der live bereitgestellten Speziell-Web-App). Verifizierte Preview-Signatur, kein Play-/Produktiv-Signaturschlüssel. Android 8+; Internet für Inhalte erforderlich. CI: Backend/DB und echter Android-Emulator inkl. App, Studio und Offline-Hinweis. Das Beta-Paket kann wegen einer neuen Preview-Signatur später eine Neuinstallation benötigen; keine Produktion-Updategarantie.' evidence/Speziell-0.1.0-beta.1.apk evidence/SHA256SUMS evidence/SOURCE_REVISION evidence/signature.txt
+          retention-days: 3
+  # Intentionally no publish/draft-release job and no tag creation.
+  # The public repository must not disclose a downloadable internal APK.

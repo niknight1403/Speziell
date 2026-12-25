@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
@@ -32,6 +34,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.util.Collections;
+import java.util.EnumSet;
 
 public final class MainActivity extends Activity {
     private static final int PAPER=Color.rgb(246,243,238), GREEN=Color.rgb(31,58,52), RUST=Color.rgb(169,78,38);
@@ -41,6 +44,7 @@ public final class MainActivity extends Activity {
     private LinearLayout failure;
     private String lastPage=OriginPolicy.ORIGIN+"/";
     private ValueCallback<Uri[]> picker;
+    private EnumSet<FileSelectionPolicy.Kind> pickerKinds;
     private GeolocationPermissions.Callback geo;
     private String geoOrigin;
     private boolean failed;
@@ -60,6 +64,7 @@ public final class MainActivity extends Activity {
             return insets;
         });
         TextView title=new TextView(this); title.setText("Speziell"); title.setTextColor(Color.WHITE); title.setTextSize(24); title.setGravity(Gravity.CENTER_VERTICAL); title.setPadding(dp(16),dp(10),dp(16),dp(4)); root.addView(title);
+        TextView beta=new TextView(this); beta.setText("Interner Test · 0.1.0-beta.2"); beta.setTextColor(Color.WHITE); beta.setTextSize(13); beta.setPadding(dp(16),0,dp(16),dp(5)); root.addView(beta);
         LinearLayout nav=new LinearLayout(this); nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(8),0,dp(8),dp(6));
         nav.addView(button("Anfragen",v->navigate(OriginPolicy.ORIGIN+"/")),new LinearLayout.LayoutParams(0,-2,1));
         nav.addView(button("Studio",v->navigate(OriginPolicy.ORIGIN+"/studio")),new LinearLayout.LayoutParams(0,-2,1));
@@ -106,7 +111,14 @@ public final class MainActivity extends Activity {
             @Override public void onGeolocationPermissionsHidePrompt(){cancelGeo();}
             @Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams params){
                 if(!OriginPolicy.allowed(w.getUrl())){cb.onReceiveValue(null);return true;}
-                cancelPicker();picker=cb;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","application/pdf"});
+                cancelPicker();
+                EnumSet<FileSelectionPolicy.Kind> allowed=FileSelectionPolicy.accepted(params==null?null:params.getAcceptTypes());
+                if(allowed.isEmpty()){cb.onReceiveValue(null);return true;}
+                picker=cb;pickerKinds=allowed;
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);
+                String[] types=FileSelectionPolicy.mimeTypes(allowed);
+                intent.setType(types.length==1?types[0]:"*/*");
+                if(types.length>1)intent.putExtra(Intent.EXTRA_MIME_TYPES,types);
                 try{startActivityForResult(intent,FILE);}catch(android.content.ActivityNotFoundException e){cancelPicker();Toast.makeText(MainActivity.this,"Keine Dateiauswahl verfügbar.",Toast.LENGTH_SHORT).show();} return true;
             }
         });
@@ -116,9 +128,24 @@ public final class MainActivity extends Activity {
     private boolean hasLocation(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private void finishGeo(boolean allow){if(geo!=null){geo.invoke(geoOrigin,allow&&OriginPolicy.allowed(web.getUrl()),false);geo=null;geoOrigin=null;}}
     private void cancelGeo(){finishGeo(false);}
-    private void cancelPicker(){if(picker!=null){picker.onReceiveValue(null);picker=null;}}
+    private void cancelPicker(){if(picker!=null){picker.onReceiveValue(null);picker=null;}pickerKinds=null;}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==LOCATION)finishGeo(hasLocation());}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==FILE&&picker!=null){Uri uri=result==RESULT_OK&&data!=null?data.getData():null;String mime=null;try{if(uri!=null&&"content".equals(uri.getScheme()))mime=getContentResolver().getType(uri);}catch(RuntimeException ignored){}picker.onReceiveValue(mime!=null&&(mime.startsWith("image/")||mime.equals("application/pdf"))?new Uri[]{uri}:null);picker=null;}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==FILE&&picker!=null){
+        Uri uri=result==RESULT_OK&&data!=null?data.getData():null;
+        String mime=null,name=null;
+        if(uri!=null&&"content".equals(uri.getScheme())&&OriginPolicy.allowed(web.getUrl())){
+            try{
+                mime=getContentResolver().getType(uri);
+                if(pickerKinds!=null&&pickerKinds.contains(FileSelectionPolicy.Kind.JSON)){
+                    try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+                        if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);
+                    }
+                }
+            }catch(RuntimeException ignored){}
+            picker.onReceiveValue(FileSelectionPolicy.allowedResult(pickerKinds,mime,name)?new Uri[]{uri}:null);
+        }else picker.onReceiveValue(null);
+        picker=null;pickerKinds=null;
+    }}
     @Override public void onBackPressed(){if(failed){navigate(OriginPolicy.ORIGIN+"/");}else if(web.canGoBack()){web.goBack();}else super.onBackPressed();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);web.saveState(out);}
     @Override protected void onDestroy(){cancelPicker();cancelGeo();web.stopLoading();web.destroy();super.onDestroy();}
