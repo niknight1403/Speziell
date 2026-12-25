@@ -43,6 +43,9 @@ export async function testMessageInbox({db,base,accounts,profile,fakeAccount}){
   check(replay.id===sent.id&&!replay.body.includes(detail.contactEmail)&&!replay.body.includes(detail.contactName),'S25_REVOKED_REPLAY_LEAK');
   const otherMessage=await call('POST',otherChat,ct,{body:'Anderes synthetisches Gespräch',clientMessageId:randomUUID()});
   const first=(await call('GET',chat+'?limit=50',ct));
+  check(typeof first.nextCursor==='string'&&first.nextCursor.length>0,'S25_FIRST_CURSOR_MISSING');
+  const secondPage=await call('GET',chat+'?limit=50&cursor='+encodeURIComponent(first.nextCursor),ct);
+  check(secondPage.messages.length===50&&!secondPage.messages.some(x=>first.messages.some(y=>y.id===x.id)),'S25_API_SECOND_PAGE_DUPLICATE_OR_MISSING');
   const specialistState=await call('GET',chat+'?limit=50',st);
   check(first.unreadCount===117&&specialistState.unreadCount===119,'S25_INITIAL_UNREAD_WRONG');
   check(first.lastReadMessageId===null&&specialistState.lastReadMessageId===null,'S25_GET_IMPLICIT_READ');
@@ -80,8 +83,12 @@ export async function testMessageInbox({db,base,accounts,profile,fakeAccount}){
     const older=card+".querySelectorAll('button')";
     const clickOlder="Array.from("+older+").find(b=>b.textContent==='Ältere Nachrichten laden').click()";
     for(const count of [100,150,200,236]){
+      check(await evaluate("Array.from("+older+").some(b=>b.textContent==='Ältere Nachrichten laden'&&!b.hidden&&!b.disabled)"),'S25_OLDER_BUTTON_NOT_ENABLED_'+count);
       await evaluate(clickOlder);
-      await waitFor(()=>evaluate(card+".querySelectorAll('.message-item').length==="+count),'S25_OLDER_PAGE_'+count+'_MISSING');
+      try{await waitFor(()=>evaluate(card+".querySelectorAll('.message-item').length==="+count),'S25_OLDER_PAGE_'+count+'_MISSING');}catch{
+        const diag=await evaluate("(()=>({count:"+card+".querySelectorAll('.message-item').length,code:(document.getElementById('msg').textContent.includes('Nachrichtenliste')?'BAD_CURSOR':document.getElementById('msg').textContent.includes('INTERNAL_SERVER_ERROR')?'SERVER':document.getElementById('msg').textContent?'OTHER':'EMPTY')}))()");
+        throw new Error('S25_OLDER_PAGE_'+count+'_GOT_'+diag.count+'_'+diag.code);
+      }
     }
     const ids=await evaluate("Array.from("+card+".querySelectorAll('.message-item')).map(x=>x.dataset.messageId)");
     check(JSON.stringify(ids)===JSON.stringify(firstIds),'S25_PAGING_DUPLICATE_OR_LOSS');
