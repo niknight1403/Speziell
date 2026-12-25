@@ -80,3 +80,22 @@ a{color:var(--green)}
 .message-state{font-weight:650}
 .message-thread button,.message-inbox-items button{max-width:100%}
 .message-thread button[hidden],#message-inbox button[hidden]{display:none}
+
+/* S28: persistent live regions, skip target, keyboard focus and reflow. */
+.skip-link{position:absolute;z-index:20;inset:.5rem auto auto .5rem;max-width:calc(100% - 1rem);padding:.7rem 1rem;border-radius:8px;background:var(--green);color:white;transform:translateY(calc(-100% - 1rem));overflow-wrap:anywhere}
+.skip-link:focus{transform:none}
+.view-heading:focus,main[tabindex="-1"]:focus,#msg:focus,#message:focus{outline:3px solid #b47520;outline-offset:3px;scroll-margin-block:1rem}
+#msg,#message{color:var(--ink);scroll-margin-block:1rem}
+#msg[data-kind=error],#message[data-kind=error]{color:var(--danger);background:#fff4db;border-radius:8px;padding:.65rem .85rem;width:calc(100% - 2rem)}
+#msg:empty,#message:empty{display:block;position:absolute;inline-size:1px;block-size:1px;min-height:0;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.field-error{display:block;margin:-.35rem 0 .75rem;color:var(--danger);font-size:.875rem;overflow-wrap:anywhere}
+[aria-invalid=true]{border:2px solid var(--danger)}
+.form-help{color:var(--muted);font-size:.875rem}
+.niche-submit{margin:.65rem 0 0;width:100%;background:var(--green);color:white}
+.niche-chips input[type=radio]:focus-visible{outline-offset:2px}
+.section-nav{flex-wrap:wrap}
+.section-nav .nav-action{flex:1 1 min(100%,4.5rem);overflow-wrap:anywhere}
+.row strong,.row span,.row small,.message-inbox-items .row{min-width:0;overflow-wrap:anywhere;white-space:normal}
+button,select{overflow-wrap:anywhere}
+select{white-space:normal}
+@media (max-width:42rem){.section-nav .nav-action{flex-basis:min(100%,4rem)}}

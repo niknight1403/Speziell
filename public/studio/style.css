@@ -9,7 +9,7 @@ h3{margin:0;font-size:1rem}
 button.quiet{background:var(--pale);color:var(--ink);border-color:var(--line)}
 .app-header button{background:transparent;color:var(--ink);border-color:var(--line)}
 #message{width:100%;max-width:860px;margin:.65rem auto 0;padding:0 1rem;min-height:1.5em;font-weight:650;overflow-wrap:anywhere}
-#message:empty{display:none}
+#message:empty{display:block;position:absolute;inline-size:1px;block-size:1px;min-height:0;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #message.error{color:var(--danger)}
 .item{border-top:1px solid var(--line);padding:.9rem 0;min-width:0}
 .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;margin:.6rem 0}
@@ -25,3 +25,5 @@ section ul,section ol{padding-inline-start:1.25rem}
 @media(max-width:360px){main{padding:.8rem}main section{padding:.8rem}.brand{font-size:1.25rem}}
 
 #pilot-evidence code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:.82rem;margin:.5rem 0}
+
+#message[data-kind=error]{color:var(--danger)}

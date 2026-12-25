@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testAccessibility} from './internal-accessibility.mjs';
 import {testSessionHardening} from './internal-session-hardening.mjs';
 import {testPilotEvidence} from './internal-pilot-evidence.mjs';
 import {testMessageInbox} from './internal-message-inbox.mjs';
@@ -207,6 +208,8 @@ try{
     }catch(e){await stopChild(child);throw e;}
   };
   await testSessionHardening({db,base,accounts,authSecret,startSibling});
+  stage='S28-accessibility';
+  await testAccessibility({db,base,accounts,profile,fakeAccount});
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));

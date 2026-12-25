@@ -79,13 +79,13 @@ try{
   assert.ok(emptyId);
   const closedUi=await browser('http://127.0.0.1:'+app.server.address().port+'/','closed');
   assert.match(closedUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
-  assert.match(closedUi,/<button type="submit">Anmelden<\/button>/);
+  assert.match(closedUi,/<button type="submit"(?![^>]*\bdisabled\b)[^>]*>Anmelden<\/button>/);
   assert.ok(closedUi.includes('Neue Registrierungen sind bis zur vollständigen rechtlichen und öffentlichen Freigabe gesperrt.'));
   const closedLaunchUi=await browser('http://127.0.0.1:'+launchClosed.server.address().port+'/','launch-closed');
   assert.match(closedLaunchUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
-  assert.match(closedLaunchUi,/<button type="submit">Anmelden<\/button>/);
+  assert.match(closedLaunchUi,/<button type="submit"(?![^>]*\bdisabled\b)[^>]*>Anmelden<\/button>/);
   const openUi=await browser('http://localhost:3000/','open');
-  assert.match(openUi,/<button type="submit">Konto anlegen<\/button>/);
+  assert.match(openUi,/<button type="submit"(?![^>]*\bdisabled\b)[^>]*>Konto anlegen<\/button>/);
   console.log('Reale Browser- und HTTP-Abnahme: unvollständige Rechtshinweise oder fehlende separate Launch-Freigabe sperren Registrierung, bestehende ADMIN/CUSTOMER/SPECIALIST-Anmeldung bleibt funktionsfähig.');
   const sp=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'CI-Privacy-Fachbetrieb','52525','Heinsberg',51.06,6.1,30) RETURNING id",[specialist.id])).rows[0].id;
   const inquiry=(await db.query("INSERT INTO inquiries (customer_id,niche_id,created_at,updated_at,status) VALUES ($1,$2,now()-interval '2 days',now()-interval '2 days','CANCELED') RETURNING id",[subject.id,niche])).rows[0].id;
