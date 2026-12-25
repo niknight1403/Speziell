@@ -96,7 +96,7 @@ async function hashDatabase(client,target){
   check(images.length>0&&images.every(x=>Buffer.isBuffer(x.data)&&sha(x.data)===x.jpeg_sha256),'S29_SOURCE_OR_RESTORED_JPEG_HASH_INVALID');
   const imageHashes=images.map(x=>({key:x.key,bytes:x.data.length,sha256:sha(x.data)}));
   const manifest={tables:data,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
-  return {manifest,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
+  return {manifest,structure,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
 }
 async function verifyArchive(file,expected){
   const info=await lstat(file);
@@ -170,6 +170,20 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     if(restoredBefore.digest!==sourceBefore.digest){
       const differing=Object.keys(sourceBefore.manifest.tables).filter(k=>canonicalJson(sourceBefore.manifest.tables[k])!==canonicalJson(restoredBefore.manifest.tables[k]??null));
       const category=differing.length?'TABLE_'+differing[0].toUpperCase():sourceBefore.manifest.structureSha256!==restoredBefore.manifest.structureSha256?'STRUCTURE':sourceBefore.manifest.imageSha256!==restoredBefore.manifest.imageSha256?'IMAGE':'SEQUENCES_OR_MANIFEST';
+      if(category==='STRUCTURE'){
+        // Metadata-only diagnostic: public schema object names and definition hashes;
+        // no row values or raw SQL literal/function body are printed.
+        const left=new Map(sourceBefore.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+        const right=new Map(restoredBefore.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+        const keys=[...new Set([...left.keys(),...right.keys()])];
+        for(const key of keys.filter(k=>left.get(k)!==right.get(k)).slice(0,8)){
+          const l=left.get(key)??'',r=right.get(key)??'';
+          const normalized=v=>v.replace(/\\s+/g,' ').trim();
+          let i=0;while(i<Math.min(l.length,r.length)&&l[i]===r[i])i++;
+          const nearby=v=>v.slice(Math.max(0,i-24),i+40).replace(/'[^']*'/g,"'<literal>'").replace(/[^a-zA-Z0-9_ .,:()=><?!*-]/g,'?');
+          console.log('S29 STRUCTURE DIFF '+key.replace(/[^a-zA-Z0-9_ :(),.-]/g,'?')+' len='+l.length+'/'+r.length+' whitespaceSame='+(normalized(l)===normalized(r))+' offset='+i+' from='+nearby(l)+' to='+nearby(r));
+        }
+      }
       throw new Error('S29_FINGERPRINT_MISMATCH_'+category);
     }
     await migrateRestored(pair.restore);await migrateRestored(pair.restore);
