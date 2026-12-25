@@ -60,3 +60,4 @@ jobs:
           npm run smoke
           node --check public/studio/app.js
           CI=true SPEZIELL_PILOT_TEST=1 node scripts/smoke-pilot.mjs
+          CI=true SPEZIELL_PRIVACY_TEST=1 node scripts/test-privacy.mjs
