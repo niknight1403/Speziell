@@ -75,13 +75,23 @@ async function hashDatabase(client,target){
     }
     data[name]={count:rows.length,sha256:h.digest('hex')};
   }
+  // Evaluate the real restored view rows too, not just their deparsed SQL.
+  const viewNames=(await client.query("SELECT viewname FROM pg_views WHERE schemaname=current_schema() ORDER BY viewname::text COLLATE \"C\"")).rows.map(r=>r.viewname);
+  check(viewNames.includes('validated_specialist_references')&&viewNames.includes('specialist_niche_readiness'),'S29_REQUIRED_VIEW_MISSING');
+  const views={};
+  for(const name of viewNames){
+    const rows=(await client.query('SELECT to_jsonb(v)::text AS row FROM '+ident(name)+' v ORDER BY to_jsonb(v)::text COLLATE "C" LIMIT $1',[MAX_ROWS+1])).rows;
+    check(rows.length<=MAX_ROWS,'S29_VIEW_ROW_LIMIT');
+    const h=createHash('sha256');for(const r of rows){const bytes=Buffer.from(r.row,'utf8');totalBytes+=bytes.length;check(totalBytes<=MAX_ARCHIVE,'S29_FINGERPRINT_SIZE_LIMIT');h.update(bytes.length+':');h.update(bytes);}
+    views[name]={count:rows.length,sha256:h.digest('hex')};
+  }
   const sequences=(await client.query("SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='S' ORDER BY relname::text COLLATE \"C\"")).rows;
   const seq={};for(const row of sequences)seq[row.relname]=(await client.query('SELECT last_value::text,is_called FROM '+ident(row.relname))).rows[0];
   const structure=(await client.query(`SELECT kind,key,definition FROM (
     SELECT 'column' AS kind,c.relname||'.'||a.attname AS key,format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull::text||'|'||COALESCE(pg_get_expr(d.adbin,d.adrelid),'') AS definition
     FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
-    WHERE n.nspname=current_schema() AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped
+    WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v') AND a.attnum>0 AND NOT a.attisdropped
     UNION ALL SELECT 'constraint',c.relname||'.'||k.conname,pg_get_constraintdef(k.oid,true)
     FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema()
     UNION ALL SELECT 'index',indexname,indexdef FROM pg_indexes WHERE schemaname=current_schema()
@@ -95,8 +105,76 @@ async function hashDatabase(client,target){
   const images=(await client.query("SELECT key,data,jpeg_sha256 FROM media_files WHERE jpeg_sha256 IS NOT NULL ORDER BY key COLLATE \"C\"")).rows;
   check(images.length>0&&images.every(x=>Buffer.isBuffer(x.data)&&sha(x.data)===x.jpeg_sha256),'S29_SOURCE_OR_RESTORED_JPEG_HASH_INVALID');
   const imageHashes=images.map(x=>({key:x.key,bytes:x.data.length,sha256:sha(x.data)}));
-  const manifest={tables:data,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
+  const manifest={tables:data,views,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
   return {manifest,structure,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
+}
+// PostgreSQL's dump/reparse of the known readiness view can flatten a nested
+// mutually associative AND group. Accept only exactly one redundant matching
+// parenthesis pair, with the enclosed expression and its parent both positive
+// AND groups, no OR/NOT at their own level, and the group as a whole operand.
+// No generic whitespace/parenthesis stripping or arbitrary view differences.
+function parens(sql){
+  const stack=[],pairs=[];let quote=null;
+  for(let i=0;i<sql.length;i++){
+    const c=sql[i];
+    if(quote){if(c===quote){if(sql[i+1]===quote)i++;else quote=null;}continue;}
+    if(c==="'"||c==='"'){quote=c;continue;}
+    if(c==='(')stack.push(i);
+    if(c===')'){const open=stack.pop();if(open===undefined)return [];pairs.push({open,close:i,parent:stack.at(-1)});}
+  }
+  return stack.length||quote?[]:pairs;
+}
+function topWords(sql){
+  let depth=0,quote=null,words=[];
+  for(let i=0;i<sql.length;i++){
+    const c=sql[i];if(quote){if(c===quote){if(sql[i+1]===quote)i++;else quote=null;}continue;}
+    if(c==="'"||c==='"'){quote=c;continue;}
+    if(c==='('){depth++;continue;}if(c===')'){depth--;continue;}
+    if(depth===0&&/[a-zA-Z_]/.test(c)){let j=i+1;while(j<sql.length&&/[a-zA-Z0-9_]/.test(sql[j]))j++;words.push(sql.slice(i,j).toUpperCase());i=j-1;}
+  }
+  return words;
+}
+function associativeAndOnly(a,b){
+  const [long,short]=a.length>b.length?[a,b]:[b,a];
+  if(long.length-short.length!==2)return false;
+  const begin=long.indexOf('AS enabled,'),end=long.indexOf('AS profile_valid',begin);
+  if(begin<0||end<=begin)return false;
+  const pairs=parens(long);
+  for(const pair of pairs){
+    if(pair.parent===undefined||pair.open<begin||pair.close>=end)continue;
+    if(long.slice(0,pair.open)+long.slice(pair.open+1,pair.close)+long.slice(pair.close+1)!==short)continue;
+    const parent=pairs.find(x=>x.open===pair.parent);
+    if(!parent)continue;
+    const inside=topWords(long.slice(pair.open+1,pair.close)),outside=topWords(long.slice(parent.open+1,parent.close));
+    if(!inside.includes('AND')||!outside.includes('AND')||inside.some(x=>x==='OR'||x==='NOT')||outside.some(x=>x==='OR'||x==='NOT'))continue;
+    const before=long.slice(parent.open+1,pair.open).trim(),after=long.slice(pair.close+1,parent.close).trim();
+    if((!before||/\bAND$/i.test(before))&&(!after||/^AND\b/i.test(after)))return true;
+  }
+  return false;
+}
+function compareDatabases(source,restored){
+  const left=source.manifest,right=restored.manifest;
+  const {structureSha256:ls,...ld}=left,{structureSha256:rs,...rd}=right;
+  if(canonicalJson(ld)!==canonicalJson(rd)){
+    const differing=Object.keys(left.tables).filter(k=>canonicalJson(left.tables[k])!==canonicalJson(right.tables[k]??null));
+    const category=differing.length?'TABLE_'+differing[0].toUpperCase():left.imageSha256!==right.imageSha256?'IMAGE':canonicalJson(left.views)!==canonicalJson(right.views)?'VIEW_ROWS':'SEQUENCE_OR_MANIFEST';
+    throw new Error('S29_FINGERPRINT_MISMATCH_'+category);
+  }
+  if(ls===rs)return source.digest;
+  const l=new Map(source.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+  const r=new Map(restored.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+  const keys=[...new Set([...l.keys(),...r.keys()])],diff=keys.filter(k=>l.get(k)!==r.get(k));
+  const viewKey='view:specialist_niche_readiness';
+  if(diff.length!==1||diff[0]!==viewKey||!associativeAndOnly(l.get(viewKey)??'',r.get(viewKey)??'')){
+    console.log('S29 STRUCTURE DIFFERENCE '+diff.slice(0,8).map(x=>x.replace(/[^a-zA-Z0-9_ :(),.-]/g,'?')).join(','));
+    throw new Error('S29_FINGERPRINT_MISMATCH_STRUCTURE');
+  }
+  // Both manifests have identical view values and output-column fingerprints.
+  // Choose the shorter (constant associative) representation for the single
+  // proven PostgreSQL deparse/reparse difference. All other definitions exact.
+  const canonical=source.structure.map(x=>x.kind+':'+x.key===viewKey?{...x,definition:l.get(viewKey).length<r.get(viewKey).length?l.get(viewKey):r.get(viewKey)}:x);
+  console.log('PASS S29 exact schema definitions except one proven associative AND deparse grouping; view rows and output columns exact.');
+  return sha(canonicalJson({...left,structureSha256:sha(canonicalJson(canonical))}));
 }
 async function verifyArchive(file,expected){
   const info=await lstat(file);
@@ -121,6 +199,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     await reject('UNSAFE_INTERNAL_TEST_DSN',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_DATABASE_URL:unsafe.href},target));
     await reject('S29_RESTORE_MUST_BE_DISTINCT',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_DATABASE_URL:target.adminDsn},target));
     await reject('S29_RESTORE_MUST_BE_DISTINCT',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_CONTAINER_ID:pair.sourceId},target));
+    check(associativeAndOnly('SELECT x AS enabled, ((a AND b) AND c) AS profile_valid','SELECT x AS enabled, (a AND b AND c) AS profile_valid')&&!associativeAndOnly('SELECT x AS enabled, ((a OR b) AND c) AS profile_valid','SELECT x AS enabled, (a OR b AND c) AS profile_valid')&&!associativeAndOnly('SELECT ((a AND b) AND c) AS other','SELECT (a AND b AND c) AS other'),'S29_AND_NORMALIZATION_CONTROL_FAILED');
     await binding(target,pair.sourceId,pair.marker,'source');await binding(pair.restore,pair.restoreId,pair.marker,'restore');
     await reject('S29_DOCKER_OWNERSHIP_MISMATCH',()=>binding(pair.restore,pair.sourceId,pair.marker,'restore'));
     await assertSchemaConnection(db,target);
@@ -167,29 +246,11 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     const restoredMarker=(await restoredDb.query('SELECT run_id::text FROM internal_fixture_run')).rows;
     check(restoredMarker.length===1&&restoredMarker[0].run_id===marker,'S29_RESTORED_SOURCE_MARKER_MISMATCH');ownedSchema=true;
     const restoredBefore=await hashDatabase(restoredDb,pair.restore);
-    if(restoredBefore.digest!==sourceBefore.digest){
-      const differing=Object.keys(sourceBefore.manifest.tables).filter(k=>canonicalJson(sourceBefore.manifest.tables[k])!==canonicalJson(restoredBefore.manifest.tables[k]??null));
-      const category=differing.length?'TABLE_'+differing[0].toUpperCase():sourceBefore.manifest.structureSha256!==restoredBefore.manifest.structureSha256?'STRUCTURE':sourceBefore.manifest.imageSha256!==restoredBefore.manifest.imageSha256?'IMAGE':'SEQUENCES_OR_MANIFEST';
-      if(category==='STRUCTURE'){
-        // Metadata-only diagnostic: public schema object names and definition hashes;
-        // no row values or raw SQL literal/function body are printed.
-        const left=new Map(sourceBefore.structure.map(x=>[x.kind+':'+x.key,x.definition]));
-        const right=new Map(restoredBefore.structure.map(x=>[x.kind+':'+x.key,x.definition]));
-        const keys=[...new Set([...left.keys(),...right.keys()])];
-        for(const key of keys.filter(k=>left.get(k)!==right.get(k)).slice(0,8)){
-          const l=left.get(key)??'',r=right.get(key)??'';
-          const normalized=v=>v.replace(/\\s+/g,' ').trim();
-          let i=0;while(i<Math.min(l.length,r.length)&&l[i]===r[i])i++;
-          const nearby=v=>v.slice(Math.max(0,i-24),i+40).replace(/'[^']*'/g,"'<literal>'").replace(/[^a-zA-Z0-9_ .,:()=><?!*-]/g,'?');
-          console.log('S29 STRUCTURE DIFF '+key.replace(/[^a-zA-Z0-9_ :(),.-]/g,'?')+' len='+l.length+'/'+r.length+' whitespaceSame='+(normalized(l)===normalized(r))+' offset='+i+' from='+nearby(l)+' to='+nearby(r));
-        }
-      }
-      throw new Error('S29_FINGERPRINT_MISMATCH_'+category);
-    }
+    const portableDigest=compareDatabases(sourceBefore,restoredBefore);
     await migrateRestored(pair.restore);await migrateRestored(pair.restore);
     const migrated=await hashDatabase(restoredDb,pair.restore);
-    check(migrated.digest===sourceBefore.digest,'S29_RESTORED_MIGRATIONS_NOT_IDEMPOTENT');
-    console.log('PASS S29 actual pg_restore single transaction; '+sourceBefore.tableCount+' tables, '+sourceBefore.rows+' rows, '+sourceBefore.manifest.imageCount+' verified JPEGs; canonical data/sequences/schema/image SHA256 '+sourceBefore.digest+' identical before/after restore and two migrations.');
+    check(migrated.digest===restoredBefore.digest&&compareDatabases(sourceBefore,migrated)===portableDigest,'S29_RESTORED_MIGRATIONS_NOT_IDEMPOTENT');
+    console.log('PASS S29 actual pg_restore single transaction; '+sourceBefore.tableCount+' tables, '+sourceBefore.rows+' rows, '+sourceBefore.manifest.imageCount+' verified JPEGs; canonical data/sequences/schema/image SHA256 '+portableDigest+' identical before/after restore and two migrations.');
     phase='RESTORED_RUNTIME';
     restoredServer=await startRestored(pair.restore);const base=restoredServer.base;
     const customer=accounts.find(a=>a.role==='CUSTOMER'),specialist=accounts.find(a=>a.role==='SPECIALIST'),admin=accounts.find(a=>a.role==='ADMIN');
