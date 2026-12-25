@@ -3,7 +3,7 @@ set -euo pipefail
 OUT="$1"
 APK="$2"
 mkdir -p "$OUT"
-PACKAGE=de.niknight1403.speziell.preview.beta2
+PACKAGE=de.niknight1403.speziell.preview.beta3
 ACTIVITY="$PACKAGE/de.niknight1403.speziell.MainActivity"
 # Real Android guest; no production login, signup, contact, or data mutation.
 for attempt in $(seq 1 90); do
@@ -29,17 +29,26 @@ python3 - "$OUT/host-legal-status.json" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1]))
 assert d.get('publicSignupAllowed') is False, 'Internal release requires actual closed public signup'
-assert isinstance(d.get('imprintConfigured'),bool) and isinstance(d.get('privacyConfigured'),bool)
+assert d.get('imprintConfigured') is False and d.get('privacyConfigured') is False, 'Internal release requires closed legal notices'
 print('Verified live public signup status: closed')
 PY
+# Read-only access control: no protected pilot bytes may be returned to an
+# unauthenticated guest. Verify HTTP status, private/no-store separately.
+for route in /studio/pilot /studio/pilot/evidence; do
+  code=$(curl --silent --show-error --max-time 25 -o /dev/null -D "$OUT/pilot-headers.tmp" -w '%{http_code}' "https://speziell-production.up.railway.app$route")
+  test "$code" = 401
+  grep -Eiq '^cache-control: private, no-store' "$OUT/pilot-headers.tmp"
+  printf '%s %s private, no-store\n' "$route" "$code" >> "$OUT/pilot-safe.txt"
+  rm -f "$OUT/pilot-headers.tmp"
+done
 adb shell ping -c 1 -W 2 speziell-production.up.railway.app > "$OUT/guest-dns.txt" 2>&1 || true
 adb shell wm size 720x1280
 adb shell wm density 320
 adb install -r "$APK" | tee "$OUT/install.txt"
 grep -q Success "$OUT/install.txt"
 adb shell dumpsys package "$PACKAGE" > "$OUT/installed-package.txt"
-grep -Eq 'versionCode=2([[:space:]]|$)' "$OUT/installed-package.txt"
-grep -Fq 'versionName=0.1.0-beta.2' "$OUT/installed-package.txt"
+grep -Eq 'versionCode=3([[:space:]]|$)' "$OUT/installed-package.txt"
+grep -Fq 'versionName=0.1.0-beta.3' "$OUT/installed-package.txt"
 # Clean this test-only package per cycle; never touch any actual device or old Beta1 package.
 adb shell am force-stop "$PACKAGE"
 adb shell pm clear "$PACKAGE" | grep -q Success
@@ -86,7 +95,7 @@ if ! wait_ui 'Neu registrieren' app-live down; then
   tap_text 'Neu laden' "$OUT/app-live.xml"
   wait_ui 'Neu registrieren' app-live down
 fi
-grep -Fq 'Interner Test' "$OUT/app-live.xml"
+grep -Fq 'Interner Test · 0.1.0-beta.3' "$OUT/app-live.xml"
 grep -Fq 'Anfragen' "$OUT/app-live.xml"
 wait_ui 'Konto anlegen' signup-ui down
 python3 - "$OUT/signup-ui.xml" <<'PY'
@@ -106,6 +115,8 @@ else
   tap_text 'Studio' "$OUT/signup-ui.xml"
 fi
 wait_ui 'Nutze dieselben Zugangsdaten' studio-live
+! grep -Eq '14-Tage-Pilot starten|Pilot öffnen' "$OUT/studio-live.xml"
+echo 'PASS Studio login visible; no unauthenticated pilot start control, actual protected pilot endpoints HTTP 401 private/no-store.'
 # Test actual disconnected guest; force-stop and clear this test-only package.
 adb shell am force-stop "$PACKAGE"
 adb shell pm clear "$PACKAGE" | grep -q Success
@@ -120,6 +131,23 @@ grep -Fq 'Active default network: none' "$OUT/offline.txt"
 adb shell am start -W -n "$ACTIVITY" | tee "$OUT/offline-launch.txt"
 wait_ui 'Verbindung nicht verfügbar' offline-ui
 grep -Fq 'Erneut versuchen' "$OUT/offline-ui.xml"
+adb shell cmd connectivity airplane-mode disable
+adb shell svc wifi enable
+adb shell svc data enable
+for attempt in $(seq 1 20); do
+  adb shell dumpsys connectivity > "$OUT/recovered-network.txt"
+  if grep -Eq 'Active default network: [0-9]+' "$OUT/recovered-network.txt"; then break; fi
+  sleep 3
+done
+grep -Eq 'Active default network: [0-9]+' "$OUT/recovered-network.txt"
+tap_text 'Erneut versuchen' "$OUT/offline-ui.xml"
+wait_ui 'Neu registrieren' recovered-live down
+wait_ui 'Konto anlegen' recovered-signup down
+python3 - "$OUT/recovered-signup.xml" <<'PY'
+import sys,xml.etree.ElementTree as ET
+nodes=[n for n in ET.parse(sys.argv[1]).iter('node') if n.get('text')=='Konto anlegen']
+assert nodes and any(n.get('enabled')=='false' for n in nodes), 'Registration remains disabled after network recovery'
+PY
 adb logcat -d -b crash > "$OUT/crash.txt"
 ! grep -Fq "Process: $PACKAGE" "$OUT/crash.txt"
-echo 'PASS actual emulator install, internal beta version, closed signup, Studio, and offline recovery without production writes.'
+echo 'PASS actual emulator install, internal beta version, closed signup, Studio, protected pilot gate, actual offline and online recovery without production writes.'

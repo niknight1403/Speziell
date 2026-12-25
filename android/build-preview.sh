@@ -20,10 +20,10 @@ mkdir -p "$WORK/classes" "$WORK/dex" "$WORK/test"
 "$BT/zipalign" -f -p 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 # Explicit beta-only identity, not a production or Play signing key. Never publish this key.
 "$JAVA/keytool" -genkeypair -keystore "$WORK/preview.jks" -alias preview -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Speziell Android Preview, O=Speziell, C=DE' >/dev/null 2>&1
-APK="$OUT/Speziell-0.1.0-beta.2-intern.apk"
+APK="$OUT/Speziell-0.1.0-beta.3-intern.apk"
 "$BT/apksigner" sign --ks "$WORK/preview.jks" --ks-key-alias preview --ks-pass pass:android --key-pass pass:android --out "$APK" "$WORK/aligned.apk"
 "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$OUT/signature.txt"
 "$BT/aapt2" dump badging "$APK" > "$OUT/package.txt"
-grep -q "name='de.niknight1403.speziell.preview.beta2' versionCode='2' versionName='0.1.0-beta.2'" "$OUT/package.txt"
-(cd "$OUT" && sha256sum Speziell-0.1.0-beta.2-intern.apk > SHA256SUMS)
+grep -q "name='de.niknight1403.speziell.preview.beta3' versionCode='3' versionName='0.1.0-beta.3'" "$OUT/package.txt"
+(cd "$OUT" && sha256sum Speziell-0.1.0-beta.3-intern.apk > SHA256SUMS)
 git rev-parse HEAD > "$OUT/SOURCE_REVISION"

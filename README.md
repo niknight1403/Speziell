@@ -105,3 +105,29 @@ Releases Zertifikat und Transportprozess erneut autorisieren/rotieren.
 ## S21: isolierte interne Testumgebung
 
 Details und 0-€-Testablauf: [dedizierter temporärer PostgreSQL-/Browser-Test](docs/internal-test.md). Keine reale Datenbank, keine öffentliche Registrierung oder Pilotaktivierung.
+
+
+## Android 0.1.0 Beta 3 – **nur interner Test**
+
+Die separate Test-App `de.niknight1403.speziell.preview.beta3` (versionCode 3)
+verwendet erneut eine temporäre Preview-Signatur; der Beta-2-Schlüssel ist nicht
+vorhanden. Beta 1 und Beta 2 bleiben installiert; bitte nicht deinstallieren.
+Es erfolgt keine lokale Sitzungsübernahme und kein produktiver Release.
+
+Die Release-Abnahme prüft den exakt ausgecheckten Commit mit zwei unabhängigen
+synthetischen lokalen PostgreSQL-/Chrome-Durchläufen S21–S29 inklusive
+Wiederherstellung und zusätzlich zweimal dieselbe signierte APK im Android-
+Emulator (Installation, Netz, App, gesperrte Registrierung, Studio, geschützter
+Pilot, Offline-Hinweis und echte Wiederverbindung). Frühere Gebühren-,
+Datenschutz-, Kontakt-, Zahlungs- und Registrierungsregeln bleiben unverändert.
+Nur die lesenden öffentlichen Endpunkte werden live geprüft, keine Anmeldung
+oder Datenänderung an Produktionskonten. Die JSON-/Foto-/PDF-Dateiauswahl und
+Native-Origin-Policy werden wie bisher separat per Java-Tests geprüft.
+Die physische Smartphone-Abnahme bleibt separat erforderlich.
+
+Das CMS/AES-256-GCM-authentifiziert verschlüsselte interne Bundle enthält APK,
+`SOURCE_REVISION`, `RELEASE_MANIFEST.json` und SHA-256-Prüfsummen sämtlicher
+Beweisdokumente. Kein neuer Tag, keine öffentliche APK und keine Klartext-
+Actions-Artefakte. Es enthält keine Datenbank-Dumps, keine Zugangsdaten und
+keine privaten Schlüssel. Das neue Zertifikat ist nur Transport-Zertifikat;
+die zugehörige Entschlüsselung bleibt privat beim Betreiber.

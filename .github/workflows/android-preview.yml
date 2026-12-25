@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['android/**', '.github/workflows/android-preview.yml']
   push:
-    branches: [main]
+    branches: [main, 'dot/s30-internal-beta3']
     paths: ['android/**', '.github/workflows/android-preview.yml']
   workflow_dispatch:
 permissions:
@@ -14,12 +14,22 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact candidate checkout
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Two independent actual isolated backend and restore E2Es
+        env:
+          SPEZIELL_INTERNAL_TEST: '1'
+        run: bash android/internal-backend-evidence.sh android-out
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with: { distribution: temurin, java-version: '21' }
       - name: Install Android SDK and emulator image
@@ -63,14 +73,14 @@ jobs:
           "$sdk/platform-tools/adb" start-server
           "$emu" -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -verbose > android-out/emulator.log 2>&1 &
           emu_pid=$!
-          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true; wait "$emu_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 90); do
             kill -0 "$emu_pid" || { echo 'Emulator exited before guest boot'; exit 1; }
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
             sleep 3
           done
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
-          apk="$PWD/android-out/Speziell-0.1.0-beta.2-intern.apk"
+          apk="$PWD/android-out/Speziell-0.1.0-beta.3-intern.apk"
           bash android/emulator-smoke.sh android-out/cycle1 "$apk"
           (cd android-out && sha256sum -c SHA256SUMS)
           bash android/emulator-smoke.sh android-out/cycle2 "$apk"
@@ -85,22 +95,24 @@ jobs:
           test -s android-out/cycle1/app-live.xml && test -s android-out/cycle2/app-live.xml
           test -s android-out/cycle1/offline-ui.xml && test -s android-out/cycle2/offline-ui.xml
           test -s android-out/cycle1/signup-ui.xml && test -s android-out/cycle2/signup-ui.xml
-          cert=android/internal-delivery-beta2.pem
+          cert=android/internal-delivery-beta3.pem
           fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
-          test "$fingerprint" = 'B0:89:B9:64:81:1C:B6:70:AB:76:F1:BB:15:18:B6:6A:04:7E:BD:97:35:9A:DA:4A:E0:D3:F6:49:AD:C8:4C:D5'
+          test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:F7:09:C2:FB:BA:6C:D8:F2:8A:E6'
+          python3 android/internal-release-manifest.py android-out "$expected" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$fingerprint"
+          (cd android-out && sha256sum -c SHA256SUMS)
           # Public repository: only authenticated-encrypted byte archives are
           # transferable. The corresponding private key is not available in CI.
-          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz" .
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta2-Internal.cms" "$cert"
-          rm -f "$RUNNER_TEMP/speziell-beta2-evidence.tar.gz"
-          (cd "$RUNNER_TEMP" && sha256sum Speziell-Beta2-Internal.cms > Speziell-Beta2-Internal.cms.sha256)
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta3-Internal.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz"
+          (cd "$RUNNER_TEMP" && sha256sum Speziell-Beta3-Internal.cms > Speziell-Beta3-Internal.cms.sha256)
       - name: Upload encrypted internal evidence only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Speziell-Beta2-Internal-Encrypted
+          name: Speziell-Beta3-Internal-Encrypted
           path: |
-            ${{ runner.temp }}/Speziell-Beta2-Internal.cms
-            ${{ runner.temp }}/Speziell-Beta2-Internal.cms.sha256
+            ${{ runner.temp }}/Speziell-Beta3-Internal.cms
+            ${{ runner.temp }}/Speziell-Beta3-Internal.cms.sha256
           if-no-files-found: error
           retention-days: 7
       - name: Encrypt failure diagnostics (no raw public artifact)
@@ -108,18 +120,18 @@ jobs:
         run: |
           set -euo pipefail
           test -d android-out || exit 0
-          cert=android/internal-delivery-beta2.pem
+          cert=android/internal-delivery-beta3.pem
           fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
-          test "$fingerprint" = 'B0:89:B9:64:81:1C:B6:70:AB:76:F1:BB:15:18:B6:6A:04:7E:BD:97:35:9A:DA:4A:E0:D3:F6:49:AD:C8:4C:D5'
-          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta2-failure.tar.gz" .
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta2-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta2-Failure.cms" "$cert"
-          rm -f "$RUNNER_TEMP/speziell-beta2-failure.tar.gz"
+          test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:F7:09:C2:FB:BA:6C:D8:F2:8A:E6'
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta3-failure.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta3-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta3-Failure.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta3-failure.tar.gz"
       - name: Upload encrypted failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Speziell-Beta2-Internal-Failure-Encrypted
-          path: ${{ runner.temp }}/Speziell-Beta2-Failure.cms
+          name: Speziell-Beta3-Internal-Failure-Encrypted
+          path: ${{ runner.temp }}/Speziell-Beta3-Failure.cms
           if-no-files-found: warn
           retention-days: 3
   # Intentionally no publish/draft-release job and no tag creation.

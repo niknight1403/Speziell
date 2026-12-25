@@ -1,0 +1,79 @@
+"""Bind private beta3 evidence to one exact source revision and signed APK."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+out = Path(sys.argv[1]).resolve()
+expected, run_id, attempt, transport = sys.argv[2:]
+assert re.fullmatch(r"[a-f0-9]{40}", expected)
+assert re.fullmatch(r"\d+", run_id) and re.fullmatch(r"\d+", attempt)
+assert transport == "EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:F7:09:C2:FB:BA:6C:D8:F2:8A:E6"
+assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == expected
+assert (out / "SOURCE_REVISION").read_text().strip() == expected
+tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+assert re.fullmatch(r"[a-f0-9]{40}", tree)
+apk_name = "Speziell-0.1.0-beta.3-intern.apk"
+apk = out / apk_name
+def digest(path):
+    assert path.is_file() and not path.is_symlink() and path.stat().st_size > 0
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+apk_hash = digest(apk)
+assert (out / "SHA256SUMS").read_text().split()[0] == apk_hash
+signature = (out / "signature.txt").read_text()
+match = re.search(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", signature, re.M)
+assert match and "Verified using v2 scheme (APK Signature Scheme v2): true" in signature
+assert "name='de.niknight1403.speziell.preview.beta3' versionCode='3' versionName='0.1.0-beta.3'" in (out / "package.txt").read_text()
+
+backend = []
+android = []
+for number in (1, 2):
+    report = out / f"backend/cycle{number}.txt"
+    report_text = report.read_text()
+    archive = re.search(r"^PASS S29 actual pg_dump.*SHA256 ([a-f0-9]{64}),", report_text, re.M)
+    restored = re.search(r"^PASS S29 actual pg_restore.*SHA256 ([a-f0-9]{64}) identical", report_text, re.M)
+    assert archive and restored
+    assert "PASS S29 original quiesced source canonical fingerprint unchanged" in report_text
+    assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
+    backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
+                    "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})
+    base = out / f"cycle{number}"
+    proof = {}
+    for name in ("install.txt","installed-package.txt","launch.txt","app-live.xml","signup-ui.xml","studio-live.xml",
+                 "pilot-safe.txt","host-legal-status.json","offline.txt","offline-launch.txt","offline-ui.xml",
+                 "recovered-network.txt","recovered-live.xml","recovered-signup.xml"):
+        path = base / name
+        proof[name] = digest(path)
+    assert json.loads((base / "host-legal-status.json").read_text()) == {
+        "imprintConfigured": False, "privacyConfigured": False, "publicSignupAllowed": False}
+    assert (base / "pilot-safe.txt").read_text().splitlines() == [
+        "/studio/pilot 401 private, no-store", "/studio/pilot/evidence 401 private, no-store"]
+    android.append({"cycle": number, "apk_sha256": apk_hash, "evidence_sha256": proof})
+assert backend[0]["synthetic_archive_sha256"] != backend[1]["synthetic_archive_sha256"]
+manifest = {
+    "schema": 1, "source_revision": expected, "source_tree": tree,
+    "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test",
+    "version_name": "0.1.0-beta.3", "version_code": 3,
+    "package": "de.niknight1403.speziell.preview.beta3",
+    "apk": apk_name, "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
+    "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
+    "transport_certificate_sha256": transport,
+    "backend_acceptance": backend, "android_emulator_acceptance": android,
+    "public_signup": False, "imprint_configured": False, "privacy_configured": False,
+    "production_data_mutated": False, "physical_device_tested": False
+}
+(out / "RELEASE_MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+entries = []
+for path in sorted(out.rglob("*")):
+    assert not path.is_symlink(), "Unexpected symlink in encrypted evidence"
+    if path.is_file() and path.name != "SHA256SUMS":
+        relative = path.relative_to(out).as_posix()
+        assert re.fullmatch(r"[a-zA-Z0-9._/-]+", relative)
+        # Some diagnostic files (e.g. crash log) can legitimately be empty.
+        with path.open("rb") as file:
+            entries.append(f"{hashlib.file_digest(file, 'sha256').hexdigest()}  {relative}")
+(out / "SHA256SUMS").write_text("\n".join(entries) + "\n")
+print(f"PASS private Beta 3 manifest exact revision {expected}, tree {tree}, APK SHA256 {apk_hash}, signer SHA256 {match[1]}, {len(entries)} evidence files.")
