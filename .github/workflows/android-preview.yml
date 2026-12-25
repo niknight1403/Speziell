@@ -36,10 +36,36 @@ jobs:
         run: sudo chmod 666 /dev/kvm
       - name: Real Android guest test
         run: |
-          echo no | avdmanager create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6'
-          emulator -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > android-out/emulator.log 2>&1 &
-          trap 'adb emu kill || true' EXIT
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          emu="$sdk/emulator/emulator"
+          "$emu" -version
+          "$emu" -accel-check
+          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6'
+          "$emu" -list-avds | grep -Fx SpeziellTest
+          "$sdk/platform-tools/adb" start-server
+          "$emu" -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -verbose > android-out/emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid" || { echo 'Emulator exited before guest boot'; exit 1; }
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
           bash android/emulator-smoke.sh android-out
+      - name: Save failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Speziell-Android-Failure-Diagnostics
+          path: |
+            android-out/emulator.log
+            android-out/*.xml
+            android-out/*.png
+            android-out/*.txt
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Speziell-Android-Beta
