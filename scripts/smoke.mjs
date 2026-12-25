@@ -24,6 +24,8 @@ const { specialistId } = await call('PUT', '/specialist/profile', {
 }, specialist);
 const { inquiryId } = await call('POST', '/inquiries', { nicheId: niche }, customer);
 assert.equal((await call('GET', '/me', undefined, customer)).role, 'CUSTOMER');
+const listed = (await call('GET', '/inquiries?limit=100', undefined, customer)).items;
+assert.ok(listed.some(item => item.id === inquiryId && typeof item.niche === 'string' && item.niche.length > 0), 'Anfrage muss ihren Bereich anzeigen');
 const match = await call('POST', `/inquiries/${inquiryId}/match`, { customerLat: 51.06, customerLon: 6.1, limit: 50 }, customer);
 assert.ok(match.matches.length > 0, 'keine Treffer');
 const step = (body, token) => call('POST', `/inquiries/${inquiryId}/transition`, body, token);

@@ -34,6 +34,8 @@ export interface CoreRouteOptions { db: DbExecutor; secret: string }
 export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: FastifyInstance, { db, secret }) => {
   const getAuthUser = createGetAuthUser(db, secret);
   const allowAuth = createRateLimiter(10, 60_000);
+  // Fastify derives request.ip from the socket unless trusted proxy CIDRs were explicitly configured.
+
 
   app.post('/auth/register', async (request, reply) => {
     const body = Register.safeParse(request.body);

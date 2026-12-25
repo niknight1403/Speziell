@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
+import { staticFile } from './staticFile.js';
 
 export interface WebRouteOptions {
   db: DbExecutor;
@@ -19,10 +19,7 @@ const FILES: Array<[url: string, file: string, type: string]> = [
 
 export const webRoutes: FastifyPluginAsync<WebRouteOptions> = async (app: FastifyInstance, opts) => {
   for (const [url, file, type] of FILES) {
-    app.get(url, async (_request, reply) => {
-      const content = await readFile(join(opts.publicDir, file), 'utf8');
-      return reply.type(type).header('content-security-policy', "default-src 'self'").send(content);
-    });
+    staticFile(app, url, join(opts.publicDir, file), type, { 'content-security-policy': "default-src 'self'" });
   }
 
   app.get('/me', async (request, reply) => {

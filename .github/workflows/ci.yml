@@ -20,10 +20,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm run migrate
+      - name: Concurrent migration and idempotence
+        run: |
+          npm run migrate & first=$!
+          npm run migrate & second=$!
+          wait "$first"
+          wait "$second"
+          npm run migrate
       - run: npm run test:refund-policy
       - run: npm run test:quotas-media
       - run: |
           npm start &
-          for i in $(seq 1 30); do curl -sf http://localhost:3000/niches && break; sleep 1; done
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/health/ready && break; sleep 1; done
+          curl -sf http://localhost:3000/health/ready
+          npm run smoke
           npm run smoke
