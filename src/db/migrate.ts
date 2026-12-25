@@ -1,9 +1,13 @@
 import { readFile, readdir } from 'node:fs/promises';
 import pg from 'pg';
 
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error('DATABASE_URL fehlt.');
+const client = new pg.Client({ connectionString, connectionTimeoutMillis: 5_000 });
 await client.connect();
 try {
+  // Session-Lock serialisiert konkurrierende Pre-Deploy-Migrationen, auch die erste Tabellenanlage.
+  await client.query('SELECT pg_advisory_lock($1)', [1851716025]);
   await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)');
   for (const name of (await readdir('migrations')).filter((f) => f.endsWith('.sql')).sort()) {
     const done = await client.query('SELECT 1 FROM schema_migrations WHERE name = $1', [name]);

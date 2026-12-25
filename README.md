@@ -39,3 +39,12 @@ Sicherheits- und Verifizierungsregeln. Die Stripe-Webhook-Verarbeitung und Credi
 sind nicht gleichbedeutend mit einem Checkout.
 
 Admin-Konto: normal registrieren, dann in der Datenbank `UPDATE users SET role = 'ADMIN' WHERE email = '...';` ausführen.
+
+## Produktionsstart und Reverse Proxy
+
+`AUTH_SECRET` (mindestens 32 zufällige Zeichen) und `DATABASE_URL` müssen vor dem
+Deployment am vorhandenen Dienst eingerichtet sein. Niemals Testwerte für Produktion
+verwenden. Migrationen laufen serialisiert; `/health/ready` prüft die Datenbank.
+Für einen verifizierten Reverse Proxy können dessen tatsächliche Adressen als
+`TRUST_PROXY_CIDRS` gesetzt werden. Standardmäßig werden Forwarded-Header nicht
+als Client-IP vertraut. Keine Wildcard oder pauschale Proxy-Freigabe verwenden.

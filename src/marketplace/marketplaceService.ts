@@ -35,9 +35,9 @@ export class MarketplaceService {
   /** Sprint 11: eigene Anfragen, seitenweise. updated_at als Text, damit keine Mikrosekunden verloren gehen. */
   async listInquiries(actor: Actor, limit: number, cursor?: string) {
     const [time, id] = cursor ? decodeCursor(cursor) : [null, null];
-    const { rows } = await this.db.query<{ id: string; status: string; updated_at: string }>(
-      `SELECT i.id, i.status, i.updated_at::text AS updated_at
-       FROM inquiries i
+    const { rows } = await this.db.query<{ id: string; status: string; updated_at: string; niche: string }>(
+      `SELECT i.id, i.status, i.updated_at::text AS updated_at, n.name_de AS niche
+       FROM inquiries i JOIN niches n ON n.id = i.niche_id
        WHERE ($1::boolean
               OR ($2::boolean AND i.customer_id = $3)
               OR ($4::boolean AND EXISTS (
