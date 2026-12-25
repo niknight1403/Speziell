@@ -116,22 +116,27 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     for(const studio of [false,true]){
       const label=studio?'STUDIO':'APP';phase=label+'_RACE_INITIAL';
       await withInternalBrowser(base,async browser=>{
-        const {go,login,evaluate,role,logout,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest}=browser;
-        await go(studio?'/studio':'/');await login(customer);
-        const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',endpoint=studio?'/studio/me':'/me',statusId=studio?'message':'msg';
+        const {go,login,evaluate,role,logout,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse}=browser;
+        await go(studio?'/studio':'/');await login(studio?admin:customer);
+        const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',endpoint=studio?'/studio/pilot':'/me',statusId=studio?'message':'msg';
         const digest=await evaluate("(async()=>{const t="+store+".getItem("+JSON.stringify(key)+");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))).map(x=>x.toString(16).padStart(2,'0')).join('')})()");
         phase=label+'_RACE_HOLD';holdSessionRequests(endpoint);
-        await evaluate("window.__s27oldOutcome='pending';void api('GET',"+JSON.stringify(endpoint)+").then(()=>{window.__s27oldOutcome='resolved';}).catch(e=>{window.__s27oldOutcome=e.code||'OTHER';});true");
+        if(studio){
+          await waitFor(()=>evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Pilot öffnen')"),'S27_OLD_ADMIN_ACTION_MISSING');
+          await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Pilot öffnen').click()");
+        }else await evaluate("window.__s27oldOutcome='pending';void api('GET',"+JSON.stringify(endpoint)+").then(()=>{window.__s27oldOutcome='resolved';}).catch(e=>{window.__s27oldOutcome=e.code||'OTHER';});true");
         await waitHeldSessionRequest('protected');
         await evaluate("document.getElementById('logout').click()");
         await waitHeldSessionRequest('logout');phase=label+'_RACE_RELOGIN';
         check(await evaluate(store+'.getItem('+JSON.stringify(key)+')===null'),'S27_DELAYED_LOGOUT_NOT_LOCALLY_CLEARED');
         await login(specialist);
         check(await role()==='SPECIALIST','S27_NEW_LOGIN_BEFORE_OLD_RESPONSE_FAILED');
-        phase=label+'_RACE_RELEASE_LOGOUT';await releaseHeldSessionRequest('logout');
+        phase=label+'_RACE_RELEASE_LOGOUT';await releaseHeldSessionRequest('logout');await waitHeldSessionResponse('logout',200);
         await waitFor(async()=> (await db.query('SELECT count(*)::int AS n FROM revoked_sessions WHERE token_hash=$1',[digest])).rows[0].n===1,'S27_DELAYED_OLD_REVOCATION_NOT_PERSISTED');
-        phase=label+'_RACE_RELEASE_PROTECTED';await releaseHeldSessionRequest('protected');
-        await waitFor(()=>evaluate("window.__s27oldOutcome==='STALE_SESSION'"),'S27_STALE_401_NOT_IGNORED');
+        phase=label+'_RACE_RELEASE_PROTECTED';await releaseHeldSessionRequest('protected');await waitHeldSessionResponse('protected',401);
+        if(!studio)await waitFor(()=>evaluate("window.__s27oldOutcome==='STALE_SESSION'"),'S27_STALE_401_NOT_IGNORED');
+        // Let the actual old response reach and settle in the module/UI handler.
+        await new Promise(r=>setTimeout(r,200));
         check(await role()==='SPECIALIST','S27_OLD_RESPONSE_CLEARED_NEW_SESSION');
         check(await evaluate("!document.getElementById("+JSON.stringify(statusId)+").dataset.logoutStatus&&!document.getElementById('logout').hidden"),'S27_OLD_RESPONSE_OVERWROTE_NEW_STATUS');
         await logout(key);
