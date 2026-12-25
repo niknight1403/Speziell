@@ -1,4 +1,4 @@
-import type { DbExecutor } from '../billing/entitlementService.js';
+import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { BOOST_PRICE_CREDITS, LEAD_PRICE_CREDITS, maskContacts } from '../monetization/rules.js';
 
@@ -52,11 +52,18 @@ export class ShowcaseService {
 
   async addProof(actor: Actor, proof: { kind: string; title: string; fileKey: string }) {
     const id = await this.ownSpecialist(actor);
-    const { rows } = await this.db.query(
-      'INSERT INTO specialist_proofs (specialist_id, kind, title, file_key) VALUES ($1, $2, $3, $4) RETURNING id',
-      [id, proof.kind, proof.title, proof.fileKey],
-    );
-    return rows[0];
+    return inTransaction(this.db, async (tx) => {
+      const { rows: files } = await tx.query<{ key: string }>(
+        `SELECT key FROM media_files
+         WHERE key = $1 AND owner_user_id = $2::uuid AND mime IN ('image/jpeg', 'application/pdf')
+         FOR UPDATE`, [proof.fileKey, actor.userId]);
+      if (!files.length) deny(400, 'INVALID_FILE');
+      const { rows } = await tx.query(
+        'INSERT INTO specialist_proofs (specialist_id, kind, title, file_key) VALUES ($1, $2, $3, $4) RETURNING id',
+        [id, proof.kind, proof.title, proof.fileKey],
+      );
+      return rows[0];
+    });
   }
 
   async verifyProof(actor: Actor, proofId: string) {
@@ -76,14 +83,22 @@ export class ShowcaseService {
       if (!rows.length) deny(409, 'NOT_ALLOWED_NOW');
     }
     try {
-      const { rows } = await this.db.query(
-        `INSERT INTO showcase_projects (specialist_id, inquiry_id, tag, region, title, room_type,
-           budget_min_eur, budget_max_eur, duration_days, before_key, after_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-        [id, p.inquiryId ?? null, p.tag, p.region, maskContacts(p.title), maskContacts(p.roomType),
-          p.budgetMinEur, p.budgetMaxEur, p.durationDays, p.beforeKey, p.afterKey],
-      );
-      return rows[0];
+      return await inTransaction(this.db, async (tx) => {
+        const { rows: files } = await tx.query<{ key: string }>(
+          `SELECT key FROM media_files
+           WHERE key = ANY($1::text[]) AND owner_user_id = $2::uuid AND mime = 'image/jpeg'
+           FOR UPDATE`, [[p.beforeKey, p.afterKey], actor.userId]);
+        const ownedJpegs = new Set(files.map((file) => file.key));
+        if (!ownedJpegs.has(p.beforeKey) || !ownedJpegs.has(p.afterKey)) deny(400, 'INVALID_FILE');
+        const { rows } = await tx.query(
+          `INSERT INTO showcase_projects (specialist_id, inquiry_id, tag, region, title, room_type,
+             budget_min_eur, budget_max_eur, duration_days, before_key, after_key)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+          [id, p.inquiryId ?? null, p.tag, p.region, maskContacts(p.title), maskContacts(p.roomType),
+            p.budgetMinEur, p.budgetMaxEur, p.durationDays, p.beforeKey, p.afterKey],
+        );
+        return rows[0];
+      });
     } catch (err) {
       const e = err as { message?: string; code?: string };
       if (e.message?.includes('SLOT_LIMIT')) return deny(409, 'SLOT_LIMIT');
@@ -149,16 +164,21 @@ export class ShowcaseService {
 
   /** Intake: Sonderwunsch an eine eigene, noch nicht gematchte Anfrage hängen. Max. 3 je 24 h. */
   async saveDetails(actor: Actor, inquiryId: string, d: Details) {
-    const { rows } = await this.db.query(
-      `INSERT INTO inquiry_details (inquiry_id, tags, region, description, contact_name, contact_email, contact_phone)
-       SELECT i.id, $3::text[], $4, $5, $6, $7, $8 FROM inquiries i
-       WHERE i.id = $1 AND i.customer_id = $2 AND i.status = 'SUBMITTED'
-         AND (SELECT count(*) FROM inquiry_details x JOIN inquiries y ON y.id = x.inquiry_id
-              WHERE y.customer_id = $2 AND x.created_at > NOW() - interval '24 hours') < 3
-       ON CONFLICT (inquiry_id) DO NOTHING RETURNING inquiry_id`,
-      [inquiryId, actor.userId, d.tags, d.region, d.description, d.contactName, d.contactEmail, d.contactPhone],
-    );
-    return rows[0] ?? deny(409, 'NOT_ALLOWED_NOW');
+    return inTransaction(this.db, async (tx) => {
+      const { rows: lockedUser } = await tx.query<{ id: string }>(
+        'SELECT id FROM users WHERE id = $1::uuid FOR UPDATE', [actor.userId]);
+      if (!lockedUser.length) deny(404, 'NOT_FOUND');
+      const { rows } = await tx.query(
+        `INSERT INTO inquiry_details (inquiry_id, tags, region, description, contact_name, contact_email, contact_phone)
+         SELECT i.id, $3::text[], $4, $5, $6, $7, $8 FROM inquiries i
+         WHERE i.id = $1 AND i.customer_id = $2 AND i.status = 'SUBMITTED'
+           AND (SELECT count(*) FROM inquiry_details x JOIN inquiries y ON y.id = x.inquiry_id
+                WHERE y.customer_id = $2 AND x.created_at > NOW() - interval '24 hours') < 3
+         ON CONFLICT (inquiry_id) DO NOTHING RETURNING inquiry_id`,
+        [inquiryId, actor.userId, d.tags, d.region, d.description, d.contactName, d.contactEmail, d.contactPhone],
+      );
+      return rows[0] ?? deny(409, 'NOT_ALLOWED_NOW');
+    });
   }
 
   /** Fake-Lead-Schutz: erst nach manueller Prüfung kostenpflichtig freischaltbar. */

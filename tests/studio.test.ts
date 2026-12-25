@@ -40,11 +40,17 @@ describe('Dateiprüfung', () => {
 
 describe('Studio-Endpunkte', () => {
   it('speichert ein bereinigtes Foto', async () => {
-    const { app, query } = await setup('SPECIALIST', () => [{ key: KEY }]);
+    const { app, query } = await setup('SPECIALIST', (sql) => {
+      if (sql.includes('FROM users')) return [{ id: USER }];
+      if (sql.includes('count(*)')) return [{ count: 0 }];
+      if (sql.includes('INSERT INTO media_files')) return [{ key: KEY }];
+      return [];
+    });
     const res = await post(app, jpeg);
     expect(res.statusCode).toBe(201);
     expect(res.json().fileKey).toMatch(/^[0-9a-f-]{36}\.jpg$/);
-    const data = (query.mock?.calls ?? (query as any).calls)[0][1][3] as Buffer;
+    const insert = (query.mock?.calls ?? (query as any).calls).find(([sql]: [string]) => sql.includes('INSERT INTO media_files'));
+    const data = insert[1][3] as Buffer;
     expect(data.toString('latin1').includes('GEHEIM')).toBe(false);
   });
   it.each([[null, 401], ['CUSTOMER', 403]])('Upload als %s ergibt %s', async (role: string | null, status: number) => {
@@ -52,7 +58,11 @@ describe('Studio-Endpunkte', () => {
     expect((await post(app, jpeg)).statusCode).toBe(status);
   });
   it('meldet ungültige Dateien und das Dateilimit', async () => {
-    const { app } = await setup('SPECIALIST', () => []);
+    const { app } = await setup('SPECIALIST', (sql) => {
+      if (sql.includes('FROM users')) return [{ id: USER }];
+      if (sql.includes('count(*)')) return [{ count: 100 }];
+      return [];
+    });
     expect((await post(app, Buffer.from('kein bild'))).statusCode).toBe(400);
     const full = await post(app, jpeg);
     expect(full.statusCode).toBe(409);

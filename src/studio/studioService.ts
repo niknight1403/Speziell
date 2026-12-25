@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DbExecutor } from '../billing/entitlementService.js';
+import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { ShowcaseError } from '../showcase/showcaseService.js';
 import { checkFile } from './fileCheck.js';
@@ -27,12 +27,20 @@ export class StudioService {
     const file = Buffer.isBuffer(body) ? checkFile(body) : null;
     if (!file) throw new ShowcaseError(400, 'INVALID_FILE');
     const key = `${randomUUID()}.${file.ext}`;
-    const { rows } = await this.db.query<{ key: string }>(
-      `INSERT INTO media_files (key, owner_user_id, mime, data)
-       SELECT $1, $2::uuid, $3, $4::bytea WHERE (SELECT count(*) FROM media_files WHERE owner_user_id = $2::uuid) < $5::int
-       RETURNING key`, [key, actor.userId, file.mime, file.data, MAX_FILES_PER_USER]);
-    if (!rows[0]) throw new ShowcaseError(409, 'FILE_LIMIT');
-    return { fileKey: key };
+    return inTransaction(this.db, async (tx) => {
+      const { rows: lockedUser } = await tx.query<{ id: string }>(
+        'SELECT id FROM users WHERE id = $1::uuid FOR UPDATE', [actor.userId]);
+      if (!lockedUser.length) throw new ShowcaseError(404, 'NOT_FOUND');
+      const { rows: countRows } = await tx.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM media_files WHERE owner_user_id = $1::uuid', [actor.userId]);
+      if (Number(countRows[0]?.count ?? 0) >= MAX_FILES_PER_USER) throw new ShowcaseError(409, 'FILE_LIMIT');
+      const { rows } = await tx.query<{ key: string }>(
+        `INSERT INTO media_files (key, owner_user_id, mime, data)
+         VALUES ($1, $2::uuid, $3, $4::bytea) RETURNING key`,
+        [key, actor.userId, file.mime, file.data]);
+      if (!rows[0]) throw new ShowcaseError(409, 'FILE_LIMIT');
+      return { fileKey: key };
+    });
   }
 
   /** Öffentlich: freigegebene Projekte und Vorstellungsbilder. Sonst nur Betrieb, zugehöriger Kunde und Admin. */

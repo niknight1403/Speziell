@@ -174,6 +174,39 @@ describe('Speziell: Monetarisierung und Schaufenster', () => {
     const locked = scripted(['FROM specialist_profiles', [{ id: SPEC }]], ['FROM inquiry_details', []]);
     await expect(new ShowcaseService(locked.db).contact(owner, INQ)).rejects.toMatchObject({ code: 'LOCKED' });
   });
+  it('verweigert Nachweise, wenn die Datei nicht dem Betrieb gehört', async () => {
+    const foreign = scripted(
+      ['SELECT id FROM specialist_profiles', [{ id: SPEC }]],
+      ['FROM media_files', []],
+    );
+    await expect(new ShowcaseService(foreign.db).addProof(owner, {
+      kind: 'CERTIFICATE', title: 'Nachweis', fileKey: 'foreign.pdf',
+    })).rejects.toMatchObject({ status: 400, code: 'INVALID_FILE' });
+    expect(foreign.calls).toHaveLength(2);
+  });
+  it('verweigert Projektbilder fremder Betriebe und PDF-Dateien', async () => {
+    const project = {
+      tag: 'mikrozement', region: 'koeln', title: 'Treppenhaus', roomType: 'Treppe',
+      budgetMinEur: 1000, budgetMaxEur: 2000, durationDays: 5,
+      beforeKey: 'own.jpg', afterKey: 'foreign.jpg',
+    };
+    const foreign = scripted(
+      ['SELECT id FROM specialist_profiles', [{ id: SPEC }]],
+      ['FROM media_files', [{ key: 'own.jpg' }]],
+    );
+    await expect(new ShowcaseService(foreign.db).addProject(owner, project))
+      .rejects.toMatchObject({ status: 400, code: 'INVALID_FILE' });
+
+    const pdf = scripted(
+      ['SELECT id FROM specialist_profiles', [{ id: SPEC }]],
+      ['FROM media_files', [{ key: 'after.jpg' }]],
+    );
+    await expect(new ShowcaseService(pdf.db).addProject(owner, {
+      ...project, beforeKey: 'document.pdf', afterKey: 'after.jpg',
+    })).rejects.toMatchObject({ status: 400, code: 'INVALID_FILE' });
+    expect(foreign.calls).toHaveLength(2);
+    expect(pdf.calls).toHaveLength(2);
+  });
   it('erzeugt SEO-Seiten erst ab drei Projekten', async () => {
     const { db } = scripted(['FROM showcase_projects', [{}, {}]]);
     await expect(new ShowcaseService(db).seoProjects('mikrozement', 'koeln')).rejects.toMatchObject({ status: 404 });

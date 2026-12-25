@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:refund-policy": "node scripts/test-refund-policy.mjs",
+    "test:quotas-media": "node scripts/test-quotas-media.mjs",
     "migrate": "node --env-file-if-exists=.env dist/db/migrate.js",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "smoke": "node scripts/smoke.mjs && node scripts/smoke-studio.mjs",
