@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
+import {coreRoutes} from '../src/routes/core.js';
 import { createHmac } from 'node:crypto';
 import { createToken, hashPassword, readToken, readSession,readAuthorization,verifyPassword } from '../src/auth/auth.js';
 const SECRET='x'.repeat(32),USER='11111111-1111-4111-8111-111111111101';
@@ -37,6 +39,17 @@ describe('Anmeldung',()=>{
     'x'.repeat(513),'a.b.c'
   ])('lehnt ungültige oder nicht kanonische signierte Eingaben geschlossen ab',token=>{
     expect(readSession(token,SECRET,1000)).toBeNull();
+  });
+  it('meldet fehlgeschlagene persistente Abmeldung ohne interne DB-Details oder Token',async()=>{
+    const app=Fastify({logger:false});
+    await app.register(coreRoutes,{secret:SECRET,db:{query:async()=>{throw new Error('DB_PRIVATE_ERROR');}}});
+    try{
+      const token=createToken(USER,SECRET);
+      const r=await app.inject({method:'POST',url:'/auth/logout',headers:{authorization:'Bearer '+token}});
+      expect(r.statusCode).toBe(503);expect(r.json()).toEqual({error:'SESSION_REVOCATION_UNAVAILABLE'});
+      expect(r.body).not.toContain(token);expect(r.body).not.toContain('DB_PRIVATE_ERROR');
+      expect(r.headers['cache-control']).toBe('private, no-store');
+    }finally{await app.close();}
   });
   it('prüft nur einen tatsächlich passenden Bearer-Header',()=>{
     const token=createToken(USER,SECRET);

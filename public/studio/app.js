@@ -50,7 +50,8 @@ async function signOut(){
   let confirmed=false;
   try{
     const response=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+previous},cache:'no-store',signal:controller.signal});
-    confirmed=response.status===401||(response.ok&&(await response.json()).revoked===true);
+    const outcome=await response.json().catch(()=>null);
+    confirmed=(response.status===401&&outcome?.error==='UNAUTHORIZED')||(response.ok&&outcome?.revoked===true);
   }catch{}finally{clearTimeout(timer);}
   message.dataset.logoutStatus=confirmed?'confirmed':'failed';
   if(!confirmed)say('Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.',true);

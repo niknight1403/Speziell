@@ -89,7 +89,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     // clear local state and show the truthful warning; do not claim remote success.
     for(const studio of [false,true]){
       await withInternalBrowser(base,async browser=>{
-        const {go,login,evaluate,logout,simulateLogoutNetworkFailure}=browser;
+        const {go,login,evaluate,logout,simulateLogoutNetworkFailure,simulateLogoutProxyFailure}=browser;
         await go(studio?'/studio':'/');await login(customer);
         const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',msgId=studio?'message':'msg';
         await evaluate("window.__s27old="+store+".getItem("+JSON.stringify(key)+");true");
@@ -99,9 +99,16 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
         check(await evaluate("(async()=>{const r=await fetch('/me',{headers:{authorization:'Bearer '+window.__s27old}});return r.status})()")===200,'S27_NETWORK_FAILURE_REPLAY_NOT_TRUTHFUL');
         // Fixture cleanup: explicitly revoke this synthetic token after proving the failure.
         check(await evaluate("(async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+window.__s27old}});delete window.__s27old;return r.status})()")===200,'S27_FAILED_LOGOUT_FIXTURE_CLEANUP');
+        if(!studio){
+          await login(customer);await evaluate("window.__s27old=localStorage.getItem('token');true");
+          simulateLogoutProxyFailure();await logout(key,'failed');
+          check(await evaluate("document.getElementById('msg').textContent.includes('kann bis zu ihrem Ablauf noch gültig sein')"),'S27_PROXY_DENIAL_FALSE_CONFIRMATION');
+          check(await evaluate("(async()=>{const r=await fetch('/me',{headers:{authorization:'Bearer '+window.__s27old}});return r.status})()")===200,'S27_PROXY_DENIAL_ACTUAL_SESSION_WRONG');
+          check(await evaluate("(async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+window.__s27old}});delete window.__s27old;return r.status})()")===200,'S27_PROXY_FIXTURE_CLEANUP');
+        }
       });
     }
-    console.log('PASS S27 real Chromium app and Studio call backend logout, local token clears, revoked digest durable and replay denied; controlled network-failure both clients honestly warn local-only and clear local storage, synthetic token then revoked.');
+    console.log('PASS S27 real Chromium app and Studio call backend logout, local token clears, revoked digest durable and replay denied; controlled network-failure both clients and non-app proxy 401 honestly warn local-only and clear local storage, synthetic token then revoked.');
     // Actual indexed bounded cleanup. Existing still-valid revocations must survive.
     await db.query("INSERT INTO revoked_sessions (token_hash,expires_at) SELECT replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),now()-interval '10 minutes' FROM generate_series(1,505)");
     check(await purgeExpiredRevocations(db)===500,'S27_CLEANUP_BATCH_UNBOUNDED');
