@@ -39,7 +39,10 @@ try {
   await request('GET',route,null,undefined,401);
   await request('GET',route,customer,undefined,403);
   await request('POST',route+'/control',specialist,{action:'start'},403);
-  const get=()=>request('GET',route,admin);
+  // Two real synthetic admins model separate operator and read-side reviewer;
+  // retain production 40/min per-account rate limit, no elevated test bypass.
+  const reviewer=await account('ADMIN');
+  const get=()=>request('GET',route,reviewer);
   const post=(path,b,status)=>request('POST',route+path,admin,b,status);
   const candidate={name,city:'Heinsberg',niche:'mikrozement',sourceUrl:'https://example.org/leistungen/',evidence:note,status:'candidate'};
   await post('/import',[{...candidate,status:'active'}],400);
@@ -100,6 +103,11 @@ try {
   const {specialistId}=await request('PUT','/specialist/profile',specialist,{
     companyName:name,postalCode:'52525',city:'Heinsberg',latitude:51.06,longitude:6.1,serviceRadiusKm:30,
     nicheId:niche,methodSummary:'CI-Test',portfolioTitle:'CI-Test',portfolioImageKey:'test.jpg'});
+  await change('activate',{profileId:specialistId},409); // valid identity/location alone not matching ready
+  await uploadSyntheticReference(base,specialist,niche);
+  await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
+  // Now readiness is independently satisfied, so each old identity/location negative is meaningful.
+  assert.equal((await request('GET','/specialist/readiness',specialist)).ready,true);
   await db.query("UPDATE specialist_profiles SET company_name='Fremdbetrieb CI' WHERE id=$1",[specialistId]);
   await change('activate',{profileId:specialistId},409);
   await db.query("UPDATE specialist_profiles SET company_name=$2,latitude=52,longitude=13 WHERE id=$1",[specialistId,name]);
@@ -110,14 +118,19 @@ try {
   await db.query("UPDATE specialist_profiles SET company_name='Geänderter Fremdname CI' WHERE id=$1",[specialistId]);
   assert.equal((await get()).plan.metrics.profiles,0);
   await db.query("UPDATE specialist_profiles SET company_name=$2 WHERE id=$1",[specialistId,name]);
-  await uploadSyntheticReference(base,specialist,niche);
-  await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
+  await db.query('UPDATE specialist_niches SET is_enabled=false WHERE specialist_id=$1',[specialistId]);
+  assert.equal((await get()).plan.metrics.profiles,0);
+  await db.query('UPDATE specialist_niches SET is_enabled=true WHERE specialist_id=$1',[specialistId]);
+  assert.equal((await get()).plan.metrics.profiles,1);
   const {inquiryId}=await request('POST','/inquiries',customer,{nicheId:niche},201);
   const link={inquiryId,evidence:note,confirmed:true};
   await post('/inquiries',link,409);
   await request('POST','/inquiries/'+inquiryId+'/details',customer,{
     tags:['mikrozement'],region:'heinsberg',description:note.repeat(3),contactName:'Test CI',contactEmail:'test@example.org',contactPhone:'00000000'});
   await request('POST','/admin/inquiries/'+inquiryId+'/qualify',admin);
+  await db.query("UPDATE inquiry_details SET region='koeln' WHERE inquiry_id=$1",[inquiryId]);
+  await post('/inquiries',link,409);
+  await db.query("UPDATE inquiry_details SET region='heinsberg' WHERE inquiry_id=$1",[inquiryId]);
   await post('/inquiries',link);
   await post('/inquiries',link);
   assert.equal((await get()).plan.metrics.inquiries,1);
@@ -127,6 +140,10 @@ try {
   await request('POST','/inquiries/'+inquiryId+'/transition',specialist,{targetStatus:'QUOTED',specialistId,quotedAmountEur:1200});
   let state=await get();
   assert.equal(state.plan.metrics.offers,1);
+  await db.query("UPDATE inquiry_details SET region='koeln' WHERE inquiry_id=$1",[inquiryId]);
+  assert.equal((await get()).plan.metrics.inquiries,0);assert.equal((await get()).plan.metrics.offers,0);
+  await db.query("UPDATE inquiry_details SET region='heinsberg' WHERE inquiry_id=$1",[inquiryId]);
+  assert.equal((await get()).plan.metrics.inquiries,1);assert.equal((await get()).plan.metrics.offers,1);
   assert.equal(state.plan.budgetCents,0);
   assert.equal(state.canApproveOutreach,true);
   assert.ok(!JSON.stringify(state).includes('test@example.org'));

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson,pilotEvidencePayload, type EvidencePilot } from './evidence.js';
 import { legalRevision, readLegalConfig } from '../legal/config.js';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import { candidateKeys, elapsedDay, pilotPlan, normalizeCompanyName, withinPilotRadius, type PilotMetrics, type PilotState } from './plan.js';
@@ -56,10 +58,10 @@ export class PilotService {
     // Candidate evidence is private research; it is never counted as a registration or contact.
     const counts = (await tx.query<Pick<PilotMetrics,'candidates'|'optedIn'|'approved'|'feedback'>>(
       "SELECT count(*)::int AS candidates, count(*) FILTER (WHERE c.status IN ('opted_in','approved','feedback','active'))::int AS \"optedIn\", count(*) FILTER (WHERE c.status IN ('approved','feedback','active'))::int AS approved, count(*) FILTER (WHERE c.feedback_at IS NOT NULL AND c.status <> 'withdrawn')::int AS feedback FROM pilot_candidates c")).rows[0];
-    const active = (await tx.query<ProfileEvidence>("SELECT c.name,sp.company_name,sp.latitude,sp.longitude FROM pilot_candidates c JOIN specialist_profiles sp ON sp.id=c.profile_id JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE c.status='active' AND n.slug=c.niche AND sn.is_enabled AND n.is_active")).rows;
+    const active = (await tx.query<ProfileEvidence>("SELECT c.name,sp.company_name,sp.latitude,sp.longitude FROM pilot_candidates c JOIN specialist_profiles sp ON sp.id=c.profile_id JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id JOIN specialist_niche_readiness r ON r.specialist_niche_id=sn.id AND r.ready WHERE c.status='active' AND n.slug=c.niche AND sn.is_enabled AND n.is_active")).rows;
     const profiles=active.filter(verifiedProfile).length;
     const linked = (await tx.query<Pick<PilotMetrics,'inquiries'|'offers'>>(
-      "SELECT count(*)::int AS inquiries, (SELECT count(DISTINCT i2.id)::int FROM inquiry_matches m JOIN pilot_inquiries pi2 ON pi2.inquiry_id=m.inquiry_id JOIN inquiries i2 ON i2.id=pi2.inquiry_id JOIN inquiry_details d2 ON d2.inquiry_id=i2.id WHERE pi2.linked_at >= $1 AND pi2.linked_at < $2 AND i2.created_at >= $1 AND i2.created_at < $2 AND d2.qualified_at >= $1 AND d2.qualified_at < $2 AND i2.status <> 'CANCELED' AND m.status IN ('QUOTED','ACCEPTED') AND m.quoted_amount_eur > 0 AND EXISTS (SELECT 1 FROM inquiry_status_history h WHERE h.inquiry_id=i2.id AND h.to_status='QUOTED' AND h.changed_at >= $1 AND h.changed_at < $2)) AS offers FROM pilot_inquiries pi JOIN inquiry_details d ON d.inquiry_id=pi.inquiry_id JOIN inquiries i ON i.id=pi.inquiry_id WHERE pi.linked_at >= $1 AND pi.linked_at < $2 AND i.created_at >= $1 AND i.created_at < $2 AND d.qualified_at >= $1 AND d.qualified_at < $2 AND i.status <> 'CANCELED'",
+      "SELECT count(*)::int AS inquiries, (SELECT count(DISTINCT i2.id)::int FROM inquiry_matches m JOIN pilot_inquiries pi2 ON pi2.inquiry_id=m.inquiry_id JOIN inquiries i2 ON i2.id=pi2.inquiry_id JOIN inquiry_details d2 ON d2.inquiry_id=i2.id JOIN niches n2 ON n2.id=i2.niche_id WHERE pi2.linked_at >= $1 AND pi2.linked_at < $2 AND i2.created_at >= $1 AND i2.created_at < $2 AND d2.qualified_at >= $1 AND d2.qualified_at < $2 AND i2.status <> 'CANCELED' AND d2.region IN ('heinsberg','52525') AND (n2.slug IN ('mikrozement','sonderanfertigung') OR d2.tags && ARRAY['mikrozement','sonderanfertigung']) AND m.quote_revision IS NOT NULL AND m.status IN ('QUOTED','ACCEPTED') AND m.quoted_amount_eur > 0 AND EXISTS (SELECT 1 FROM inquiry_status_history h WHERE h.inquiry_id=i2.id AND h.to_status='QUOTED' AND h.changed_at >= $1 AND h.changed_at < $2)) AS offers FROM pilot_inquiries pi JOIN inquiry_details d ON d.inquiry_id=pi.inquiry_id JOIN inquiries i ON i.id=pi.inquiry_id JOIN niches n ON n.id=i.niche_id WHERE pi.linked_at >= $1 AND pi.linked_at < $2 AND i.created_at >= $1 AND i.created_at < $2 AND d.qualified_at >= $1 AND d.qualified_at < $2 AND i.status <> 'CANCELED' AND d.region IN ('heinsberg','52525') AND (n.slug IN ('mikrozement','sonderanfertigung') OR d.tags && ARRAY['mikrozement','sonderanfertigung'])",
       [p.started_at, p.ends_at])).rows[0];
     return { ...counts, profiles, ...linked };
   }
@@ -89,13 +91,32 @@ export class PilotService {
       const candidates = (await tx.query<Candidate>('SELECT id,name,city,niche,source_url,evidence,status,profile_id FROM pilot_candidates ORDER BY created_at,id LIMIT 200')).rows;
       const linked = (await tx.query('SELECT pi.inquiry_id,i.status,d.region,d.qualified_at,pi.linked_at FROM pilot_inquiries pi JOIN inquiry_details d ON d.inquiry_id=pi.inquiry_id JOIN inquiries i ON i.id=pi.inquiry_id ORDER BY pi.linked_at DESC LIMIT 200')).rows;
       const availableInquiries = (await tx.query("SELECT i.id,d.region,d.qualified_at FROM inquiries i JOIN inquiry_details d ON d.inquiry_id=i.id JOIN niches n ON n.id=i.niche_id WHERE i.created_at >= $1 AND i.created_at < $2 AND d.qualified_at >= $1 AND d.qualified_at < $2 AND i.status <> 'CANCELED' AND d.region IN ('heinsberg','52525') AND (n.slug IN ('mikrozement','sonderanfertigung') OR d.tags && ARRAY['mikrozement','sonderanfertigung']) AND NOT EXISTS (SELECT 1 FROM pilot_inquiries pi WHERE pi.inquiry_id=i.id) ORDER BY d.qualified_at DESC LIMIT 100",[p.started_at,p.ends_at])).rows;
-      const matchingProfiles = (await tx.query("SELECT DISTINCT c.id AS candidate_id,sp.id AS profile_id,sp.company_name,sp.city,sp.postal_code FROM pilot_candidates c JOIN specialist_profiles sp ON lower(trim(sp.company_name))=lower(trim(c.name)) JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE c.status='feedback' AND n.slug=c.niche AND sn.is_enabled AND n.is_active LIMIT 200")).rows;
+      const matchingProfiles = (await tx.query("SELECT DISTINCT c.id AS candidate_id,sp.id AS profile_id,sp.company_name,sp.city,sp.postal_code FROM pilot_candidates c JOIN specialist_profiles sp ON lower(trim(sp.company_name))=lower(trim(c.name)) JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id JOIN specialist_niche_readiness r ON r.specialist_niche_id=sn.id AND r.ready WHERE c.status='feedback' AND n.slug=c.niche AND sn.is_enabled AND n.is_active LIMIT 200")).rows;
       const audit = (await tx.query('SELECT id::text,event,candidate_id,evidence,created_at FROM pilot_audit ORDER BY created_at DESC,id DESC LIMIT 60')).rows;
       return { region: 'Heinsberg', postalCode: '52525', radiusKm: 30, durationDays: 14, start: p.started_at, end: p.ends_at,
         lastTickAt: p.state==='finished' && p.snapshot.state==='finished' ? p.last_tick_at : now, legalEvidence: p.legal_evidence, legalVerified: this.effectiveLegal(p), legalAttested: Boolean(p.legal_verified_at), legalNoticesConfigured: Boolean(p.current_notice_revision),
         canApproveOutreach: p.state === 'running' && this.effectiveLegal(p),
         plan, decision: p.decision, decisionEvidence: p.decision_evidence,
         candidates, linked, availableInquiries, matchingProfiles, audit };
+    });
+  }
+  /** A true read-only MVCC snapshot. Unlike dashboard GET, this never reconciles or audits. */
+  async evidence(){
+    if(!this.db.transaction)throw new Error('Pilot evidence requires transactions');
+    return this.db.transaction(async tx=>{
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const isolation=(await tx.query<{read_only:string;isolation:string}>(
+        "SELECT current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation")).rows[0];
+      if(isolation?.read_only!=='on'||isolation.isolation!=='repeatable read')throw new Error('Pilot evidence snapshot isolation missing');
+      const row=(await tx.query<Pilot & {now:Date}>(
+        'SELECT state,started_at,ends_at,legal_verified_at,legal_notice_revision,last_tick_at,snapshot,decision,clock_timestamp() AS now FROM speziell_pilot WHERE id=1')).rows[0];
+      if(!row)throw new Error('Pilot migration missing');
+      row.current_notice_revision=this.noticeRevision();
+      const metrics=await this.measure(tx,row);
+      const stages=(await tx.query<{status:string;count:number}>('SELECT status,count(*)::int AS count FROM pilot_candidates GROUP BY status')).rows;
+      const events=(await tx.query<{event:string;count:number;latest:Date}>('SELECT event,count(*)::int AS count,max(created_at) AS latest FROM pilot_audit GROUP BY event')).rows;
+      const report=pilotEvidencePayload(row as EvidencePilot,metrics,stages,events);
+      return {report,sha256:createHash('sha256').update(canonicalJson(report),'utf8').digest('hex'),canonicalization:'sorted-keys-utf8-compact-json-v1'};
     });
   }
   async control(actor: string, action: 'start'|'pause'|'resume') {
@@ -163,7 +184,7 @@ export class PilotService {
         if (action === 'activate') {
           if (!profileId) throw new PilotError(400,'VALIDATION_FAILED');
           const exists = (await tx.query<Omit<ProfileEvidence,'name'>>(
-            'SELECT sp.company_name,sp.latitude,sp.longitude FROM specialist_profiles sp JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE sp.id=$1 AND n.slug=$2 AND n.is_active AND sn.is_enabled AND NOT EXISTS (SELECT 1 FROM pilot_candidates WHERE profile_id=$1)',[profileId,c.niche])).rows[0];
+            'SELECT sp.company_name,sp.latitude,sp.longitude FROM specialist_profiles sp JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id JOIN specialist_niche_readiness r ON r.specialist_niche_id=sn.id AND r.ready WHERE sp.id=$1 AND n.slug=$2 AND n.is_active AND sn.is_enabled AND NOT EXISTS (SELECT 1 FROM pilot_candidates WHERE profile_id=$1)',[profileId,c.niche])).rows[0];
           if (!exists || !verifiedProfile({...exists,name:c.name})) conflict('PILOT_PROFILE_UNVERIFIED');
           await tx.query("UPDATE pilot_candidates SET status='active',profile_id=$2,activated_at=$3,updated_at=$3 WHERE id=$1",[id,profileId,now]);
         }
@@ -176,7 +197,7 @@ export class PilotService {
     return this.locked(async (tx,p,now) => {
       this.requireRunning(p); this.requireLegal(p);
       const found = (await tx.query(
-        "SELECT i.id FROM inquiries i JOIN inquiry_details d ON d.inquiry_id=i.id JOIN niches n ON n.id=i.niche_id WHERE i.id=$1 AND i.created_at >= $2 AND i.created_at < $3 AND d.qualified_at >= $2 AND d.qualified_at < $3 AND i.status <> 'CANCELED' AND (n.slug IN ('mikrozement','sonderanfertigung') OR d.tags && ARRAY['mikrozement','sonderanfertigung'])", [inquiryId,p.started_at,p.ends_at])).rows[0];
+        "SELECT i.id FROM inquiries i JOIN inquiry_details d ON d.inquiry_id=i.id JOIN niches n ON n.id=i.niche_id WHERE i.id=$1 AND i.created_at >= $2 AND i.created_at < $3 AND d.qualified_at >= $2 AND d.qualified_at < $3 AND i.status <> 'CANCELED' AND d.region IN ('heinsberg','52525') AND (n.slug IN ('mikrozement','sonderanfertigung') OR d.tags && ARRAY['mikrozement','sonderanfertigung'])", [inquiryId,p.started_at,p.ends_at])).rows[0];
       if (!found) conflict('PILOT_INQUIRY_UNVERIFIED');
       const inserted = await tx.query('INSERT INTO pilot_inquiries (inquiry_id,operator_id,evidence,linked_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING inquiry_id',
         [inquiryId,actor,evidence,now]);

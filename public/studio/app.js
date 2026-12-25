@@ -6,6 +6,7 @@ const ERRORS = {
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
   NO_CREDITS: 'Dafür reichen deine Credits nicht.', RATE_LIMITED: 'Zu viele Anfragen. Bitte warte eine Minute.',
   NOT_ALLOWED_NOW: 'Das ist gerade nicht möglich.', NOT_FOUND: 'Nicht gefunden.',
+  PILOT_EVIDENCE_SNAPSHOT_INVALID:'Historischer Nachweis ist nicht vollständig lesbar.',
   PILOT_LEGAL_REQUIRED: 'Das rechtliche Gate ist geschlossen oder muss erneut bestätigt werden.', PILOT_LEGAL_NOTICES_REQUIRED:'Impressum und Datenschutzhinweise sind noch nicht vollständig freigegeben.', PILOT_NOT_RUNNING:'Pilot läuft nicht.', PILOT_INVALID_TRANSITION:'Diese Statusänderung ist nicht zulässig.', PILOT_FINISHED:'Der Pilot ist beendet.', PILOT_NOT_FINISHED:'Der Pilot ist noch nicht beendet.', PILOT_PROFILE_UNVERIFIED:'Kein passendes oder bereits verknüpftes Profil.', PILOT_INQUIRY_UNVERIFIED:'Keine gültige, im Pilotzeitraum qualifizierte Anfrage.', PILOT_CANDIDATE_LIMIT:'Maximal 200 Kandidaten.', PILOT_INVALID_SOURCE:'Ungültige öffentliche Quellen-URL.',
 };
 const KINDS = { MATERIAL: 'Material', TOOL: 'Werkzeug', CERTIFICATE: 'Zertifikat' };
@@ -239,6 +240,43 @@ const PILOT_TASKS = { planned: 'Geplant', ready: 'Fällig', overdue: 'Überfäll
 const PILOT_CANDIDATES = { candidate: 'Recherche – unkontaktiert', opted_in: 'Einwilligung dokumentiert', approved: 'Kontakt intern freigegeben (nicht versandt)', feedback: 'Feedback dokumentiert', active: 'Profil verknüpft', withdrawn: 'Ausgeschlossen/Widerrufen' };
 const PILOT_ACTIONS = { opt_in: 'Vorliegende freiwillige Einwilligung dokumentieren', approve: 'Kontakt intern einzeln freigeben', feedback: 'Tatsächliches Gespräch dokumentieren', activate: 'Bestehendes Betriebsprofil verknüpfen', withdraw: 'Ausschließen / Einwilligung widerrufen' };
 function noteField(text) { return field(text, { minLength: 12, maxLength: 1000, placeholder: 'Nachvollziehbarer interner Nachweis – keine personenbezogenen Daten' }); }
+function canonicalEvidence(value){
+  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number')return JSON.stringify(value);
+  if(Array.isArray(value))return '['+value.map(canonicalEvidence).join(',')+']';
+  return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalEvidence(value[k])).join(',')+'}';
+}
+async function showPilotEvidence(){
+  const raw=await (await request('GET','/studio/pilot/evidence')).text();
+  const envelope=JSON.parse(raw);
+  if(envelope.canonicalization!=='sorted-keys-utf8-compact-json-v1'||!envelope.report||!crypto.subtle)throw new Error('Nachweisformat oder lokale Integritätsprüfung nicht verfügbar.');
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonicalEvidence(envelope.report))))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  if(digest!==envelope.sha256)throw new Error('Nachweis konnte nicht auf Integrität geprüft werden.');
+  const r=envelope.report;
+  const labels={not_reconciled:'Noch kein Abgleich',current:'Abgleich entspricht dieser Messung',changes_pending:'Änderungen seit letztem Abgleich',expiry_pending:'Frist abgelaufen, Abgleich ausstehend',frozen_final:'Historischer Abschluss eingefroren'};
+  const metrics=[['Recherchierte Betriebe',r.metrics.candidates],['Dokumentiertes Opt-in',r.metrics.optedIn],['Dokumentierte interne Freigaben',r.metrics.approved],['Dokumentierte Feedbackgespräche',r.metrics.feedback],['Matching-bereite aktive Profile',r.metrics.profiles],['Qualifizierte verknüpfte Anfragen',r.metrics.inquiries],['Anfragen mit nachweisbarem Angebot',r.metrics.offers]];
+  const download=button('JSON-Bericht speichern',async()=>{
+    // Export exactly the already displayed and locally verified response,
+    // never a second request or a newly reconciled plan.
+    const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));objectUrls.push(url);
+    const link=el('a',{href:url,download:'Speziell-Pilotnachweis.json'});
+    document.body.append(link);link.click();link.remove();return 'Geprüfter Nachweis bereitgestellt.';
+  });
+  const report=section('Aggregierter Pilotnachweis · Heinsberg 52525',button('Zurück zum Pilot',showPilot,true),
+    hint('Schreibgeschützte Momentaufnahme. Keine Kandidaten- oder Kundendaten, keine Freitextbelege. Kein Versand, keine Zahlung; manuelle Aktivitäten außerhalb der App werden nicht erfasst.'),
+    el('p',{textContent:'Status: '+PILOT_STATES[r.status.effective]+' · Tag '+r.status.day+' von 14 · '+labels[r.status.reconciliation]}),
+    hint('Erfasst: '+new Date(r.capturedAt).toLocaleString('de-DE')+' · letzter Abgleich: '+(r.status.lastReconciledAt?new Date(r.status.lastReconciledAt).toLocaleString('de-DE'):'noch keiner')),
+    hint(r.measurement.basis==='frozen_final_snapshot'?'Historischer Abschlussstand; aktuelle Pipeline/Audit können davon abweichen.':'Aktuelle Messung in einer schreibgeschützten Datenbank-Momentaufnahme.'),
+    hint('Gate '+(r.gate.currentLegal?'aktuell rechtlich bestätigt':'gesperrt')+' · Zusatzbudget 0 €'),
+    el('p',{textContent:'SHA-256 Integrität (keine Signatur oder Echtheitsgarantie):'}),
+    el('code',{id:'pilot-evidence-digest',textContent:digest}),download,button('Neue Momentaufnahme laden',showPilotEvidence,true));
+  report.id='pilot-evidence';
+  show(report,section('Messwerte',...metrics.map(([label,count])=>hint(label+': '+count)),
+    hint('Dokumentationen sind keine nachgewiesenen externen Kontakte oder Umsätze. Historische Abschlüsse behalten ihre damalige Messdefinition.')),
+    section('Aufgaben',...r.tasks.map(t=>hint(t.title+' · '+PILOT_TASKS[t.status]+' · '+t.completed+'/'+t.target))),
+    section('Aggregation zum Erfassungszeitpunkt',hint('Auditereignisse: '+(Object.values(r.audit.counts).reduce((a,b)=>a+b,0)+r.audit.otherCount)),
+      ...Object.entries(r.currentCandidateStages).map(([stage,count])=>hint(PILOT_CANDIDATES[stage]+': '+count))));
+}
+
 async function showPilot() {
   const d = await api('GET', '/studio/pilot');
   const p = d.plan;
@@ -249,7 +287,7 @@ async function showPilot() {
     if (!confirm(label + '? Beim Pausieren läuft die ursprüngliche Kalenderfrist weiter.')) return '';
     return submit('control', { action }, 'Pilot aktualisiert.');
   }));
-  const metrics = [['Recherchierte Betriebe',p.metrics.candidates,10], ['Dokumentiertes Opt-in',p.metrics.optedIn], ['Interne Kontaktfreigaben',p.metrics.approved], ['Feedbackgespräche',p.metrics.feedback,3], ['Tatsächliche Betriebsprofile',p.metrics.profiles,5], ['Qualifizierte verknüpfte Anfragen',p.metrics.inquiries,10], ['Anfragen mit nachweisbarem Angebot',p.metrics.offers,3]];
+  const metrics = [['Recherchierte Betriebe',p.metrics.candidates,10], ['Dokumentiertes Opt-in',p.metrics.optedIn], ['Interne Kontaktfreigaben',p.metrics.approved], ['Feedbackgespräche',p.metrics.feedback,3], ['Matching-bereite aktive Betriebsprofile',p.metrics.profiles,5], ['Qualifizierte verknüpfte Anfragen',p.metrics.inquiries,10], ['Anfragen mit nachweisbarem Angebot',p.metrics.offers,3]];
   const legalEvidence = noteField(d.legalVerified ? 'Grund für Widerruf' : 'Nachweis der geprüften Rechtstexte und des Opt-in-Prozesses');
   const legalControl = d.plan.state === 'finished' ? hint('Der historische Pilot ist beendet.') : !d.legalNoticesConfigured ? hint('Impressum und Datenschutzhinweise müssen vollständig eingerichtet und freigegeben sein. Die private Recherche bleibt verfügbar.') : form([legalEvidence], d.legalVerified ? 'Rechtliche Freigabe widerrufen' : 'Rechtliche Prüfung bestätigen', async () => {
     if (!confirm(d.legalVerified ? 'Freigabe widerrufen und bisherige Kontaktfreigaben sperren?' : 'Bestätigst du, dass Impressum, Datenschutzhinweise und der Einwilligungsprozess tatsächlich geprüft und einsatzbereit sind?')) return '';
@@ -312,7 +350,7 @@ async function showPilot() {
       el('p',{textContent:PILOT_STATES[p.state]+' · Tag '+p.day+' von 14 · zuletzt intern abgeglichen '+new Date(d.lastTickAt).toLocaleString('de-DE')}),
       d.end ? hint('Kalenderende: '+new Date(d.end).toLocaleString('de-DE')) : hint('Der Zeitraum beginnt erst mit Startfreigabe.'),
       hint('Der Autopilot bewertet interne Aufgaben bei Serverstart, stündlich im laufenden Dienst und bei Dashboard-Aufruf. Bei Schlafmodus findet der nächste Abgleich erst beim Aufwachen statt. Kein Versand, keine Werbung, keine automatischen Registrierungen oder Ausgaben.'),
-      ...controls,button('Jetzt aktualisieren',showPilot,true)),
+      ...controls,button('Jetzt aktualisieren',showPilot,true),button('Aggregierten Pilotnachweis laden',showPilotEvidence,true)),
     section('Reale Kennzahlen',el('div',{className:'pilot-grid'},...metrics.map(([label,count,target])=>el('div',{className:'pilot-metric'},
       el('strong',{textContent:String(count)+(target?' / '+target:'')}),hint(label)))),
       hint('Recherche und interne Freigaben sind keine Anfragen, versandten Kontakte oder Umsätze. Anfragen/Angebote werden nur aus zugeordneten realen Datensätzen gezählt.')),

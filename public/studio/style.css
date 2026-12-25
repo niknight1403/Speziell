@@ -23,3 +23,5 @@ button.quiet{background:var(--pale);color:var(--ink);border-color:var(--line)}
 section p,section button,section li,section summary{overflow-wrap:anywhere}
 section ul,section ol{padding-inline-start:1.25rem}
 @media(max-width:360px){main{padding:.8rem}main section{padding:.8rem}.brand{font-size:1.25rem}}
+
+#pilot-evidence code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:.82rem;margin:.5rem 0}

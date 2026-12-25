@@ -44,6 +44,7 @@ export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions & { legalEnv?: L
     }
   };
   app.get('/studio/pilot',(req,reply) => authorized(req as Req,reply,()=>service.overview()));
+  app.get('/studio/pilot/evidence',(req,reply)=>authorized(req as Req,reply,()=>service.evidence()));
   app.post('/studio/pilot/control',(req,reply) => authorized(req as Req,reply,actor=>service.control(actor,parse(control,req.body).action)));
   app.post('/studio/pilot/legal',(req,reply) => authorized(req as Req,reply,actor=>{
     const v=parse(legal,req.body); return service.legal(actor,v.verified,v.evidence);
