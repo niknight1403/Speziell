@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Speziell Studio</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio/style.css"><link rel="stylesheet" href="/legal.css"></head>
-<body><header class="app-header"><strong class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 16 12 3 21 16 M7 16h10 M4 20h16 M9 10h6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Speziell Studio</span></strong><button id="logout" type="button" hidden>Abmelden</button></header>
+<body><a class="skip-link" href="#main">Zum Inhalt springen</a><header class="app-header"><strong class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 16 12 3 21 16 M7 16h10 M4 20h16 M9 10h6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Speziell Studio</span></strong><button id="logout" type="button" hidden>Abmelden</button></header>
 <nav class="legal-nav" aria-label="Rechtliche Informationen"><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutzhinweise</a></nav>
 <p id="legal-warning" class="legal-warning" role="status">Die rechtlichen Hinweise sind möglicherweise noch nicht vollständig hinterlegt. Bitte prüfe sie vor einer Registrierung oder Eingabe personenbezogener Daten.</p>
-<p id="message" role="status" aria-live="polite"></p><main id="main"></main>
-<script type="module" src="/studio/app.js"></script><script src="/legal-status.js" defer></script></body></html>
+<p id="message" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p><main id="main" tabindex="-1"></main>
+<script src="/accessibility.js"></script><script type="module" src="/studio/app.js"></script><script src="/legal-status.js" defer></script></body></html>

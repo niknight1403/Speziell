@@ -13,12 +13,13 @@ const KINDS = { MATERIAL: 'Material', TOOL: 'Werkzeug', CERTIFICATE: 'Zertifikat
 const main = document.getElementById('main');
 const message = document.getElementById('message');
 const logout = document.getElementById('logout');
+const a11y=window.SpeziellA11y;
 let token = sessionStorage.getItem('studio-token');
 let sessionEpoch=0;
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 let objectUrls = [];
 
-function say(text, error = false) { message.textContent = text; message.className = error ? 'error' : ''; }
+function say(text,error=false,moveFocus=error){message.className=error?'error':'';a11y.announce(message,text,error,moveFocus);}
 
 /** Baut Elemente nur über textContent: Nutzereingaben werden nie als HTML gelesen. */
 function el(tag, props = {}, ...children) {
@@ -34,7 +35,7 @@ async function request(method, path, body) {
   if (body instanceof Blob) { headers['content-type'] = body.type; payload = body; }
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
   let res;
-  try {res=await fetch(path,{method,headers,body:payload});}catch{assertSession(epoch);throw new Error('Keine Verbindung zum Server.');}
+  try {res=await fetch(path,{method,headers,body:payload});}catch{assertSession(epoch);throw new Error('Keine Verbindung zum Server. Prüfe den aktuellen Stand, bevor du erneut sendest.');}
   assertSession(epoch);
   if(!res.ok){
     const code=(await res.json().catch(()=>({}))).error;assertSession(epoch);
@@ -45,7 +46,7 @@ async function request(method, path, body) {
 }
 const api=async (...args)=>{const epoch=sessionEpoch;const data=await (await request(...args)).json();assertSession(epoch);return data;};
 
-function clearLocalSession(){sessionEpoch++;token=null;sessionStorage.removeItem('studio-token');delete message.dataset.logoutStatus;say('');showLogin();return sessionEpoch;}
+function clearLocalSession(){sessionEpoch++;token=null;sessionStorage.removeItem('studio-token');delete message.dataset.logoutStatus;say('');showLogin(true);return sessionEpoch;}
 async function signOut(){
   const previous=token;
   const epoch=clearLocalSession();message.dataset.logoutStatus='pending';say('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
@@ -70,8 +71,12 @@ function button(text, work, quiet = false) {
   return node;
 }
 async function run(node,work){
-  const epoch=sessionEpoch;node.disabled=true;say('Einen Moment …');
-  try{const result=await work();if(epoch===sessionEpoch)say(result??'');}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')say(err.message,true);}finally{node.disabled=false;}
+  if(node.disabled)return;
+  const epoch=sessionEpoch,hadFocus=document.activeElement===node;
+  node.disabled=true;node.setAttribute('aria-busy','true');say('Einen Moment …');
+  try{const result=await work();if(epoch===sessionEpoch)say(result??'');}
+  catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')say(err.message,true);}
+  finally{node.disabled=false;node.removeAttribute('aria-busy');a11y.restore(node,hadFocus);}
 }
 function field(text, props = {}) {
   const input = el('input', { required: true, ...props });
@@ -86,7 +91,7 @@ function form(fields, submitText, work) {
   const submit = el('button', { type: 'submit', textContent: submitText });
   const node = el('form', {}, ...fields.map((f) => f.node), submit);
   node.addEventListener('submit', (event) => { event.preventDefault(); return run(submit, work); });
-  return node;
+  return a11y.bindForm(node,submitText);
 }
 
 const slug = (text) => text.trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
@@ -138,21 +143,27 @@ const section = (title, ...children) => el('section', {}, el('h2', { textContent
 const hint = (text) => el('p', { className: 'hint', textContent: text });
 const listOr = (items, empty) => (items.length ? items : [hint(empty)]);
 function show(...nodes) {
-  objectUrls.forEach((url) => URL.revokeObjectURL(url));
-  objectUrls = [];
-  logout.hidden = !token;
+  objectUrls.forEach((url)=>URL.revokeObjectURL(url));
+  objectUrls=[];
+  logout.hidden=!token;
+  const hadContent=main.children.length>0;
   main.replaceChildren(...nodes);
+  a11y.prepare(main);
+  if(hadContent||token)a11y.focusHeading(main);
 }
-
-function showLogin() {
+function showRecovery(){
+  show(section('Verbindung wiederherstellen',hint('Deine Sitzung bleibt erhalten. Lade die Daten erneut oder melde dich ab.'),button('Erneut versuchen',load)));
+}
+function showLogin(moveFocus=false) {
   const email = field('E-Mail', { type: 'email', autocomplete: 'username' });
   const password = field('Passwort', { type: 'password', autocomplete: 'current-password' });
   show(section('Anmelden', hint('Nutze dieselben Zugangsdaten wie in der App.'), form([email, password], 'Anmelden', async () => {
     token = (await api('POST', '/auth/login', { email: email.input.value, password: password.input.value })).token;
     sessionEpoch++;delete message.dataset.logoutStatus;say('');
     sessionStorage.setItem('studio-token', token);
-    const epoch=sessionEpoch;try{await load();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')say(err.message,true);}
+    const epoch=sessionEpoch;try{await load();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){showRecovery();say(err.message,true);}}
   })));
+  if(moveFocus)a11y.focusHeading(main);
 }
 
 async function showSpecialist() {
@@ -412,5 +423,5 @@ async function load() {
   const { role } = await api('GET', '/studio/me');
   await ({ SPECIALIST: showSpecialist, CUSTOMER: showCustomer, ADMIN: showAdmin })[role]();
 }
-if (token) load().catch((err) => { say(err.message, true); if (token) show(button('Erneut versuchen', load)); });
+if(token)load().catch(err=>{if(token){showRecovery();say(err.message,true);}});
 else showLogin();

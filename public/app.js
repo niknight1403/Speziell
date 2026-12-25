@@ -2,6 +2,8 @@
 const view = document.getElementById('view');
 const msg = document.getElementById('msg');
 const logout = document.getElementById('logout');
+const a11y=window.SpeziellA11y;
+const notice=(text,error=false,moveFocus=error)=>a11y.announce(msg,text,error,moveFocus);
 let token = localStorage.getItem('token');
 let sessionEpoch=0;
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
@@ -25,9 +27,9 @@ async function api(method, path, body) {
   if (body) headers['content-type'] = 'application/json';
   if (requestToken) headers.authorization = 'Bearer ' + requestToken;
   let res;
-  try{res=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined});}catch(err){assertSession(epoch);throw err;}
+  try{res=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined});}catch{assertSession(epoch);throw new Error('Keine Verbindung zum Server. Prüfe den aktuellen Stand, bevor du erneut sendest.');}
   const json=await res.json().catch(()=>({}));assertSession(epoch);
-  if(res.status===401&&requestToken&&token===requestToken){clearLocalSession();msg.textContent='Sitzung beendet. Bitte neu anmelden.';}
+  if(res.status===401&&requestToken&&token===requestToken){clearLocalSession();notice('Sitzung beendet. Bitte neu anmelden.',true);}
   if (!res.ok) {const err=new Error(ERRORS[json.error] || 'Fehler: ' + (json.error || res.status));err.code=json.error;err.status=res.status;throw err;}
   return json;
 }
@@ -104,6 +106,10 @@ function customerHome(niches,me) {
   const control=el('form',{className:'project-start'});
   const submit=el('button',{type:'submit',className:'hero-action',disabled:ordered.length===0},
     'Neue Anfrage',svgIcon('arrow'));
+  const selection=el('p',{id:'selected-niche',className:'field-hint',textContent:ordered[0]?'Ausgewählt: '+ordered[0].name_de:'Kein Fachbereich ausgewählt.'});
+  submit.setAttribute('aria-describedby',selection.id);
+  const submitAfter=el('button',{type:'submit',className:'niche-submit',disabled:ordered.length===0},'Ausgewählten Fachbereich anfragen');
+  submitAfter.setAttribute('aria-describedby',selection.id);
   const hero=el('section',{className:'atelier-hero'},
     el('div',{className:'hero-content'},
       el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),
@@ -118,19 +124,25 @@ function customerHome(niches,me) {
     const radio=el('input',{type:'radio',name:'nicheId',value:niche.id,required:true,checked:index===0});
     chips.append(el('label',{className:'niche-chip'},radio,svgIcon(nicheIcons[niche.slug]),el('span',{textContent:niche.name_de})));
   }
-  fields.append(chips);
+  fields.append(chips,selection,submitAfter);
+  chips.addEventListener('change',()=>{
+    const selected=fields.querySelector('input[name=nicheId]:checked');
+    const label=ordered.find(x=>x.id===selected?.value)?.name_de;
+    selection.textContent=label?'Ausgewählt: '+label:'Kein Fachbereich ausgewählt.';
+  });
   if(!ordered.length)fields.append(el('p',{textContent:'Derzeit sind keine Fachbereiche verfügbar. Bitte versuche es später erneut.'}));
   control.append(hero,fields);
+  a11y.bindForm(control,'Neue Anfrage');
   let busy=false;
   control.addEventListener('submit',event=>{
     event.preventDefault();
     const selected=fields.querySelector('input[name=nicheId]:checked');
     if(busy||!selected)return;
     const nicheId=selected.value;
-    busy=true; submit.disabled=true; fields.disabled=true;control.setAttribute('aria-busy','true');
+    busy=true; submit.disabled=true; submitAfter.disabled=true; fields.disabled=true;control.setAttribute('aria-busy','true');
     return run(async()=>{
       try{await showInquiry((await api('POST','/inquiries',{nicheId})).inquiryId,me);}
-      finally{busy=false; submit.disabled=false; fields.disabled=false;control.removeAttribute('aria-busy');}
+      finally{busy=false; submit.disabled=false; submitAfter.disabled=false; fields.disabled=false;control.removeAttribute('aria-busy');}
     });
   });
   const guide=el('section',{className:'project-guide'},
@@ -150,13 +162,13 @@ function initNav(){
   const target=(kind,label,icon)=>{
     const b=el('button',{type:'button',className:'nav-action'},svgIcon(icon),el('span',{textContent:label}));
     b.dataset.nav=kind;
-    b.addEventListener('click',()=>run(async()=>{
+    b.addEventListener('click',()=>runControl(b,async()=>{
       if(kind==='messages'){await showMessageInbox();return;}
-      await showHome();
+      await showHome(kind!=='inquiries');
       if(kind==='inquiries'){
-        document.getElementById('inquiry-list')?.scrollIntoView({block:'start'});
+        a11y.focusHeading(document.getElementById('inquiry-list'));
         markNav('inquiries');
-      }else window.scrollTo(0,0);
+      }
     }));
     return b;
   };
@@ -166,10 +178,26 @@ function initNav(){
 
 
 async function run(work) {
-  const epoch=sessionEpoch;msg.textContent='';
-  try{await work();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')msg.textContent=err.message;}
+  const epoch=sessionEpoch;notice('');
+  try{await work();}catch(err){
+    if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){
+      if(token&&!view.children.length)showRecovery();
+      notice(err.message,true);
+    }
+  }
 }
-const button = (label, work) => el('button', { type: 'button', textContent: label, onclick: () => run(work) });
+async function runControl(node,work){
+  if(node.disabled)return;
+  const hadFocus=document.activeElement===node;
+  node.disabled=true;node.setAttribute('aria-busy','true');
+  try{await run(work);}
+  finally{node.disabled=false;node.removeAttribute('aria-busy');a11y.restore(node,hadFocus);}
+}
+function button(label,work){
+  const node=el('button',{type:'button',textContent:label});
+  node.onclick=()=>runControl(node,work);
+  return node;
+}
 
 function form(fields, label, submit) {
   const inputs = {};
@@ -186,22 +214,29 @@ function form(fields, label, submit) {
     }
     if (value !== undefined && value !== null) input.value = value;
     input.name=name;
+    if(type==='email'&&name==='email')input.autocomplete='username';
+    if(type==='password')input.autocomplete=label==='Konto anlegen'?'new-password':'current-password';
+    if(type==='email'&&name==='contactEmail')input.autocomplete='email';
+    if(type==='tel')input.autocomplete='tel';
+    if(name==='contactName')input.autocomplete='name';
+    if(name==='postalCode')input.autocomplete='postal-code';
     inputs[name] = input;
     node.append(el('label', null, text, input));
   }
-  node.append(el('button', { type: 'submit', textContent: label }));
-  node.onsubmit = (event) => {
+  const submitButton=el('button',{type:'submit',textContent:label});
+  node.append(submitButton);
+  node.onsubmit=event=>{
     event.preventDefault();
-    return run(() => submit(Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]))));
+    return runControl(submitButton,()=>submit(Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value]))));
   };
-  return node;
+  return a11y.bindForm(node,label);
 }
 
-function clearLocalSession(){sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;msg.textContent='';showLogin();return sessionEpoch;}
+function clearLocalSession(){sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
 async function signOut(){
   const previous=token;
-  const epoch=clearLocalSession();msg.dataset.logoutStatus='pending';msg.textContent='Lokal abgemeldet. Serverabmeldung wird bestätigt …';
-  if(!previous){msg.dataset.logoutStatus='confirmed';msg.textContent='Abgemeldet.';return;}
+  const epoch=clearLocalSession();msg.dataset.logoutStatus='pending';notice('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
+  if(!previous){msg.dataset.logoutStatus='confirmed';notice('Abgemeldet.');return;}
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   let confirmed=false;
   try{
@@ -211,31 +246,31 @@ async function signOut(){
   }catch{}finally{clearTimeout(timer);}
   if(epoch!==sessionEpoch||token!==null)return;
   msg.dataset.logoutStatus=confirmed?'confirmed':'failed';
-  if(!confirmed)msg.textContent='Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.';
-  else if(!token)msg.textContent='Sitzung beendet.';
+  if(!confirmed)notice('Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.',true);
+  else if(!token)notice('Sitzung beendet.');
 }
 
-function showLogin() {
+function showLogin(moveFocus=false) {
   logout.hidden = true;
   nav.hidden = true;
   view.className='auth-layout';
   const enter = async (path, data) => {
     token = (await api('POST', path, data)).token;
-    sessionEpoch++;delete msg.dataset.logoutStatus;msg.textContent='';
+    sessionEpoch++;delete msg.dataset.logoutStatus;notice('');
     localStorage.setItem('token', token);
-    const epoch=sessionEpoch;try{await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')msg.textContent=err.message;}
+    const epoch=sessionEpoch;try{await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){showRecovery();notice(err.message,true);}}
   };
   const registration = form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],
     ['role', 'Ich bin', 'select', 'CUSTOMER', [['CUSTOMER', 'Kunde / Kundin'], ['SPECIALIST', 'Handwerksbetrieb']]]],
     'Konto anlegen', (d) => enter('/auth/register', d));
   const signupButton=registration.querySelector('button[type=submit]');
   const fields=registration.querySelectorAll('input,select');
-  const notice=el('p',{textContent:'Neue Registrierungen sind bis zur vollständigen rechtlichen und öffentlichen Freigabe gesperrt. Bestehende Konten können sich anmelden.'});
+  const registrationNotice=el('p',{textContent:'Neue Registrierungen sind bis zur vollständigen rechtlichen und öffentlichen Freigabe gesperrt. Bestehende Konten können sich anmelden.'});
   const updateSignup=()=>{
     const ready=window.speziellPublicSignupAllowed===true;
     signupButton.disabled=!ready;
     fields.forEach(node=>{node.disabled=!ready;});
-    notice.hidden=ready;
+    registrationNotice.hidden=ready;
   };
   updateSignup();
   if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
@@ -244,12 +279,19 @@ function showLogin() {
     welcome,
     box('Anmelden', form([['email', 'E-Mail', 'email'], ['password', 'Passwort', 'password']], 'Anmelden',
       (d) => enter('/auth/login', d))),
-    box('Neu registrieren', notice, registration),
+    box('Neu registrieren',registrationNotice,registration),
   );
+  a11y.prepare(view);
+  if(moveFocus)a11y.focusHeading(view);
 }
-
-async function showHome() {
-  if (!token) return showLogin();
+function showRecovery(){
+  logout.hidden=false;nav.hidden=true;
+  view.className='auth-layout';
+  view.replaceChildren(box('Verbindung wiederherstellen',el('p',{textContent:'Deine Sitzung bleibt erhalten. Lade die Daten erneut oder melde dich ab.'}),button('Erneut versuchen',()=>showHome())));
+  a11y.prepare(view);
+}
+async function showHome(moveFocus=true) {
+  if (!token) return showLogin(moveFocus);
   const me = await api('GET', '/me');
   logout.hidden = false;
   nav.querySelector('[data-nav=messages]').hidden=me.role==='ADMIN';
@@ -275,7 +317,7 @@ async function showHome() {
     ], 'Profil speichern', async (d) => {
       await api('PUT', '/specialist/profile', { ...d, latitude: Number(d.latitude), longitude: Number(d.longitude),
         serviceRadiusKm: Number(d.serviceRadiusKm) });
-      await showHome();msg.textContent = 'Profil gespeichert. Referenzfotos im Studio ergänzen.';
+      await showHome();notice('Profil gespeichert. Referenzfotos im Studio ergänzen.');
     })));
   }
   const { items } = await api('GET', '/inquiries?limit=100');
@@ -289,8 +331,10 @@ async function showHome() {
   }
   view.className=me.role==='CUSTOMER'?'customer-layout':'account-layout';
   view.replaceChildren(...parts,list);
+  a11y.prepare(view);
   nav.hidden=false;
   markNav('home');
+  if(moveFocus)a11y.focusHeading(view);
 }
 
 const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
@@ -302,6 +346,7 @@ async function showMessageInbox(){
   const list=box('Nachrichten',el('p',{textContent:'Private Nachrichten zu deinen Anfragen. Keine externen Benachrichtigungen.'}));
   list.id='message-inbox';
   const entries=el('div',{className:'message-inbox-items'});
+  const inboxState=el('p',{className:'message-state',textContent:'Postfach wird geladen.'});inboxState.setAttribute('role','status');inboxState.setAttribute('aria-atomic','true');
   const more=el('button',{type:'button',textContent:'Weitere Gespräche',hidden:true});
   let cursor=null,busy=false;
   async function load(append=false){
@@ -319,20 +364,23 @@ async function showMessageInbox(){
       }
       if(!entries.children.length)entries.append(el('p',{textContent:'Noch keine Nachrichten.'}));
       cursor=data.nextCursor;more.hidden=!cursor;
+      inboxState.textContent=entries.querySelectorAll('button[data-thread]').length+' Gespräche geladen.'+(cursor?' Weitere Gespräche verfügbar.':'');
+      if(append&&!cursor)a11y.focus(inboxState);
     }finally{busy=false;more.disabled=false;}
   }
   more.onclick=()=>run(()=>load(true));
-  list.append(button('Postfach aktualisieren',()=>load(false)),entries,more);
+  list.append(inboxState,button('Postfach aktualisieren',()=>load(false)),entries,more);
   view.className='account-layout';view.replaceChildren(list);
-  nav.hidden=false;markNav('messages');window.scrollTo(0,0);
+  a11y.prepare(view);nav.hidden=false;markNav('messages');a11y.focusHeading(view);
   await load();
 }
 
 function threadPanel(chat,me,writable){
   const panel=el('div',{className:'message-thread'});
+  const heading=el('h3',{textContent:'Nachrichten'});
   const thread=el('ol',{className:'message-list'});
   const state=el('p',{className:'message-state',textContent:'Nachrichten noch nicht geladen.'});
-  state.setAttribute('aria-live','polite');
+  state.setAttribute('role','status');state.setAttribute('aria-live','polite');state.setAttribute('aria-atomic','true');
   const older=el('button',{type:'button',textContent:'Ältere Nachrichten laden',hidden:true});
   const read=el('button',{type:'button',textContent:'Bis hier gelesen markieren',hidden:true});
   let cursor=null,newest=null,busy=false,pending=null;
@@ -361,20 +409,17 @@ function threadPanel(chat,me,writable){
   older.onclick=()=>run(()=>load(true));
   read.onclick=()=>run(async()=>{
     if(!newest||busy)return;
-    const data=await api('POST',chat+'/read',{messageId:newest});showState(data);
+    const data=await api('POST',chat+'/read',{messageId:newest});showState(data);a11y.focus(state);
   });
-  panel.append(state,latest,older,read,thread);
+  panel.append(heading,state,latest,older,read,thread);
   if(writable){
     const send=form([['body','Nachricht','textarea']],'Senden',async d=>{
       const body=d.body.trim();if(!body)return;
-      const submit=send.querySelector('button[type=submit]');if(submit.disabled)return;
-      submit.disabled=true;
-      try{
-        if(!pending||pending.body!==body)pending={body,id:crypto.randomUUID()};
-        await api('POST',chat,{body,clientMessageId:pending.id});
-        pending=null;send.elements.body.value='';
-        await load(false);
-      }finally{submit.disabled=false;}
+      if(!pending||pending.body!==body)pending={body,id:crypto.randomUUID()};
+      await api('POST',chat,{body,clientMessageId:pending.id});
+      pending=null;send.elements.body.value='';
+      await load(false);
+      notice('Nachricht gesendet.');
     });
     send.elements.body.maxLength=2000;
     panel.append(send);
@@ -390,9 +435,9 @@ async function showInquiry(id, me, openThreadId=null) {
     try{await api('POST','/inquiries/'+id+'/transition',body);}
     catch(err){
       if(body.targetStatus==='BOOKED'&&[409,422].includes(err.status)){
-        await showInquiry(id,me);msg.textContent='Angebot geändert oder nicht mehr verfügbar. Bitte prüfe den aktuellen Stand. Diese Bestätigung wurde nicht übernommen.';return;
+        await showInquiry(id,me);notice('Angebot geändert oder nicht mehr verfügbar. Bitte prüfe den aktuellen Stand. Diese Bestätigung wurde nicht übernommen.',true);return;
       }
-      if(body.targetStatus==='CANCELED'&&err.status===409){await showInquiry(id,me);msg.textContent='Anfrage wurde zwischenzeitlich geändert. Bitte erneut prüfen.';return;}
+      if(body.targetStatus==='CANCELED'&&err.status===409){await showInquiry(id,me);notice('Anfrage wurde zwischenzeitlich geändert. Bitte erneut prüfen.',true);return;}
       throw err;
     }
     await showInquiry(id,me);
@@ -406,7 +451,7 @@ async function showInquiry(id, me, openThreadId=null) {
   if (me.role === 'CUSTOMER' && (open || inquiry.status === 'BOOKED')) head.append(button('Stornieren', () => move({ targetStatus: 'CANCELED',expectedStatus:inquiry.status })));
   if (me.role === 'ADMIN' && open) {
     head.append(button('Als echte Anfrage bestätigen', async () => {
-      await api('POST', '/admin/inquiries/' + id + '/qualify'); msg.textContent = 'Bestätigt.';
+      await api('POST', '/admin/inquiries/' + id + '/qualify'); notice('Bestätigt.');
     }));
   }
   const parts = [head];
@@ -421,7 +466,7 @@ async function showInquiry(id, me, openThreadId=null) {
       ['contactPhone','Telefon','tel',d?.contactPhone]
     ],'Projektdetails speichern',async data=>{
       await api('POST','/inquiries/'+id+'/details',{...data,region:data.region.trim().toLowerCase(),tags:data.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean)});
-      await showInquiry(id,me);msg.textContent='Projektdetails gespeichert. Noch keine Kontaktfreigabe.';
+      await showInquiry(id,me);notice('Projektdetails gespeichert. Noch keine Kontaktfreigabe.');
     });
     detailsForm.id='inquiry-details';
     detailsForm.elements.description.minLength=80;detailsForm.elements.description.maxLength=3000;
@@ -436,7 +481,7 @@ async function showInquiry(id, me, openThreadId=null) {
     const match = form([['lat', 'Breitengrad', 'number'], ['lon', 'Längengrad', 'number']], 'Spezialisten finden', async (d) => {
       const result = await api('POST', '/inquiries/' + id + '/match', { customerLat: Number(d.lat), customerLon: Number(d.lon) });
       await showInquiry(id, me);
-      if (!result.matchedCount) msg.textContent = 'Noch kein passender Betrieb in deiner Nähe.';
+      if (!result.matchedCount) notice('Noch kein passender Betrieb in deiner Nähe.');
     });
     const locate = button('Meinen Standort verwenden', () => new Promise((resolve, reject) => {
       navigator.geolocation.getCurrentPosition((pos) => {
@@ -446,7 +491,7 @@ async function showInquiry(id, me, openThreadId=null) {
     }));
     match.id='project-location';
     const locationButton=match.querySelector('button[type=submit]');
-    const invalidate=()=>{locationButton.disabled=true;msg.textContent='Bitte speichere die geänderten Projektdetails zuerst.';};
+    const invalidate=()=>{locationButton.disabled=true;notice('Bitte speichere die geänderten Projektdetails zuerst.');};
     // The form is not mounted yet; bind on its actual instance.
     parts.find(p=>p.querySelector('#inquiry-details'))?.querySelector('#inquiry-details').addEventListener('input',invalidate);
     parts.push(box('Wo ist das Projekt?', locate, match));
@@ -461,7 +506,7 @@ async function showInquiry(id, me, openThreadId=null) {
       const setConsent=async granted=>{
         await api('PUT','/inquiries/'+id+'/contact-consent/'+m.specialistId,{granted});
         await showInquiry(id,me);
-        msg.textContent=granted?'Kontaktfreigabe erteilt.':'Kontaktfreigabe widerrufen.';
+        notice(granted?'Kontaktfreigabe erteilt.':'Kontaktfreigabe widerrufen.');
       };
       card.append(consentStatus,el('p',{textContent:'Name, E-Mail und Telefon nur für diesen Betrieb und diese Anfrage, sichtbar nach Freischaltung oder Buchung. Keine Freigabe durch Matching oder Angebotsannahme. Widerruf sperrt neue Abrufe, bereits erhaltene Daten können nicht zurückgerufen werden.'}),button(recipient.granted?'Kontaktfreigabe widerrufen':'Kontakt für diesen Betrieb freigeben',()=>setConsent(!recipient.granted)));
     }
@@ -497,13 +542,14 @@ async function showInquiry(id, me, openThreadId=null) {
   }
   view.className='account-layout';
   view.replaceChildren(...parts);
+  a11y.prepare(view);
   nav.hidden=false;
   markNav('inquiries');
-  window.scrollTo(0,0);
-  if(selectedThread){await selectedThread.load();selectedThread.panel.scrollIntoView({block:'start'});}
+  if(selectedThread){await selectedThread.load();a11y.focusHeading(selectedThread.panel);}
+  else a11y.focusHeading(view);
 }
 
 initNav();
 logout.onclick=signOut;
-document.getElementById('home').onclick = (event) => { event.preventDefault(); run(showHome); };
+document.getElementById('home').onclick = (event) => { event.preventDefault(); run(()=>showHome(true)); };
 run(showHome);

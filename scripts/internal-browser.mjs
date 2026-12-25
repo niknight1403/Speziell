@@ -130,7 +130,34 @@ export async function withInternalBrowser(base,work) {
       heldSessionRequests.delete(kind);await cdp('Fetch.continueRequest',{requestId});
     };
     const waitHeldSessionResponse=(kind,status)=>waitFor(()=>heldSessionResponses.get(kind)===status,'S27_HELD_RESPONSE_NOT_OBSERVED');
-    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
+    // S28: real keyboard events, safe viewport/text reflow and actual
+    // offline transport. No alternate origin, injected page response or UI mock.
+    const keyboard=async(key,shift=false)=>{
+      const keys={Tab:['Tab','Tab',9],Enter:['Enter','Enter',13],Space:[' ','Space',32],ArrowRight:['ArrowRight','ArrowRight',39],ArrowLeft:['ArrowLeft','ArrowLeft',37],ArrowDown:['ArrowDown','ArrowDown',40],ArrowUp:['ArrowUp','ArrowUp',38]};
+      const spec=keys[key];if(!spec||typeof shift!=='boolean'||(shift&&key!=='Tab'))throw new Error('S28_KEY_NOT_APPROVED');
+      const [value,code,vk]=spec;
+      const opts={key:value,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers:shift?8:0};
+      await cdp('Input.dispatchKeyEvent',{type:'keyDown',...opts});
+      await cdp('Input.dispatchKeyEvent',{type:'keyUp',...opts});
+    };
+    const reflow=async(width,height,big=false)=>{
+      if(![[320,844],[390,844],[844,390]].some(pair=>pair[0]===width&&pair[1]===height)||typeof big!=='boolean')throw new Error('S28_VIEWPORT_NOT_APPROVED');
+      await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+      await evaluate("document.documentElement.style.fontSize="+JSON.stringify(big?'32px':'')+"; true");
+      await sleep(100);
+      return check(await evaluate("document.documentElement.clientWidth>0 && "+(big?"getComputedStyle(document.documentElement).fontSize==='32px'":"true")),'S28_TEXT_SCALE_NOT_APPLIED');
+    };
+    const offline=async(value)=>{
+      if(typeof value!=='boolean')throw new Error('S28_OFFLINE_MODE_INVALID');
+      await cdp('Network.emulateNetworkConditions',{offline:value,latency:0,downloadThroughput:value?0:-1,uploadThroughput:value?0:-1});
+      await waitFor(()=>evaluate("navigator.onLine==="+String(!value)),'S28_OFFLINE_STATE_NOT_OBSERVED');
+    };
+    const axNamed=async(role,name)=>{
+      if(!['button','textbox','radio','link','form','heading'].includes(role)||typeof name!=='string'||name.length>200)throw new Error('S28_AX_QUERY_INVALID');
+      const {nodes}=await cdp('Accessibility.getFullAXTree');
+      return nodes.some(x=>!x.ignored&&x.role?.value===role&&x.name?.value===name);
+    };
+    const result=await work({keyboard,reflow,offline,axNamed,evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;
