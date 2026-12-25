@@ -68,3 +68,36 @@ Emulator und prüft öffentlich erreichbare Loginseiten und Offline-Hinweis.
 ## Private Datenschutz-Bearbeitung
 
 Siehe [begrenzte Operator-CLI und Prüfprozess](docs/privacy-operator.md). Keine Produktionsdaten für Tests verwenden; Dry-run ist Standard. Neue öffentliche Registrierungen benötigen vollständig freigegebene Rechtshinweise sowie die unabhängige Betreiberentscheidung PUBLIC_SIGNUP_APPROVED=true (Standard AUS).
+
+
+## Android 0.1.0 Beta 2 – **nur interner Test**
+
+Separate Preview-App mit Package de.niknight1403.speziell.preview.beta2,
+versionCode 2, versionName 0.1.0-beta.2. Beta 1 bleibt unverändert installiert.
+Der in Beta 1 verwendete Preview-Schlüssel war absichtlich temporär und steht
+für einen signaturgleichen In-Place-Update nicht zur Verfügung. Beta 2 wird
+deshalb als separate App mit eigener temporärer Preview-Signatur gebaut; keine
+Produktionssignatur, keine Garantie für spätere In-Place-Updates. Kontodaten und
+die Web-/Studio-Funktionen bleiben auf dem gleichen Backend; keine lokale
+Übernahme der Beta-1-WebView-Sitzung, bei Bedarf neu mit vorhandenem Konto anmelden.
+Keine Deinstallation der alten App erforderlich.
+
+Native Navigation und TLS-Origin-Beschränkung bleiben unverändert. Der System-
+Dateipicker unterstützt zusätzlich explizit angeforderte JSON-Dateien für den
+privaten Pilotimport (MIME- und Endungsprüfung, keine beliebigen Dateien); Fotos/
+PDF bleiben wie zuvor verfügbar. Der App-Quellcode enthält keine Zugangsdaten,
+keinen Betreiber-Kontakt und keine Freigabewerte. Öffentliche Registrierung bleibt
+durch das live Backend standardmäßig gesperrt; diese APK hebt keine Sperren auf.
+Physisches Smartphone und tatsächlicher JSON-Dateiauswahl/Importpfad sind separat
+mit autorisiertem Testkonto zu prüfen, keine automatische Live-Testregistrierung.
+
+Die interne Abnahme prüft den exakt gleichen signierten APK-Build zweimal im
+Android-Emulator (Installation/Versionsdaten, öffentliche App, deaktivierter
+Registrierungsbutton, Studio, Offline-Hinweis). Es werden keine Produktionskonten
+erstellt, keine Nachrichten versandt und keine Rechts-/Pilotfreigaben geändert.
+Im öffentlichen GitHub-Repo wird **kein neuer Release-Tag** erstellt und **keine
+unverschlüsselte APK als Actions-Artefakt** veröffentlicht. Nur CMS/AES-256-GCM-
+verschlüsselte Abnahme- und APK-Bundles gelangen in Actions. Die temporäre
+Transport-Zertifikatsdatei in android/ ist öffentlich; ihr separater privater
+Entschlüsselungsschlüssel bleibt außerhalb von Git/CI. Für spätere interne
+Releases Zertifikat und Transportprozess erneut autorisieren/rotieren.
