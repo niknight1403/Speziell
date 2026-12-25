@@ -37,3 +37,5 @@ jobs:
           curl -sf http://localhost:3000/health/ready
           npm run smoke
           npm run smoke
+          node --check public/studio/app.js
+          CI=true SPEZIELL_PILOT_TEST=1 node scripts/smoke-pilot.mjs
