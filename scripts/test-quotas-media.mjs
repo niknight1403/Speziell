@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import { randomUUID } from 'node:crypto';
 import { createDb } from '../dist/db/pool.js';
 import { ShowcaseError, ShowcaseService } from '../dist/showcase/showcaseService.js';
@@ -34,7 +35,7 @@ async function createMedia(ownerId, mime, ext) {
   return key;
 }
 
-const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9]);
+const jpeg=syntheticJpeg();
 const detail = {
   tags: ['mikrozement'], region: 'testregion', description: 'x'.repeat(100),
   contactName: 'Test Kunde', contactEmail: 'kunde@example.invalid', contactPhone: '0123456789',

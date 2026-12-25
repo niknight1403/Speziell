@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { ShowcaseError } from '../showcase/showcaseService.js';
-import { checkFile } from './fileCheck.js';
+import { validateUpload } from './validateUpload.js';
+import { readSpecialistReadiness } from './readiness.js';
+import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
 
 export const MAX_FILES_PER_USER = 100;
 
@@ -24,9 +26,8 @@ export class StudioService {
 
   async upload(actor: Actor, body: unknown): Promise<{ fileKey: string }> {
     if (actor.role !== 'SPECIALIST') throw new ShowcaseError(403, 'FORBIDDEN');
-    const file = Buffer.isBuffer(body) ? checkFile(body) : null;
-    if (!file) throw new ShowcaseError(400, 'INVALID_FILE');
-    const key = `${randomUUID()}.${file.ext}`;
+    if(!Buffer.isBuffer(body)||body.length<4||body.length>5*1024*1024||
+      (!(body[0]===0xff&&body[1]===0xd8)&&body.subarray(0,5).toString('latin1')!=='%PDF-'))throw new ShowcaseError(400,'INVALID_FILE');
     return inTransaction(this.db, async (tx) => {
       const { rows: lockedUser } = await tx.query<{ id: string }>(
         'SELECT id FROM users WHERE id = $1::uuid FOR UPDATE', [actor.userId]);
@@ -34,10 +35,14 @@ export class StudioService {
       const { rows: countRows } = await tx.query<{ count: number }>(
         'SELECT count(*)::int AS count FROM media_files WHERE owner_user_id = $1::uuid', [actor.userId]);
       if (Number(countRows[0]?.count ?? 0) >= MAX_FILES_PER_USER) throw new ShowcaseError(409, 'FILE_LIMIT');
+      const file=await validateUpload(body);
+      if(!file)throw new ShowcaseError(400,'INVALID_FILE');
+      const key=`${randomUUID()}.${file.ext}`;
+      const digest=file.mime==='image/jpeg'?createHash('sha256').update(file.data).digest('hex'):null;
       const { rows } = await tx.query<{ key: string }>(
-        `INSERT INTO media_files (key, owner_user_id, mime, data)
-         VALUES ($1, $2::uuid, $3, $4::bytea) RETURNING key`,
-        [key, actor.userId, file.mime, file.data]);
+        `INSERT INTO media_files (key, owner_user_id, mime, data,jpeg_sha256)
+         VALUES ($1, $2::uuid, $3, $4::bytea,$5) RETURNING key`,
+        [key, actor.userId, file.mime, file.data,digest]);
       if (!rows[0]) throw new ShowcaseError(409, 'FILE_LIMIT');
       return { fileKey: key };
     });
@@ -49,10 +54,10 @@ export class StudioService {
       `SELECT f.mime, f.data FROM media_files f WHERE f.key = $1 AND (
          f.owner_user_id = $2::uuid OR $3::boolean
          OR (f.mime = 'image/jpeg' AND (
-           EXISTS (SELECT 1 FROM ${IN_PROJECT} WHERE p.consent_at IS NOT NULL)
+           ($4::boolean AND EXISTS (SELECT 1 FROM ${IN_PROJECT} WHERE p.consent_at IS NOT NULL))
            OR EXISTS (SELECT 1 FROM ${IN_PROJECT} JOIN inquiries i ON i.id = p.inquiry_id WHERE i.customer_id = $2::uuid)
-           OR EXISTS (${IN_PORTFOLIO}))))`,
-      [key, actor?.userId ?? null, actor?.role === 'ADMIN']);
+           OR ($4::boolean AND EXISTS (SELECT 1 FROM validated_specialist_references v WHERE v.image_key=f.key AND v.owner_user_id=f.owner_user_id)))))`,
+      [key, actor?.userId ?? null, actor?.role === 'ADMIN',publicSignupAllowed(readLegalConfig(process.env),process.env)]);
     if (!rows[0]) throw new ShowcaseError(404, 'NOT_FOUND');
     return rows[0];
   }
@@ -77,22 +82,35 @@ export class StudioService {
            AND NOT EXISTS (SELECT 1 FROM showcase_projects p WHERE p.inquiry_id = i.id AND p.specialist_id = $1)
          ORDER BY i.updated_at DESC LIMIT 50`, [id]),
     ]);
+    const readiness=await readSpecialistReadiness(this.db,actor.userId);
     return {
+      readiness,
       profile: profile.rows[0], tags: tags.rows.map((t) => t.tag), travel: travel.rows[0] ?? null,
       credits: credits.rows[0]?.n ?? 0, proofs: proofs.rows, projects: projects.rows, completedInquiries: open.rows,
     };
   }
 
-  /** Setzt das Vorstellungsbild und ersetzt dabei den bisherigen Platzhalter. */
-  async setPortfolioImage(actor: Actor, input: { title: string; fileKey: string }) {
-    const id = await this.ownSpecialist(actor);
-    const { rows } = await this.db.query<{ id: string }>(
-      `UPDATE portfolio_items pi SET title = $2, image_key = $3 FROM specialist_niches sn
-       WHERE sn.id = pi.specialist_niche_id AND sn.specialist_id = $1
-         AND EXISTS (SELECT 1 FROM media_files f WHERE f.key = $3 AND f.owner_user_id = $4 AND f.mime = 'image/jpeg')
-       RETURNING pi.id`, [id, input.title, input.fileKey, actor.userId]);
-    if (!rows.length) throw new ShowcaseError(404, 'NOT_FOUND');
-    return { updated: rows.length };
+  /** Add a real owned reference per active niche without replacing/deleting former rows. */
+  async setPortfolioImage(actor: Actor, input: {title:string;fileKey:string;nicheId?:string}) {
+    const id=await this.ownSpecialist(actor);
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT id FROM specialist_profiles WHERE id=$1 FOR UPDATE',[id]);
+      const {rows:eligible}=await tx.query<{id:string}>(
+        `SELECT sn.id FROM specialist_niches sn JOIN niches n ON n.id=sn.niche_id
+         WHERE sn.specialist_id=$1 AND sn.is_enabled AND n.is_active
+           AND ($2::uuid IS NULL OR sn.niche_id=$2) ORDER BY sn.id`,[id,input.nicheId??null]);
+      if(eligible.length!==1)throw new ShowcaseError(409,'NICHE_REQUIRED');
+      const sn=eligible[0]!.id;
+      const {rows:owned}=await tx.query<{jpeg_sha256:string}>(
+        `SELECT jpeg_sha256 FROM media_files WHERE key=$1 AND owner_user_id=$2 AND mime='image/jpeg'
+          AND jpeg_sha256 IS NOT NULL FOR SHARE`,[input.fileKey,actor.userId]);
+      if(!owned.length)throw new ShowcaseError(400,'INVALID_FILE');
+      const {rows:duplicate}=await tx.query<{id:string}>(
+        'SELECT id FROM validated_specialist_references WHERE specialist_niche_id=$1 AND jpeg_sha256=$2 LIMIT 1',[sn,owned[0]!.jpeg_sha256]);
+      if(duplicate.length)return {updated:0,added:false};
+      await tx.query('INSERT INTO portfolio_items (specialist_niche_id,title,image_key) VALUES ($1,$2,$3)',[sn,input.title,input.fileKey]);
+      return {updated:1,added:true};
+    });
   }
 
   async deleteProject(actor: Actor, projectId: string) {

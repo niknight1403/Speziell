@@ -130,7 +130,7 @@ try{
   await waitFor(()=>val("document.getElementById('view').innerText.includes('Betriebsprofil')"),'Fachbetriebsansicht');
   for(const [w,h,big] of [[320,844,false],[390,844,false],[844,390,false],[320,844,true]])await layout('Fachbetrieb',w,h,big);
   await layout('Fachbetrieb normal',390);
-  await val("(()=>{const form=document.querySelector('#view form');const fields=Array.from(form.querySelectorAll('input,select,textarea'));const values=['Fiktiver CI-Prüfbetrieb','52525','Fiktiver Testort','51.06','6.1','50',"+JSON.stringify(selected.id)+",'Synthetische CI-Probe','CI-Referenz'];fields.forEach((f,i)=>{f.value=values[i]});form.querySelector('button[type=submit]').click();return true;})()");
+  await val("(()=>{const form=document.querySelector('#view form');const fields=Array.from(form.querySelectorAll('input,select,textarea'));const values=['Fiktiver CI-Prüfbetrieb','52525','Fiktiver Testort','51.06','6.1','50',"+JSON.stringify(selected.id)+",'Synthetische CI-Probe'];fields.forEach((f,i)=>{f.value=values[i]});form.querySelector('button[type=submit]').click();return true;})()");
   await waitFor(()=>val("document.getElementById('msg').textContent.includes('Profil gespeichert.')"),'Fachbetriebsprofil gespeichert');
   const profileRows=(await db.query('SELECT company_name FROM specialist_profiles WHERE user_id=$1',[s.id])).rows;
   assert.equal(profileRows[0]?.company_name,'Fiktiver CI-Prüfbetrieb');

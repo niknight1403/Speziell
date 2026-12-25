@@ -88,7 +88,15 @@ export async function withInternalBrowser(base,work) {
     await cdp('Page.enable');
     await cdp('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
     await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus});
+    const setFixtureFile=async(selector,path)=>{
+      // Only a generated JPEG fixture passed by the harness. No arbitrary local file reads.
+      if(selector!=='#reference-form input[type=file]'||!path.startsWith(tmpdir()+'/speziell-s23-')||!path.endsWith('/synthetic.jpg'))throw new Error('BROWSER_FILE_FIXTURE_NOT_APPROVED');
+      const doc=await cdp('DOM.getDocument');
+      const target=await cdp('DOM.querySelector',{nodeId:doc.root.nodeId,selector});
+      check(target.nodeId>0,'BROWSER_FILE_INPUT_MISSING');
+      await cdp('DOM.setFileInputFiles',{nodeId:target.nodeId,files:[path]});
+    };
+    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

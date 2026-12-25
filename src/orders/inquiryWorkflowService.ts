@@ -108,13 +108,6 @@ WITH params AS (
     COALESCE($4::int, 15) AS limit_n,
     COALESCE((SELECT d.tags FROM inquiry_details d WHERE d.inquiry_id = $5::uuid), '{}') AS wanted_tags
 ),
-portfolio_counts AS (
-  SELECT
-    pi.specialist_niche_id,
-    COUNT(*)::int AS portfolio_count
-  FROM portfolio_items pi
-  GROUP BY pi.specialist_niche_id
-),
 review_stats AS (
   SELECT
     nr.specialist_id,
@@ -141,17 +134,17 @@ ranked_specialists AS (
     (SELECT COUNT(*) FROM specialist_tags st
       WHERE st.specialist_id = sp.id AND st.tag = ANY(p.wanted_tags)) AS tag_hits,
     cardinality(p.wanted_tags) AS wanted_count,
-    COALESCE(pc.portfolio_count, 0) AS portfolio_count,
-    n.min_portfolio_items,
+    r.reference_count AS portfolio_count,
+    r.required_references AS min_portfolio_items,
     COALESCE(rs.niche_avg_rating, 0) AS niche_avg_rating,
     COALESCE(rs.niche_review_count, 0) AS niche_review_count,
     (
       6371.0 * 2.0 * ASIN(
-        SQRT(
+        SQRT(LEAST(1.0,GREATEST(0.0,
           POWER(SIN(RADIANS((sp.latitude - p.lat) / 2.0)), 2) +
           COS(RADIANS(p.lat)) * COS(RADIANS(sp.latitude)) *
           POWER(SIN(RADIANS((sp.longitude - p.lon) / 2.0)), 2)
-        )
+        )))
       )
     ) AS distance_km,
     CASE ss.plan_code
@@ -171,14 +164,13 @@ ranked_specialists AS (
   LEFT JOIN specialist_subscriptions ss
     ON ss.specialist_id = sp.id
    AND ss.status IN ('ACTIVE', 'TRIALING')
-  LEFT JOIN portfolio_counts pc
-    ON pc.specialist_niche_id = sn.id
+  JOIN specialist_niche_readiness r ON r.specialist_niche_id=sn.id AND r.ready
   LEFT JOIN review_stats rs
     ON rs.specialist_id = sp.id
    AND rs.niche_id = n.id
   WHERE sp.latitude IS NOT NULL
     AND sp.longitude IS NOT NULL
-    AND COALESCE(pc.portfolio_count, 0) >= n.min_portfolio_items
+    AND r.reference_count >= r.required_references
     AND NOT EXISTS (
       SELECT 1 FROM inquiry_matches declined_match
       WHERE declined_match.inquiry_id = $5::uuid

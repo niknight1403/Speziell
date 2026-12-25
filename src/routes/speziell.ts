@@ -5,6 +5,7 @@ import type { Actor } from '../marketplace/marketplaceService.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { applyBillingEvent, verifySignature } from '../monetization/webhook.js';
 import { projectPage, seoPage, sitemap, type PageConfig } from '../showcase/pages.js';
+import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
 import { ShowcaseError, ShowcaseService } from '../showcase/showcaseService.js';
 
 export interface SpeziellRouteOptions extends PageConfig {
@@ -80,16 +81,17 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
   authed('post', '/leads/:id/unlock', (u, r) => service.unlock(u, param(r)));
   authed('get', '/leads/:id/contact', (u, r) => service.contact(u, param(r)));
 
-  app.get('/specialists/:id/showcase', (req, reply) => guard(reply, async () => service.showcase(parse(ById, req.params).id)));
+  // No public reference/project publicity while legal or launch gate is closed.
+  const requirePublic=()=>{if(!publicSignupAllowed(readLegalConfig(process.env),process.env))throw new ShowcaseError(404,'NOT_FOUND');};
+  app.get('/specialists/:id/showcase', (req, reply) => guard(reply, async () => {requirePublic();return service.showcase(parse(ById, req.params).id);}));
   app.get('/intake/tags', (req, reply) => guard(reply, async () => service.suggestTags(parse(z.object({ q: slug }), req.query).q)));
-  app.get('/projects/:id', (req, reply) => guard(reply, async () =>
-    reply.type('text/html; charset=utf-8').send(projectPage(await service.project(parse(ById, req.params).id), opts))));
+  app.get('/projects/:id', (req, reply) => guard(reply, async () => {
+    requirePublic();return reply.type('text/html; charset=utf-8').send(projectPage(await service.project(parse(ById, req.params).id), opts));}));
   app.get('/spezialist/:tag/:region', (req, reply) => guard(reply, async () => {
-    const { tag, region } = parse(z.object({ tag: slug, region: slug }), req.params);
+    requirePublic();const { tag, region } = parse(z.object({ tag: slug, region: slug }), req.params);
     return reply.type('text/html; charset=utf-8').send(seoPage(tag, region, await service.seoProjects(tag, region), opts));
   }));
-  app.get('/sitemap-spezialisten.xml', (_req, reply) => guard(reply, async () =>
-    reply.type('application/xml').send(sitemap(await service.seoIndex(), opts))));
+  app.get('/sitemap-spezialisten.xml', (_req, reply) => guard(reply, async () => {requirePublic();return reply.type('application/xml').send(sitemap(await service.seoIndex(), opts));}));
 
   // Eigener Kontext: die Signaturprüfung braucht den unveränderten Rohtext.
   await app.register(async (hook: FastifyInstance) => {
