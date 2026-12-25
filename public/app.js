@@ -8,6 +8,7 @@ const ERRORS = {
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_CREDENTIALS: 'E-Mail oder Passwort ist falsch.',
   EMAIL_TAKEN: 'Diese E-Mail ist bereits registriert.', LEGAL_NOTICES_REQUIRED:'Neue Registrierungen sind bis zur vollständigen Freigabe der Rechtshinweise gesperrt.', PUBLIC_SIGNUP_CLOSED:'Neue Registrierungen sind noch nicht öffentlich freigegeben.', RATE_LIMITED: 'Zu viele Versuche. Bitte kurz warten.',
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
+  DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
 };
 
@@ -177,6 +178,7 @@ function form(fields, label, submit) {
       if (type === 'number') input.step = 'any';
     }
     if (value !== undefined && value !== null) input.value = value;
+    input.name=name;
     inputs[name] = input;
     node.append(el('label', null, text, input));
   }
@@ -281,7 +283,29 @@ async function showInquiry(id, me) {
     }));
   }
   const parts = [head];
-  if (me.role === 'CUSTOMER' && inquiry.status === 'SUBMITTED') {
+  const intake=me.role==='CUSTOMER'?await api('GET','/inquiries/'+id+'/details'):null;
+  if (me.role==='CUSTOMER' && inquiry.status==='SUBMITTED') {
+    const d=intake.details;
+    const detailsForm=form([
+      ['tags','Stichworte, mit Komma getrennt (z. B. mikrozement)','text',d?.tags.join(', ')],
+      ['region','Region (z. B. heinsberg)','text',d?.region],
+      ['description','Beschreibung (mind. 80 Zeichen, ohne persönliche Kontaktdaten)','textarea',d?.description],
+      ['contactName','Name','text',d?.contactName],['contactEmail','E-Mail','email',d?.contactEmail],
+      ['contactPhone','Telefon','tel',d?.contactPhone]
+    ],'Projektdetails speichern',async data=>{
+      await api('POST','/inquiries/'+id+'/details',{...data,region:data.region.trim().toLowerCase(),tags:data.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean)});
+      await showInquiry(id,me);msg.textContent='Projektdetails gespeichert. Noch keine Kontaktfreigabe.';
+    });
+    detailsForm.id='inquiry-details';
+    detailsForm.elements.description.minLength=80;detailsForm.elements.description.maxLength=3000;
+    detailsForm.elements.region.minLength=2;detailsForm.elements.region.maxLength=40;
+    detailsForm.elements.contactName.minLength=2;detailsForm.elements.contactName.maxLength=100;
+    detailsForm.elements.contactEmail.maxLength=200;
+    detailsForm.elements.contactPhone.minLength=7;detailsForm.elements.contactPhone.maxLength=25;
+    const detailStatus=el('p',{id:'details-status',textContent:d?'Gespeichert – bis zum Matching bearbeitbar.':'Speichere zuerst die Projektdetails.'});
+    parts.push(box('Projekt beschreiben',detailStatus,el('p',{textContent:'Name, E-Mail und Telefon werden privat gespeichert. Erst du entscheidest je Betrieb über die Freigabe.'}),detailsForm));
+  }
+  if (me.role === 'CUSTOMER' && inquiry.status === 'SUBMITTED' && intake.details) {
     const match = form([['lat', 'Breitengrad', 'number'], ['lon', 'Längengrad', 'number']], 'Spezialisten finden', async (d) => {
       const result = await api('POST', '/inquiries/' + id + '/match', { customerLat: Number(d.lat), customerLon: Number(d.lon) });
       await showInquiry(id, me);
@@ -293,21 +317,26 @@ async function showInquiry(id, me) {
         lat.value = pos.coords.latitude; lon.value = pos.coords.longitude; resolve();
       }, () => reject(new Error('Standort nicht verfügbar. Bitte von Hand eintragen.')));
     }));
+    match.id='project-location';
+    const locationButton=match.querySelector('button[type=submit]');
+    const invalidate=()=>{locationButton.disabled=true;msg.textContent='Bitte speichere die geänderten Projektdetails zuerst.';};
+    // The form is not mounted yet; bind on its actual instance.
+    parts.find(p=>p.querySelector('#inquiry-details'))?.querySelector('#inquiry-details').addEventListener('input',invalidate);
     parts.push(box('Wo ist das Projekt?', locate, match));
   }
-  if (me.role === 'CUSTOMER' && inquiry.status === 'SUBMITTED') {
-    parts.push(box('Sonderwunsch beschreiben (optional)', form([
-      ['tags', 'Stichworte, mit Komma getrennt (z. B. mikrozement)', 'text'], ['region', 'Region (z. B. heinsberg)', 'text'],
-      ['description', 'Beschreibung (mind. 80 Zeichen)', 'textarea'], ['contactName', 'Name', 'text'],
-      ['contactEmail', 'E-Mail', 'email'], ['contactPhone', 'Telefon', 'tel'],
-    ], 'Speichern', async (d) => {
-      await api('POST', '/inquiries/' + id + '/details', { ...d, region: d.region.trim().toLowerCase(), tags: d.tags.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean) });
-      msg.textContent = 'Gespeichert.';
-    })));
-  }
   for (const m of inquiry.matches) {
-    const card = box(names[m.specialistId] || 'Betrieb ' + m.specialistId.slice(0, 8), el('p', {
+    const recipient=intake?.recipients.find(r=>r.specialistId===m.specialistId);
+    const card = box(recipient?recipient.companyName+', '+recipient.city:names[m.specialistId] || 'Betrieb ' + m.specialistId.slice(0, 8), el('p', {
       textContent: STATUS[m.status] + (m.quotedAmountEur === null ? '' : ' · ' + m.quotedAmountEur + ' €') }));
+    if(recipient && intake.details && recipient.status!=='DECLINED' && inquiry.status!=='CANCELED'){
+      const consentStatus=el('p',{className:'contact-permission',textContent:recipient.granted?'Kontaktfreigabe erteilt.':'Keine Kontaktfreigabe.'});
+      const setConsent=async granted=>{
+        await api('PUT','/inquiries/'+id+'/contact-consent/'+m.specialistId,{granted});
+        await showInquiry(id,me);
+        msg.textContent=granted?'Kontaktfreigabe erteilt.':'Kontaktfreigabe widerrufen.';
+      };
+      card.append(consentStatus,el('p',{textContent:'Name, E-Mail und Telefon nur für diesen Betrieb und diese Anfrage, sichtbar nach Freischaltung oder Buchung. Keine Freigabe durch Matching oder Angebotsannahme. Widerruf sperrt neue Abrufe, bereits erhaltene Daten können nicht zurückgerufen werden.'}),button(recipient.granted?'Kontaktfreigabe widerrufen':'Kontakt für diesen Betrieb freigeben',()=>setConsent(!recipient.granted)));
+    }
     if (me.role === 'CUSTOMER' && open && m.status === 'QUOTED') {
       card.append(button('Angebot annehmen', () => move({ targetStatus: 'BOOKED', specialistId: m.specialistId })));
     }
@@ -330,11 +359,11 @@ async function showInquiry(id, me) {
     parts.push(card);
   }
   if (me.role === 'SPECIALIST') {
-    const lead = box('Sonderanfrage freischalten');
+    const lead = box('Sonderanfrage freischalten',el('p',{textContent:'Kontaktdaten nur bei ausdrücklicher Freigabe des Kunden für deinen Betrieb und gültiger Freischaltung oder Buchung.'}));
     lead.append(
       button('Vorschau', async () => lead.append(pairs(await api('GET', '/leads/' + id)))),
       button('Freischalten (kostet Credits)', async () => lead.append(pairs(await api('POST', '/leads/' + id + '/unlock')))),
-      button('Kontakt anzeigen', async () => lead.append(pairs(await api('GET', '/leads/' + id + '/contact')))),
+      button('Kontakt anzeigen', async () => {lead.querySelector('.contact-result')?.remove();const result=pairs(await api('GET', '/leads/' + id + '/contact'));result.className='contact-result';lead.append(result);}),
     );
     parts.push(lead);
   }

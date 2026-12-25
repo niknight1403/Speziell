@@ -220,6 +220,14 @@ describe('Speziell: Monetarisierung und Schaufenster', () => {
     expect(html).not.toContain('"><img>');
     expect(html).toContain('Anzeige');
   });
+  it('maskiert alte Kontaktnachrichten auch nach Freischaltung bzw. angenommener Quote ohne Freigabe', async () => {
+    const raw={...message,body:'Test Name test@example.invalid 0123456789'};
+    for(const state of [{unlocked:true},{match_status:'ACCEPTED'}]) {
+      const {db}=scripted(['FROM inquiries i',[{...thread,...state,contact_name:'Test Name',contact_granted:false}]],['FROM inquiry_messages',[raw]]);
+      const result=await new MarketplaceService(db).listMessages(INQ,SPEC,owner);
+      expect(result.messages[0]?.body).not.toMatch(/Test Name|example.invalid|0123456789/);
+    }
+  });
   it('maskiert Nachrichten vor der Freischaltung', async () => {
     const stored = { ...message, body: '[Nummer verborgen]' };
     const { db, calls } = scripted(['FROM inquiries i', [thread]], ['INSERT INTO inquiry_messages', [stored]]);

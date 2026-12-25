@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DbExecutor } from '../billing/entitlementService.js';
+import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 
 export type InquiryStatus =
   | 'DRAFT'
@@ -18,7 +18,8 @@ export type WorkflowErrorCode =
   | 'MISSING_QUOTE'
   | 'NO_VALID_QUOTE'
   | 'NO_ACTIVE_SUBSCRIPTION'
-  | 'FORBIDDEN';
+  | 'FORBIDDEN'
+  | 'DETAILS_REQUIRED';
 
 // MATCHED -> MATCHED (erneutes Matching) und QUOTED -> QUOTED (weitere Angebote)
 // sind bewusst erlaubt. Alle anderen Wiederholungen sind gesperrt.
@@ -333,12 +334,14 @@ export class InquiryWorkflowService {
   async runMatching(raw: RunMatchingInput, actor: WorkflowActor) {
     const input = RunMatchingInputSchema.parse(raw);
 
-    const { rows: inquiryRows } = await this.db.query<InquiryRow & { niche_id: string }>(
+    return inTransaction(this.db, async db => {
+    const { rows: inquiryRows } = await db.query<InquiryRow & { niche_id: string; details_saved: boolean }>(
       `
-      SELECT id, customer_id, niche_id, status, billing_mode_used
+      SELECT id, customer_id, niche_id, status, billing_mode_used,
+        EXISTS (SELECT 1 FROM inquiry_details d WHERE d.inquiry_id=inquiries.id) AS details_saved
       FROM inquiries
       WHERE id = $1
-      LIMIT 1
+      LIMIT 1 FOR UPDATE
       `,
       [input.inquiryId],
     );
@@ -354,8 +357,9 @@ export class InquiryWorkflowService {
       'Nur der Auftraggeber darf das Matching starten.',
     );
     this.assertTransition(inquiry.status, 'MATCHED');
+    if (!inquiry.details_saved) throw new WorkflowError('DETAILS_REQUIRED','Bitte zuerst die Projektdetails speichern.');
 
-    const { rows: matches } = await this.db.query<MatchedSpecialistRow>(MATCHING_SQL, [
+    const { rows: matches } = await db.query<MatchedSpecialistRow>(MATCHING_SQL, [
       inquiry.niche_id,
       input.customerLat,
       input.customerLon,
@@ -363,7 +367,7 @@ export class InquiryWorkflowService {
       inquiry.id,
     ]);
 
-    const saved = await this.db.query(SAVE_MATCHES_SQL, [
+    const saved = await db.query(SAVE_MATCHES_SQL, [
       inquiry.id,
       matches.map((match) => match.specialist_id),
     ]);
@@ -375,6 +379,7 @@ export class InquiryWorkflowService {
       matchedCount: matches.length,
       matches,
     };
+    });
   }
 
   async transitionStatus(raw: TransitionInquiryInput, actor: WorkflowActor) {

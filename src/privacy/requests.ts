@@ -55,6 +55,7 @@ const SECTIONS: Record<string,string> = {
   proofs:'SELECT p.id,p.kind,p.title,p.file_key,p.verified_at FROM specialist_proofs p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   subscriptions:'SELECT ss.plan_code,ss.status FROM specialist_subscriptions ss JOIN specialist_profiles sp ON sp.id=ss.specialist_id WHERE sp.user_id=$1',
   ownInquiries:'SELECT i.id,n.slug,i.status,i.billing_mode_used,i.created_at,i.updated_at FROM inquiries i JOIN niches n ON n.id=i.niche_id WHERE i.customer_id=$1',
+  contactConsentRecords:'SELECT c.inquiry_id,c.specialist_id,c.granted_at,c.revoked_at FROM inquiry_contact_consents c JOIN inquiries i ON i.id=c.inquiry_id JOIN specialist_profiles sp ON sp.id=c.specialist_id WHERE i.customer_id=$1 OR sp.user_id=$1',
   ownInquiryDetails:'SELECT d.inquiry_id,d.tags,d.region,d.description,d.contact_name,d.contact_email,d.contact_phone,d.qualified_at,d.created_at FROM inquiry_details d JOIN inquiries i ON i.id=d.inquiry_id WHERE i.customer_id=$1',
   involvedOfferRecords:'SELECT im.id,im.inquiry_id,im.status,im.quoted_amount_eur,CASE WHEN sp.user_id=$1 THEN im.platform_fee_eur ELSE NULL END AS own_platform_fee_eur FROM inquiry_matches im JOIN specialist_profiles sp ON sp.id=im.specialist_id JOIN inquiries i ON i.id=im.inquiry_id WHERE i.customer_id=$1 OR sp.user_id=$1',
   involvedInquiryStatusHistory:'SELECT h.inquiry_id,h.from_status,h.to_status,h.changed_at FROM inquiry_status_history h JOIN inquiries i ON i.id=h.inquiry_id WHERE '+PARTICIPANT,

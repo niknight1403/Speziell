@@ -10,3 +10,14 @@ export function maskContacts(text: string): string {
     .replace(/\b(https?:\/\/|www\.)\S+/gi, '[Link verborgen]')
     .replace(/(\+|\b(?!\d{2}\.\d{2}\.\d{4})0)\d(?:[ \/().-]{0,2}\d){6,}/g, '[Nummer verborgen]');
 }
+
+/** Known structured contact fields are never echoed through the free-text preview. */
+export function maskKnownContacts(text: string, values: Array<string|null|undefined>): string {
+  let masked=text;
+  for(const value of values) {
+    if(!value)continue;
+    const escaped=value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    masked=masked.replace(new RegExp(escaped,'gi'),'[Kontakt verborgen]');
+  }
+  return maskContacts(masked);
+}

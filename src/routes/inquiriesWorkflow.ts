@@ -39,6 +39,7 @@ function mapWorkflowErrorToHttpStatus(code: WorkflowErrorCode): number {
       return 422;
     case 'NO_VALID_QUOTE':
     case 'NO_ACTIVE_SUBSCRIPTION':
+    case 'DETAILS_REQUIRED':
     case 'INVALID_TRANSITION':
       return 409;
   }

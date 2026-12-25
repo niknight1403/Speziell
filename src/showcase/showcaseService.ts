@@ -1,6 +1,6 @@
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
-import { BOOST_PRICE_CREDITS, LEAD_PRICE_CREDITS, maskContacts } from '../monetization/rules.js';
+import { BOOST_PRICE_CREDITS, LEAD_PRICE_CREDITS, maskContacts, maskKnownContacts } from '../monetization/rules.js';
 
 export class ShowcaseError extends Error {
   constructor(public readonly status: number, public readonly code: string) {
@@ -162,22 +162,76 @@ export class ShowcaseService {
     return { tags: rows };
   }
 
-  /** Intake: Sonderwunsch an eine eigene, noch nicht gematchte Anfrage hängen. Max. 3 je 24 h. */
+  /** Private details: only actual owner; updates do not consume new intake quota. */
+  private async ownedInquiry(db: DbExecutor, actor: Actor, inquiryId: string, lock = false) {
+    if (actor.role !== 'CUSTOMER') deny(403, 'FORBIDDEN');
+    const { rows } = await db.query<{ customer_id: string; status: string }>(
+      'SELECT customer_id, status FROM inquiries WHERE id = $1' + (lock ? ' FOR UPDATE' : ''), [inquiryId]);
+    const inquiry = rows[0] ?? deny(404, 'NOT_FOUND');
+    if (inquiry.customer_id !== actor.userId) deny(403, 'FORBIDDEN');
+    return inquiry;
+  }
+
+  async getDetails(actor: Actor, inquiryId: string) {
+    await this.ownedInquiry(this.db, actor, inquiryId);
+    const { rows } = await this.db.query(
+      `SELECT tags, region, description, contact_name AS "contactName",
+       contact_email AS "contactEmail", contact_phone AS "contactPhone"
+       FROM inquiry_details WHERE inquiry_id=$1`, [inquiryId]);
+    const { rows: recipients } = await this.db.query(
+      `SELECT m.specialist_id AS "specialistId", sp.company_name AS "companyName", sp.city,
+       m.status, COALESCE(c.revoked_at IS NULL AND c.granted_at IS NOT NULL AND m.status <> 'DECLINED'
+        AND i.status <> 'CANCELED',false) AS granted
+       FROM inquiry_matches m JOIN specialist_profiles sp ON sp.id=m.specialist_id
+       JOIN inquiries i ON i.id=m.inquiry_id LEFT JOIN inquiry_contact_consents c USING(inquiry_id,specialist_id)
+       WHERE m.inquiry_id=$1 ORDER BY sp.company_name,sp.id`, [inquiryId]);
+    return { details: rows[0] ?? null, recipients };
+  }
+
   async saveDetails(actor: Actor, inquiryId: string, d: Details) {
+    if (actor.role !== 'CUSTOMER') deny(403, 'FORBIDDEN');
     return inTransaction(this.db, async (tx) => {
-      const { rows: lockedUser } = await tx.query<{ id: string }>(
-        'SELECT id FROM users WHERE id = $1::uuid FOR UPDATE', [actor.userId]);
-      if (!lockedUser.length) deny(404, 'NOT_FOUND');
+      // User row serializes quota; inquiry row serializes editing vs matching.
+      await tx.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [actor.userId]);
+      const inquiry = await this.ownedInquiry(tx, actor, inquiryId, true);
+      if (inquiry.status !== 'SUBMITTED') deny(409, 'NOT_ALLOWED_NOW');
       const { rows } = await tx.query(
-        `INSERT INTO inquiry_details (inquiry_id, tags, region, description, contact_name, contact_email, contact_phone)
-         SELECT i.id, $3::text[], $4, $5, $6, $7, $8 FROM inquiries i
-         WHERE i.id = $1 AND i.customer_id = $2 AND i.status = 'SUBMITTED'
-           AND (SELECT count(*) FROM inquiry_details x JOIN inquiries y ON y.id = x.inquiry_id
-                WHERE y.customer_id = $2 AND x.created_at > NOW() - interval '24 hours') < 3
-         ON CONFLICT (inquiry_id) DO NOTHING RETURNING inquiry_id`,
-        [inquiryId, actor.userId, d.tags, d.region, d.description, d.contactName, d.contactEmail, d.contactPhone],
-      );
-      return rows[0] ?? deny(409, 'NOT_ALLOWED_NOW');
+        `INSERT INTO inquiry_details (inquiry_id,tags,region,description,contact_name,contact_email,contact_phone)
+         SELECT $1,$3::text[],$4,$5,$6,$7,$8
+         WHERE EXISTS (SELECT 1 FROM inquiry_details WHERE inquiry_id=$1)
+           OR (SELECT count(*) FROM inquiry_details x JOIN inquiries y ON y.id=x.inquiry_id
+               WHERE y.customer_id=$2 AND x.created_at>NOW()-interval '24 hours') < 3
+         ON CONFLICT (inquiry_id) DO UPDATE SET tags=EXCLUDED.tags, region=EXCLUDED.region,
+           description=EXCLUDED.description,contact_name=EXCLUDED.contact_name,contact_email=EXCLUDED.contact_email,
+           contact_phone=EXCLUDED.contact_phone, qualified_at=NULL RETURNING inquiry_id`,
+        [inquiryId,actor.userId,d.tags,d.region,d.description,d.contactName,d.contactEmail,d.contactPhone]);
+      if (!rows.length) deny(409, 'NOT_ALLOWED_NOW');
+      await tx.query('UPDATE inquiries SET updated_at=NOW() WHERE id=$1',[inquiryId]);
+      return rows[0];
+    });
+  }
+
+  /** Explicitly one recipient and one inquiry. No quote, unlock or generic detail save grants consent. */
+  async setContactConsent(actor: Actor, inquiryId: string, specialistId: string, grant: boolean) {
+    if (actor.role !== 'CUSTOMER') deny(403, 'FORBIDDEN');
+    return inTransaction(this.db, async tx => {
+      // Same inquiry lock as unlock_lead, before changing the grant.
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::text))',[inquiryId]);
+      const inquiry=await this.ownedInquiry(tx,actor,inquiryId,true);
+      const {rows}=await tx.query<{status:string;has_details:boolean}>(
+        `SELECT m.status,EXISTS(SELECT 1 FROM inquiry_details d WHERE d.inquiry_id=m.inquiry_id) AS has_details
+          FROM inquiry_matches m WHERE inquiry_id=$1 AND specialist_id=$2`,[inquiryId,specialistId]);
+      const match=rows[0] ?? deny(404,'NOT_FOUND');
+      if(grant){
+        if(!match.has_details||match.status==='DECLINED'||inquiry.status==='CANCELED')deny(409,'NOT_ALLOWED_NOW');
+        await tx.query(`INSERT INTO inquiry_contact_consents (inquiry_id,specialist_id) VALUES ($1,$2)
+          ON CONFLICT (inquiry_id,specialist_id) DO UPDATE SET granted_at=NOW(),revoked_at=NULL
+          WHERE inquiry_contact_consents.revoked_at IS NOT NULL`,[inquiryId,specialistId]);
+      }else{
+        await tx.query(`UPDATE inquiry_contact_consents SET revoked_at=NOW()
+          WHERE inquiry_id=$1 AND specialist_id=$2 AND revoked_at IS NULL`,[inquiryId,specialistId]);
+      }
+      return {specialistId,granted:grant};
     });
   }
 
@@ -190,12 +244,15 @@ export class ShowcaseService {
 
   async preview(actor: Actor, inquiryId: string) {
     const id = await this.ownSpecialist(actor);
-    const { rows } = await this.db.query<{ tags: string[]; region: string; description: string; qualified: boolean }>(
-      `SELECT d.tags, d.region, d.description, d.qualified_at IS NOT NULL AS qualified FROM inquiry_details d
-       JOIN inquiry_matches m ON m.inquiry_id = d.inquiry_id AND m.specialist_id = $2
-       WHERE d.inquiry_id = $1 AND m.status <> 'DECLINED'`, [inquiryId, id]);
+    const { rows } = await this.db.query<{ tags: string[]; region: string; description: string; qualified: boolean; contact_name: string; contact_email: string; contact_phone: string; contact_allowed: boolean }>(
+      `SELECT d.tags, d.region, d.description, d.qualified_at IS NOT NULL AS qualified,
+        d.contact_name,d.contact_email,d.contact_phone, EXISTS(SELECT 1 FROM inquiry_contact_consents c
+          JOIN inquiries i ON i.id=c.inquiry_id WHERE c.inquiry_id=d.inquiry_id AND c.specialist_id=$2
+          AND c.revoked_at IS NULL AND i.status<>'CANCELED') AS contact_allowed
+        FROM inquiry_details d JOIN inquiry_matches m ON m.inquiry_id=d.inquiry_id AND m.specialist_id=$2
+        WHERE d.inquiry_id=$1 AND m.status<>'DECLINED'`, [inquiryId, id]);
     const lead = rows[0] ?? deny(404, 'NOT_FOUND');
-    return { ...lead, description: maskContacts(lead.description), priceCredits: LEAD_PRICE_CREDITS };
+    return { tags: lead.tags, region: lead.region, description: maskKnownContacts(lead.description, [lead.contact_name,lead.contact_email,lead.contact_phone]), qualified: lead.qualified, contactAllowed:lead.contact_allowed, priceCredits: LEAD_PRICE_CREDITS };
   }
 
   async unlock(actor: Actor, inquiryId: string) {
@@ -210,6 +267,9 @@ export class ShowcaseService {
     const id = await this.ownSpecialist(actor);
     const { rows } = await this.db.query(
       `SELECT d.contact_name, d.contact_email, d.contact_phone FROM inquiry_details d
+       JOIN inquiry_contact_consents c ON c.inquiry_id=d.inquiry_id AND c.specialist_id=$2 AND c.revoked_at IS NULL
+       JOIN inquiry_matches m ON m.inquiry_id=d.inquiry_id AND m.specialist_id=$2 AND m.status<>'DECLINED'
+       JOIN inquiries i ON i.id=d.inquiry_id AND i.status<>'CANCELED'
        WHERE d.inquiry_id = $1 AND (
          EXISTS (SELECT 1 FROM lead_unlocks u WHERE u.inquiry_id = $1 AND u.specialist_id = $2 AND u.refunded_at IS NULL)
          OR EXISTS (SELECT 1 FROM inquiry_matches m WHERE m.inquiry_id = $1 AND m.specialist_id = $2 AND m.status = 'ACCEPTED'))`,
