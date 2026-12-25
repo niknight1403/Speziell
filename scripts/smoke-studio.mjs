@@ -71,7 +71,7 @@ for (const path of ['/','/anfrage','/studio']) {
 const legalStatusResponse=await raw('GET','/legal/status');
 assert.equal(legalStatusResponse.status,200);
 const legalStatus=await legalStatusResponse.json();
-assert.deepEqual(Object.keys(legalStatus).sort(),['imprintConfigured','privacyConfigured']);
+assert.deepEqual(Object.keys(legalStatus).sort(),['imprintConfigured','privacyConfigured','publicSignupAllowed']);
 for (const [path,configured] of [['/impressum',legalStatus.imprintConfigured],['/datenschutz',legalStatus.privacyConfigured]]) {
   const response=await raw('GET',path);
   assert.equal(response.status,200);

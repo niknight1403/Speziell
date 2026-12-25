@@ -22,6 +22,7 @@ const exec=promisify(execFile);
 const temp=await mkdtemp(join(tmpdir(),'speziell-private-test-'));
 const app=Fastify();
 const approved=Fastify();
+const launchClosed=Fastify();
 const password='synthetic-ci-password-only';
 const niche='33333333-3333-4333-8333-333333333301';
 const account=async role=>{
@@ -51,14 +52,22 @@ const browser=async(url,tag)=>{
 };
 try{
   const admin=await account('ADMIN'), subject=await account('CUSTOMER'), other=await account('CUSTOMER'), specialist=await account('SPECIALIST');
-  await app.register(webRoutes,{db,getAuthUser:createGetAuthUser(db,secret),publicDir:'public',legalEnv:{}});
-  await app.register(coreRoutes,{db,secret,legalEnv:{}});
+  await app.register(webRoutes,{db,getAuthUser:createGetAuthUser(db,secret),publicDir:'public',legalEnv:{PUBLIC_SIGNUP_APPROVED:'true'}});
+  await app.register(coreRoutes,{db,secret,legalEnv:{PUBLIC_SIGNUP_APPROVED:'true'}});
   await app.listen({host:'127.0.0.1',port:0});
   await approved.register(coreRoutes,{db,secret});
+  const noLaunchEnv={...process.env,PUBLIC_SIGNUP_APPROVED:'false'};
+  await launchClosed.register(webRoutes,{db,getAuthUser:createGetAuthUser(db,secret),publicDir:'public',legalEnv:noLaunchEnv});
+  await launchClosed.register(coreRoutes,{db,secret,legalEnv:noLaunchEnv});
+  await launchClosed.listen({host:'127.0.0.1',port:0});
   const newEmail='registration-gate-ci-'+randomUUID()+'@example.org';
   const registration={email:newEmail,password,role:'CUSTOMER'};
   const rejected=await direct(app,'POST','/auth/register',registration,503);
   assert.equal(rejected.error,'LEGAL_NOTICES_REQUIRED');
+  const launchDenied=await direct(launchClosed,'POST','/auth/register',registration,503);
+  assert.equal(launchDenied.error,'PUBLIC_SIGNUP_CLOSED');
+  assert.deepEqual((await launchClosed.inject('/legal/status')).json(),{imprintConfigured:true,privacyConfigured:true,publicSignupAllowed:false});
+  assert.equal(readToken((await direct(launchClosed,'POST','/auth/login',{email:admin.email,password},200)).token,secret),admin.id);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM users WHERE email=$1',[newEmail])).rows[0].n,0);
   for(const a of [admin,subject,specialist]){
     const response=await direct(app,'POST','/auth/login',{email:a.email,password},200);
@@ -72,9 +81,12 @@ try{
   assert.match(closedUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
   assert.match(closedUi,/<button type="submit">Anmelden<\/button>/);
   assert.ok(closedUi.includes('Neue Registrierungen sind bis zur Freigabe'));
+  const closedLaunchUi=await browser('http://127.0.0.1:'+launchClosed.server.address().port+'/','launch-closed');
+  assert.match(closedLaunchUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
+  assert.match(closedLaunchUi,/<button type="submit">Anmelden<\/button>/);
   const openUi=await browser('http://localhost:3000/','open');
   assert.match(openUi,/<button type="submit">Konto anlegen<\/button>/);
-  console.log('Reale Browser- und HTTP-Abnahme: unvollständige Rechtshinweise sperren Registrierung, bestehende ADMIN/CUSTOMER/SPECIALIST-Anmeldung bleibt funktionsfähig.');
+  console.log('Reale Browser- und HTTP-Abnahme: unvollständige Rechtshinweise oder fehlende separate Launch-Freigabe sperren Registrierung, bestehende ADMIN/CUSTOMER/SPECIALIST-Anmeldung bleibt funktionsfähig.');
   const sp=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'CI-Privacy-Fachbetrieb','52525','Heinsberg',51.06,6.1,30) RETURNING id",[specialist.id])).rows[0].id;
   const inquiry=(await db.query("INSERT INTO inquiries (customer_id,niche_id,created_at,updated_at,status) VALUES ($1,$2,now()-interval '2 days',now()-interval '2 days','CANCELED') RETURNING id",[subject.id,niche])).rows[0].id;
   const otherInquiry=(await db.query("INSERT INTO inquiries (customer_id,niche_id) VALUES ($1,$2) RETURNING id",[other.id,niche])).rows[0].id;
@@ -147,5 +159,5 @@ try{
   await direct(app,'POST','/auth/login',{email:newEmail,password},401);
   console.log('Private Privacy-CLI: echter DB-Dry-run, gezielter Review-Export 0600, kein Überschreiben/Repo-Export, Fremddaten-Minimierung, gesperrte komplexe Löschung/ADMIN und explizite leere Kontozeilenlöschung; Retention-Inventur read-only.');
 } finally {
-  await app.close();await approved.close();await pool.end();await rm(temp,{recursive:true,force:true});
+  await app.close();await approved.close();await launchClosed.close();await pool.end();await rm(temp,{recursive:true,force:true});
 }

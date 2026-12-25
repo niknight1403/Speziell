@@ -67,4 +67,4 @@ Emulator und prüft öffentlich erreichbare Loginseiten und Offline-Hinweis.
 
 ## Private Datenschutz-Bearbeitung
 
-Siehe [begrenzte Operator-CLI und Prüfprozess](docs/privacy-operator.md). Keine Produktionsdaten für Tests verwenden; Dry-run ist Standard. Neue öffentliche Registrierungen benötigen vollständig freigegebene Rechtshinweise.
+Siehe [begrenzte Operator-CLI und Prüfprozess](docs/privacy-operator.md). Keine Produktionsdaten für Tests verwenden; Dry-run ist Standard. Neue öffentliche Registrierungen benötigen vollständig freigegebene Rechtshinweise sowie die unabhängige Betreiberentscheidung PUBLIC_SIGNUP_APPROVED=true (Standard AUS).

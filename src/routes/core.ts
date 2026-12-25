@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createToken, hashPassword, readToken, verifyPassword } from '../auth/auth.js';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
-import { legalStatus, readLegalConfig, type LegalEnv } from '../legal/config.js';
+import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
@@ -41,10 +41,13 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   app.post('/auth/register', async (request, reply) => {
     const body = Register.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
-    // Do not create a new account until both separately reviewed notices are configured.
+    // Do not create a new account until both separately reviewed notices and the independent launch decision are approved.
     // Login and authorized existing-user workflows are intentionally unaffected.
-    const notices=legalStatus(readLegalConfig(legalEnv ?? process.env));
+    const env=legalEnv ?? process.env;
+    const legalConfig=readLegalConfig(env);
+    const notices=legalStatus(legalConfig);
     if (!notices.imprintConfigured || !notices.privacyConfigured) return reply.code(503).send({ error: 'LEGAL_NOTICES_REQUIRED' });
+    if (!publicSignupAllowed(legalConfig,env)) return reply.code(503).send({ error: 'PUBLIC_SIGNUP_CLOSED' });
     if (!allowAuth(`register:${request.ip}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
     const { rows } = await db.query<{ id: string }>(
       'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
