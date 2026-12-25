@@ -102,7 +102,8 @@ try{
   await val("Array.from(document.querySelectorAll('.niche-chip')).find(l=>l.querySelector('input').value==="+JSON.stringify(selected.id)+").click()");
   assert.equal(await val("document.querySelector('input[name=nicheId]:checked').value"),selected.id);
   await val("document.querySelector('.hero-action').click()");
-  await waitFor(()=>val("document.getElementById('view').innerText.includes('Wo ist das Projekt?')"),'Anfrage geöffnet');
+  await waitFor(()=>visible('#inquiry-details'),'Anfrage geöffnet: Details vor Matching');
+  assert.equal(await val("!document.querySelector('#project-location')"),true,'Matching erst nach gespeicherten Details');
   const persisted=(await db.query('SELECT niche_id FROM inquiries WHERE customer_id=$1',[c.id])).rows;
   assert.deepEqual(persisted.map(r=>r.niche_id),[selected.id]);
   for(const [w,h,big] of [[320,844,false],[390,844,false],[844,390,false],[320,844,true]])await layout('Anfragedetails',w,h,big);
