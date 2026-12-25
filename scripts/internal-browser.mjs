@@ -1,7 +1,7 @@
 // Real browser, fresh private profile, loopback-only page network.
 // Reusable helper for subsequent internal S21–30 tests; no external credentials.
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {access,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -19,7 +19,7 @@ export async function withInternalBrowser(base,work) {
   const chrome=chromePath();
   const profile=await mkdtemp(join(tmpdir(),'speziell-internal-browser-'));
   const child=spawn(chrome,['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
-    '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv()});
+    '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv(),detached:true});
   let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0;
   child.on('error',()=>{spawnFailed=true;});
   let id=0;const pending=new Map();
@@ -28,7 +28,7 @@ export async function withInternalBrowser(base,work) {
       if(spawnFailed||child.exitCode!==null)throw new Error('BROWSER_START_FAILED');
       return Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]);
     },'BROWSER_DEBUG_PORT_MISSING');
-    const page=await waitFor(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page'),'BROWSER_TAB_MISSING');
+    const page=await waitFor(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page'&&typeof x.webSocketDebuggerUrl==='string'),'BROWSER_TAB_MISSING');
     const wsUrl=new URL(page.webSocketDebuggerUrl);
     check(wsUrl.protocol==='ws:'&&wsUrl.hostname==='127.0.0.1'&&Number(wsUrl.port)===port,'BROWSER_DEBUG_ENDPOINT_NOT_LOOPBACK');
     ws=new WebSocket(page.webSocketDebuggerUrl);
@@ -40,7 +40,7 @@ export async function withInternalBrowser(base,work) {
     const cdp=(method,params={})=>new Promise((resolve,reject)=>{
       const key=++id;
       pending.set(key,{resolve,reject});
-      ws.send(JSON.stringify({id:key,method,params}));
+      try{ws.send(JSON.stringify({id:key,method,params}));}catch{pending.delete(key);reject(new Error('CDP_SEND_FAILED'));return;}
       setTimeout(()=>{if(pending.delete(key))reject(new Error('CDP_TIMEOUT_'+method));},15000).unref();
     });
     ws.addEventListener('message',e=>{
@@ -93,9 +93,24 @@ export async function withInternalBrowser(base,work) {
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;
   }finally{
-    ws?.close();
-    if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('exit',r)),sleep(2500)]);}
-    if(child.exitCode===null){child.kill('SIGKILL');await Promise.race([new Promise(r=>child.once('exit',r)),sleep(1000)]);}
-    await rm(profile,{recursive:true,force:true});
+    try{ws?.close();}catch{}
+    // Chromium can leave child processes writing its fresh profile after the
+    // main process exits. This spawn owns a separate POSIX process group;
+    // terminate only that group, never other browser sessions.
+    const running=()=>child.exitCode===null&&child.signalCode===null;
+    const killGroup=signal=>{
+      if(!child.pid)return;
+      try{process.kill(-child.pid,signal);}catch(e){if(e.code!=='ESRCH')throw new Error('BROWSER_GROUP_STOP_FAILED');}
+    };
+    killGroup('SIGTERM');
+    if(running())await Promise.race([new Promise(r=>child.once('exit',r)),sleep(2500)]);
+    killGroup('SIGKILL');
+    if(running())await Promise.race([new Promise(r=>child.once('exit',r)),sleep(1000)]);
+    check(!child.pid||!running(),'BROWSER_PROCESS_STOP_UNVERIFIED');
+    try{
+      await rm(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+      let absent=false;try{await access(profile);}catch(e){absent=e.code==='ENOENT';}
+      check(absent,'BROWSER_PROFILE_CLEANUP_UNVERIFIED');
+    }catch{throw new Error('BROWSER_PROFILE_CLEANUP_UNVERIFIED');}
   }
 }

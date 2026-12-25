@@ -127,13 +127,16 @@ try{
   console.log('PASS actual loopback backend public and legal flags closed; attempted synthetic registration denied, account count unchanged.');
   stage='actual-role-browser-tests';
   for(const account of accounts){
+    stage='actual-browser-'+account.role;
     await withInternalBrowser(base,async browser=>{
       const {evaluate,visible,go,login,logout,role,pilotStatus}=browser;
+      stage='browser-'+account.role+'-public-login-page';
       await go('/');
       await waitFor(()=>visible('input[type=email]'),'PUBLIC_LOGIN_MISSING');
       await waitFor(()=>evaluate("window.speziellPublicSignupAllowed===false"),'PUBLIC_GATE_STATE_MISSING');
       check(await evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Konto anlegen'&&b.disabled)"),'PUBLIC_SIGNUP_BUTTON_NOT_DISABLED');
       check(await pilotStatus()===401,'ANONYMOUS_PILOT_NOT_DENIED');
+      stage='browser-'+account.role+'-app-login';
       await login(account);
       check(await role()===account.role,'ACTUAL_BROWSER_ROLE_MISMATCH');
       if(account.role==='CUSTOMER')await waitFor(()=>evaluate("document.querySelector('.inquiry-list')?.innerText.includes('Noch keine Anfragen.')"),'CUSTOMER_EMPTY_STATE_MISSING');
@@ -141,13 +144,16 @@ try{
       if(account.role==='ADMIN')await waitFor(()=>visible('.inquiry-list'),'ADMIN_VIEW_MISSING');
       if(account.role!=='ADMIN')check(await pilotStatus()===403,'PILOT_ROLE_ISOLATION_FAILED');
       await waitFor(()=>evaluate("document.querySelector('#section-nav a')?.getAttribute('href')==='/studio'"),'STUDIO_LINK_MISSING');
+      stage='browser-'+account.role+'-studio-navigation';
       await evaluate("document.querySelector('#section-nav a').click()");
       await waitFor(()=>evaluate("location.pathname==='/studio'&&!!document.querySelector('input[type=email]')"),'STUDIO_NAVIGATION_FAILED');
+      stage='browser-'+account.role+'-studio-login';
       await login(account);
       check(await role()===account.role,'ACTUAL_STUDIO_ROLE_MISMATCH');
       if(account.role==='CUSTOMER')await waitFor(()=>evaluate("document.getElementById('main')?.innerText.includes('Projekte freigeben')"),'CUSTOMER_STUDIO_MISSING');
       if(account.role==='SPECIALIST')await waitFor(()=>evaluate("document.getElementById('main')?.innerText.includes('Vorstellungsfoto')"),'SPECIALIST_STUDIO_MISSING');
       if(account.role==='ADMIN'){
+        stage='browser-ADMIN-pilot-view';
         await waitFor(()=>evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Pilot öffnen')"),'ADMIN_STUDIO_MISSING');
         await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Pilot öffnen').click()");
         await waitFor(()=>visible('.pilot-grid'),'PILOT_VIEW_MISSING');
@@ -155,10 +161,12 @@ try{
         // Browse only the private plan; never start/attest/import.
         check(await evaluate("!Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Rechtliche Prüfung bestätigen')"),'PILOT_ATTESTATION_VISIBLE_WHILE_CLOSED');
       }
+      stage='browser-'+account.role+'-logout';
       await logout('studio-token');
       await go('/');
       await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'RETURN_TO_APP_FAILED');
       await logout('token');
+      stage='browser-'+account.role+'-cleanup';
     });
     console.log('PASS real Chromium form login, role isolation, navigation, Studio and local logout: '+account.role+'.');
   }
@@ -167,7 +175,8 @@ try{
   check(counters.users===3&&counters.inquiries===0&&counters.messages===0&&counters.credits===0&&counters.candidates===0&&counters.pilot_state==='ready'&&counters.pilot_locked===true,'UNEXPECTED_FIXTURE_OR_PILOT_MUTATION');
   console.log('PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked; no provider/outreach or business launch.');
 }catch(e){
-  error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(/^[A-Z0-9_]+$/.test(e?.message??'')?':'+e.message:''));
+  const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
+  error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));
 }finally{
   try {
     await stopChild(server);
