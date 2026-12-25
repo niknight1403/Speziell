@@ -1,15 +1,15 @@
-.legal-nav{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding:8px 16px;background:#fff;border-bottom:1px solid #ddd8cc}
-.legal-nav a{color:#1f4d3f;text-decoration:underline;font:inherit;line-height:1.6;padding:6px 0}
+.legal-nav{display:flex;flex-wrap:wrap;gap:0 16px;align-items:center;padding:0 max(1rem,calc((100% - 928px)/2));background:#fffdf8;border-bottom:1px solid #d6dbcf}
+.legal-nav a{display:inline-flex;align-items:center;min-height:44px;color:#224c37;text-decoration:underline;font:inherit;line-height:1.5;padding:.4rem 0;max-width:100%;overflow-wrap:anywhere}
 .legal-nav a:focus-visible{outline:3px solid #c8742a;outline-offset:2px}
-.legal-warning{background:#fff4db;color:#4b3312;border:1px solid #d5ad65;margin:10px auto;padding:10px 14px;max-width:860px;overflow-wrap:anywhere}
+.legal-warning{box-sizing:border-box;background:#fff4db;color:#4b3312;border:1px solid #d5ad65;border-radius:10px;margin:.7rem auto;padding:.65rem .85rem;width:calc(100% - 2rem);max-width:860px;overflow-wrap:anywhere}
 .legal-warning[hidden]{display:none}
-.legal-page{margin:0;background:#f5f3ee;color:#1d2a26;font:16px/1.6 system-ui,sans-serif}
+.legal-page{margin:0;background:#f7f3eb;color:#18392d;font:16px/1.6 system-ui,sans-serif}
 .legal-page main{max-width:860px;margin:0 auto;padding:16px;box-sizing:border-box}
-.legal-page section{background:#fff;padding:16px;border:1px solid #ddd8cc;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}
+.legal-page section{background:#fffdf8;padding:16px;border:1px solid #d6dbcf;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}
 .legal-page h1{font-size:1.7rem;margin:10px 0}
 .legal-page h2{font-size:1.15rem;margin:0 0 8px}
 .legal-page .legal-text{white-space:pre-wrap;overflow-wrap:anywhere;font-style:normal;margin:0}
 .legal-page .legal-incomplete{border:2px solid #d5ad65;background:#fff4db}
-.legal-page a{color:#1f4d3f;text-decoration:underline}
+.legal-page a{color:#224c37;text-decoration:underline}
 .legal-page footer{padding:10px 16px;text-align:center}
 .legal-date{color:#55625c;margin:18px 0}

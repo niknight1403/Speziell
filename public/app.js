@@ -33,6 +33,129 @@ function el(tag, props, ...children) {
   return node;
 }
 const box = (title, ...children) => el('section', null, el('h2', { textContent: title }), ...children);
+const SVG_NS='http://www.w3.org/2000/svg';
+const iconPaths={
+  mark:'M3 16 12 3 21 16 M7 16h10 M4 20h16 M9 10h6',
+  arrow:'M4 12h15m-6-6 6 6-6 6',
+  home:'M3 11 12 4 21 11 M5 10v10h14V10 M10 20v-6h4v6',
+  inbox:'M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z M4 12h5l2 3h2l2-3h5 M8 5V3m8 2V3',
+  studio:'M4 4h16v16H4Z M4 10h16 M10 10v10 M14 7h3',
+  micro:'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z M4 18 18 4 M9 17l4-4 M4 11l7-7m2 16 7-7',
+  custom:'M3 20h18M5 20V4h14v16M5 9h14M12 9v11M9 13v3m6-3v3',
+  acoustic:'M3 11h2l2-5 3 12 4-14 3 13 2-6h2',
+  tiles:'M3 3h8v8H3Z M13 3h8v8h-8Z M3 13h8v8H3Z M13 13h8v8h-8Z M5 5l4 4m6 6 4 4',
+  heritage:'M3 21h18M5 21V10a7 7 0 0 1 14 0v11M9 21V11a3 3 0 0 1 6 0v10',
+  craft:'M4 4h16v16H4Z M4 10h16 M10 4v16',
+};
+// Local authored vector art. All dynamic labels are text nodes.
+function svgIcon(name) {
+  const svg=document.createElementNS(SVG_NS,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('focusable','false');
+  svg.classList.add('ui-icon');
+  const path=document.createElementNS(SVG_NS,'path');
+  path.setAttribute('d',iconPaths[name] || iconPaths.craft);
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke','currentColor');
+  path.setAttribute('stroke-width','1.75');
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('stroke-linejoin','round');
+  svg.append(path);
+  return svg;
+}
+function atelierArt() {
+  const svg=document.createElementNS(SVG_NS,'svg');
+  svg.setAttribute('viewBox','0 0 140 175');
+  svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('focusable','false');
+  svg.classList.add('atelier-art');
+  for(const [d,fill] of [
+    ['M2 142 66 169 132 131 68 108Z','#a0aa94'],
+    ['M12 143V35L63 5v157Z','#c2c6b7'],
+    ['M63 5l60 18v129L63 169Z','#889782'],
+    ['M20 153V60l43 20v87Z','#8a6038'],
+    ['M63 80l65-36v95l-65 28Z','#b38b5d'],
+    ['M20 60l61-35 47 19-65 36Z','#e3cda4'],
+    ['M71 88l47-25v15L71 105Z','#8a6038'],
+    ['M71 114l47-26v15L71 130Z','#8a6038'],
+    ['M71 140l47-26v15L71 156Z','#8a6038'],
+    ['M29 65v85l1.5 .7v-85ZM38 69v85l1.5 .7v-85ZM47 73v85l1.5 .7v-85ZM56 77v85l1.5 .7v-85Z','#69492d'],
+  ]) {
+    const path=document.createElementNS(SVG_NS,'path');
+    path.setAttribute('d',d);path.setAttribute('fill',fill);svg.append(path);
+  }
+  return svg;
+}
+const nicheOrder=['mikrozement','sonderanfertigung','akustikbau','historische-fliesen','denkmalschutz'];
+const nicheIcons={mikrozement:'micro',sonderanfertigung:'custom',akustikbau:'acoustic','historische-fliesen':'tiles',denkmalschutz:'heritage'};
+function customerHome(niches,me) {
+  const ordered=[...niches].sort((a,b)=>{
+    const rank=x=>nicheOrder.includes(x.slug)?nicheOrder.indexOf(x.slug):nicheOrder.length;
+    return rank(a)-rank(b)||a.name_de.localeCompare(b.name_de,'de');
+  });
+  const control=el('form',{className:'project-start'});
+  const submit=el('button',{type:'submit',className:'hero-action',disabled:ordered.length===0},
+    'Neue Anfrage',svgIcon('arrow'));
+  const hero=el('section',{className:'atelier-hero'},
+    el('div',{className:'hero-content'},
+      el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),
+      el('h1',{className:'hero-title'},'Dein Wunsch.',el('br'),'Dein Spezialist.'),
+      el('p',{className:'hero-copy',textContent:'Besondere Projekte brauchen besonderes Handwerk.'})),
+    atelierArt(),submit);
+  const fields=el('fieldset',{className:'niche-fieldset'},
+    el('legend',{className:'section-title'},'Fachbereiche'),
+    el('p',{className:'field-hint',textContent:'Wähle einen Bereich für deine Anfrage.'}));
+  const chips=el('div',{className:'niche-chips'});
+  for(const [index,niche] of ordered.entries()) {
+    const radio=el('input',{type:'radio',name:'nicheId',value:niche.id,required:true,checked:index===0});
+    chips.append(el('label',{className:'niche-chip'},radio,svgIcon(nicheIcons[niche.slug]),el('span',{textContent:niche.name_de})));
+  }
+  fields.append(chips);
+  if(!ordered.length)fields.append(el('p',{textContent:'Derzeit sind keine Fachbereiche verfügbar. Bitte versuche es später erneut.'}));
+  control.append(hero,fields);
+  let busy=false;
+  control.addEventListener('submit',event=>{
+    event.preventDefault();
+    const selected=fields.querySelector('input[name=nicheId]:checked');
+    if(busy||!selected)return;
+    const nicheId=selected.value;
+    busy=true; submit.disabled=true; fields.disabled=true;control.setAttribute('aria-busy','true');
+    return run(async()=>{
+      try{await showInquiry((await api('POST','/inquiries',{nicheId})).inquiryId,me);}
+      finally{busy=false; submit.disabled=false; fields.disabled=false;control.removeAttribute('aria-busy');}
+    });
+  });
+  const guide=el('section',{className:'project-guide'},
+    el('h2',{textContent:'Dein Projekt in 3 Schritten'}),
+    el('ol',{className:'project-steps'},...['Fachbereich und Projekt wählen','Anfrage beschreiben','Passende Angebote vergleichen'].map((label,index)=>
+      el('li',null,el('span',{className:'step-number',textContent:'0'+(index+1)}),el('span',{textContent:label})))));
+  return [control,guide];
+}
+const nav=document.getElementById('section-nav');
+function markNav(active) {
+  for(const item of nav.querySelectorAll('[data-nav]')){
+    if(item.dataset.nav===active)item.setAttribute('aria-current','page');
+    else item.removeAttribute('aria-current');
+  }
+}
+function initNav(){
+  const target=(kind,label,icon)=>{
+    const b=el('button',{type:'button',className:'nav-action'},svgIcon(icon),el('span',{textContent:label}));
+    b.dataset.nav=kind;
+    b.addEventListener('click',()=>run(async()=>{
+      await showHome();
+      if(kind==='inquiries'){
+        document.getElementById('inquiry-list')?.scrollIntoView({block:'start'});
+        markNav('inquiries');
+      }else window.scrollTo(0,0);
+    }));
+    return b;
+  };
+  nav.replaceChildren(target('home','Start','home'),target('inquiries','Anfragen','inbox'),
+    el('a',{href:'/studio',className:'nav-action'},svgIcon('studio'),el('span',{textContent:'Studio'})));
+}
+
 
 async function run(work) {
   msg.textContent = '';
@@ -69,6 +192,8 @@ function signOut() { token = null; localStorage.removeItem('token'); showLogin()
 
 function showLogin() {
   logout.hidden = true;
+  nav.hidden = true;
+  view.className='auth-layout';
   const enter = async (path, data) => {
     token = (await api('POST', path, data)).token;
     localStorage.setItem('token', token);
@@ -88,7 +213,9 @@ function showLogin() {
   };
   updateSignup();
   if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
+  const welcome=el('section',{className:'welcome-panel'},el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),el('h1',{textContent:'Besondere Wünsche. Besonderes Handwerk.'}),el('p',{textContent:'Speziell verbindet Projekte mit passenden Fachbetrieben.'}));
   view.replaceChildren(
+    welcome,
     box('Anmelden', form([['email', 'E-Mail', 'email'], ['password', 'Passwort', 'password']], 'Anmelden',
       (d) => enter('/auth/login', d))),
     box('Neu registrieren', notice, registration),
@@ -99,13 +226,13 @@ async function showHome() {
   if (!token) return showLogin();
   const me = await api('GET', '/me');
   logout.hidden = false;
-  const niches = (await api('GET', '/niches')).niches.map((n) => [n.id, n.name_de]);
-  const list = box('Anfragen');
-  const parts = [];
-  if (me.role === 'CUSTOMER') {
-    parts.push(box('Kein Standardbetrieb macht das?', form([['nicheId', 'Bereich', 'select', niches[0] && niches[0][0], niches]],
-      'Anfrage anlegen', async (d) => showInquiry((await api('POST', '/inquiries', d)).inquiryId, me))));
-  }
+  const activeNiches=(await api('GET','/niches')).niches;
+  const niches=activeNiches.map(n=>[n.id,n.name_de]);
+  const list=box(me.role==='CUSTOMER'?'Meine Anfragen':'Anfragen');
+  list.id='inquiry-list';
+  list.classList.add('inquiry-list');
+  const parts=[];
+  if(me.role==='CUSTOMER')parts.push(...customerHome(activeNiches,me));
   if (me.role === 'SPECIALIST') {
     parts.push(box('Betriebsprofil', form([
       ['companyName', 'Firmenname', 'text'], ['postalCode', 'PLZ', 'text'], ['city', 'Ort', 'text'],
@@ -120,14 +247,18 @@ async function showHome() {
     })));
   }
   const { items } = await api('GET', '/inquiries?limit=100');
-  if (!items.length) list.append(el('p', { textContent: 'Noch keine Anfragen.' }));
+  if(!items.length)list.append(el('div',{className:'empty-state'},svgIcon('inbox'),
+    el('div',null,el('strong',{textContent:'Noch keine Anfragen.'}),el('p',{textContent:'Deine Projekte erscheinen hier.'}))));
   for (const item of items) {
     list.append(el('button', { type: 'button', className: 'row', onclick: () => run(() => showInquiry(item.id, me)) },
       el('strong', { textContent: item.niche }),
       el('small', { textContent: new Date(item.updated_at).toLocaleDateString('de-DE') + ' · Nr. ' + item.id.slice(0, 8) }),
       el('span', { textContent: STATUS[item.status] })));
   }
-  view.replaceChildren(...parts, list);
+  view.className=me.role==='CUSTOMER'?'customer-layout':'account-layout';
+  view.replaceChildren(...parts,list);
+  nav.hidden=false;
+  markNav('home');
 }
 
 const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
@@ -207,9 +338,14 @@ async function showInquiry(id, me) {
     );
     parts.push(lead);
   }
+  view.className='account-layout';
   view.replaceChildren(...parts);
+  nav.hidden=false;
+  markNav('inquiries');
+  window.scrollTo(0,0);
 }
 
-logout.onclick = signOut;
+initNav();
+logout.onclick=signOut;
 document.getElementById('home').onclick = (event) => { event.preventDefault(); run(showHome); };
 run(showHome);
