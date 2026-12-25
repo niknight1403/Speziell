@@ -234,7 +234,7 @@ describe('Speziell: Monetarisierung und Schaufenster', () => {
   it('maskiert alte Kontaktnachrichten auch nach Freischaltung bzw. angenommener Quote ohne Freigabe', async () => {
     const raw={...message,body:'Test Name test@example.invalid 0123456789'};
     for(const state of [{unlocked:true},{match_status:'ACCEPTED'}]) {
-      const {db}=scripted(['FROM inquiries i',[{...thread,...state,contact_name:'Test Name',contact_granted:false}]],['FROM inquiry_messages',[raw]],['FROM inquiry_message_read_markers',[]]);
+      const {db}=scripted(['FROM inquiries i',[{...thread,...state,contact_name:'Test Name',contact_granted:false}]],['FROM inquiry_messages',[raw]],['LEFT JOIN inquiry_message_read_markers',[{unread_count:'1',last_read_message_id:null}]]);
       const result=await new MarketplaceService(db).listMessages(INQ,SPEC,owner);
       expect(result.messages[0]?.body).not.toMatch(/Test Name|example.invalid|0123456789/);
     }
