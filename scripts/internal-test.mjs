@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testBackupRestore,backupTargetPair} from './internal-backup-restore.mjs';
 import {testAccessibility} from './internal-accessibility.mjs';
 import {testSessionHardening} from './internal-session-hardening.mjs';
 import {testPilotEvidence} from './internal-pilot-evidence.mjs';
@@ -58,6 +59,7 @@ const fakeAccount=async role=>{
 };
 try{
   target=internalTarget(process.env); // reject unsafe input before connecting
+  backupTargetPair(process.env,target); // S29 target must be explicit, distinct and local before any source writes
   marker=randomUUID();
   const schema=schemaIdentifier(target.schema);
   stage='dedicated-db-preflight';
@@ -207,9 +209,30 @@ try{
       return {base:siblingBase,stop:()=>stopChild(child)};
     }catch(e){await stopChild(child);throw e;}
   };
-  await testSessionHardening({db,base,accounts,authSecret,startSibling});
+  const sessionProof=await testSessionHardening({db,base,accounts,authSecret,startSibling});
   stage='S28-accessibility';
   await testAccessibility({db,base,accounts,profile,fakeAccount});
+  stage='S29-backup-restore';
+  // Quiesce *only* the owned local source server. No source writes during archive and checks.
+  await stopChild(server);server=null;
+  const startRestored=async restoredTarget=>{
+    const verified=backupTargetPair(process.env,target).restore;
+    check(restoredTarget.database===verified.database&&restoredTarget.adminDsn===verified.adminDsn&&restoredTarget.schema===verified.schema,'S29_RESTORE_SERVER_TARGET_MISMATCH');
+    const restoredPort=await pickPort(),restoredBase='http://127.0.0.1:'+restoredPort;
+    const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,DATABASE_URL:isolatedDsn(verified),PORT:String(restoredPort),
+      PUBLIC_URL:restoredBase,MEDIA_URL:restoredBase+'/media',INTAKE_URL:restoredBase+'/anfrage'},stdio:['ignore','ignore','ignore']});
+    let failed=false;child.on('error',()=>{failed=true;});
+    try{
+      await waitFor(async()=>{
+        if(failed||child.exitCode!==null)return false;
+        const r=await fetch(restoredBase+'/health/ready',{signal:AbortSignal.timeout(1000)});
+        return r.ok&&(await r.json()).status==='ok';
+      },'S29_RESTORED_APP_NOT_READY',30000);
+      return {base:restoredBase,stop:()=>stopChild(child)};
+    }catch(e){await stopChild(child);throw e;}
+  };
+  await testBackupRestore({db,target,marker,accounts,profile,sessionProof,startRestored,
+    migrateRestored:async restoredTarget=>runNode('dist/db/migrate.js',childEnv({DATABASE_URL:isolatedDsn(restoredTarget)}))});
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));

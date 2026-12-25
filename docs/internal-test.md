@@ -19,31 +19,30 @@ SPEZIELL_INTERNAL_TEST=1 npm run test:internal:docker
 ```
 
 Ohne das exakte Opt-in wird vor Docker/DB-Netzwerkzugriff abgebrochen. Der
-Wrapper verwendet einen tatsächlich neuen PostgreSQL-16-Container mit
-temporärem Datenbestand, kryptographisch zufälligem Laufzeitpasswort,
-zufälligem lokalen Port an **127.0.0.1**, dedizierter Datenbank, Testrolle und
-distinct Testschema. Er verwendet weder DATABASE_URL aus der Anwendung noch
+Wrapper verwendet zwei tatsächlich neue PostgreSQL-16-Container mit
+temporären Datenbeständen, kryptographisch zufälligen Laufzeitpasswörtern,
+verschiedenen zufälligen lokalen Ports an **127.0.0.1**, getrennten dedizierten
+Quell- und Ziel-Datenbanken, Testrolle und eindeutigem Testschema. Er verwendet weder DATABASE_URL aus der Anwendung noch
 eine .env-Datei, kein öffentliches Docker-Portmapping und kein persistentes
-Produktionsvolume. Der Wrapper entfernt ausschließlich seinen eigenen
-Container und kontrolliert, dass er nicht mehr vorhanden ist. Kein
+Produktionsvolume. Der Wrapper entfernt ausschließlich die beiden eigenen
+Container und kontrolliert, dass beide nicht mehr vorhanden sind. Kein
 Testpasswort, Zugriffstoken oder DSN wird ausgegeben.
 
-Alternativ für einen bereits vom Betreiber bereitgestellten **leeren, wirklich
-dedizierten lokalen Wegwerf-Testdatenbankserver**:
-SPEZIELL_INTERNAL_TEST=1, SPEZIELL_INTERNAL_TEST_DATABASE_URL (sicher lokal,
-nicht in Chat/Git) und SPEZIELL_INTERNAL_TEST_SCHEMA setzen und
-`npm run test:internal` ausführen. Harte Bedingungen:
+Der vollständige interne Test seit S29 verlangt zusätzlich einen eigens
+erzeugten Restore-Container. `npm run test:internal` ist deshalb nur der
+interne Teil des Docker-Wrappers, kein alternativer Weg für eine vorhandene
+Datenbank. Harte Bedingungen:
 
 - TCP ausschließlich explizit 127.0.0.1:PORT (kein DNS-Hostname, keine
   Verbindung zu Railway/Render, keine DSN-Query-Overrides oder Sockets).
-- dedizierte Rolle speziell_internal_test und Datenbankname
-  speziell_internal_test_[a-z0-9_]{8,40}; Testschema derselben Form, aber anderer Name.
-- eigenes Laufzeitpasswort mindestens 16 Zeichen; DB besitzt keine
-  Anwendungsrelationen in public und keine zusätzlichen Benutzerschemas.
-  Bestehende Inhalte werden **nicht** gelöscht oder wiederverwendet.
-- Niemals einen Tunnel zu einer echten Datenbank verwenden. Der Wrapper mit
-  eigenem Container ist der bevorzugte Weg; manuell bereitgestellte Datenbank
-  muss ausschließlich temporär und für S21 autorisiert sein.
+- dedizierte Rolle speziell_internal_test, getrennte Datenbanken mit Namen
+  speziell_internal_test_[a-z0-9_]{8,40} und eindeutigem Testschema, jeweils
+  auf exakt dem eigenen Container verifiziert.
+- eigene Laufzeitpasswörter mindestens 16 Zeichen; beide Datenbanken müssen
+  vor dem jeweiligen initialen Aufbau bzw. Restore leer sein. Bestehende
+  Inhalte werden **nicht** gelöscht oder wiederverwendet.
+- Niemals einen Tunnel zu einer echten Datenbank verwenden. Ausschließlich
+  die beiden vom Wrapper erzeugten temporären Container sind zulässig.
 
 Die Anwendung wird mit generiertem AUTH_SECRET lokal ausschließlich an
 127.0.0.1 gebunden. BIND_HOST ist dafür explizit gesetzt; produktiver
@@ -90,3 +89,6 @@ Nachfolgende Sprints können dieselben geschützten Testhelfer erweitern.
 Bei gewaltsam beendetem manuellem Test vor Cleanup bleibt ggf. ausschließlich
 das markierte dedizierte Wegwerf-Schema zurück; nicht gegen eine vorhandene
 Datenbank erneut laufen und keine beliebigen Schemas entfernen.
+
+## S29 zusätzlicher Restore-Drill
+Der vollständige interne Test verwendet jetzt die Docker-Hülle und zwei getrennte frische PostgreSQL-Datenbanken. Der direkte Node-Test erwartet zusätzlich die von der Hülle erzeugten lokalen Ziel- und Container-Identitäten; ohne diese bricht er vor Quellwrites ab. Siehe [Backup-/Restore-Nachweis](backup-restore-drill.md). Es wird kein Archiv veröffentlicht.
