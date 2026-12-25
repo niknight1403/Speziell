@@ -100,14 +100,16 @@ try {
   const {specialistId}=await request('PUT','/specialist/profile',specialist,{
     companyName:name,postalCode:'52525',city:'Heinsberg',latitude:51.06,longitude:6.1,serviceRadiusKm:30,
     nicheId:niche,methodSummary:'CI-Test',portfolioTitle:'CI-Test',portfolioImageKey:'test.jpg'});
+  await change('activate',{profileId:specialistId},409); // valid identity/location alone not matching ready
+  await uploadSyntheticReference(base,specialist,niche);
+  await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
+  // Now readiness is independently satisfied, so each old identity/location negative is meaningful.
+  assert.equal((await request('GET','/specialist/readiness',specialist)).ready,true);
   await db.query("UPDATE specialist_profiles SET company_name='Fremdbetrieb CI' WHERE id=$1",[specialistId]);
   await change('activate',{profileId:specialistId},409);
   await db.query("UPDATE specialist_profiles SET company_name=$2,latitude=52,longitude=13 WHERE id=$1",[specialistId,name]);
   await change('activate',{profileId:specialistId},409);
   await db.query("UPDATE specialist_profiles SET latitude=51.06,longitude=6.1 WHERE id=$1",[specialistId]);
-  await change('activate',{profileId:specialistId},409); // valid identity/location alone not matching ready
-  await uploadSyntheticReference(base,specialist,niche);
-  await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
   await change('activate',{profileId:specialistId});
   assert.equal((await get()).plan.metrics.profiles,1);
   await db.query("UPDATE specialist_profiles SET company_name='Geänderter Fremdname CI' WHERE id=$1",[specialistId]);
