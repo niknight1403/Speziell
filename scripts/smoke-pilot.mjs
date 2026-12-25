@@ -39,7 +39,10 @@ try {
   await request('GET',route,null,undefined,401);
   await request('GET',route,customer,undefined,403);
   await request('POST',route+'/control',specialist,{action:'start'},403);
-  const get=()=>request('GET',route,admin);
+  // Two real synthetic admins model separate operator and read-side reviewer;
+  // retain production 40/min per-account rate limit, no elevated test bypass.
+  const reviewer=await account('ADMIN');
+  const get=()=>request('GET',route,reviewer);
   const post=(path,b,status)=>request('POST',route+path,admin,b,status);
   const candidate={name,city:'Heinsberg',niche:'mikrozement',sourceUrl:'https://example.org/leistungen/',evidence:note,status:'candidate'};
   await post('/import',[{...candidate,status:'active'}],400);
