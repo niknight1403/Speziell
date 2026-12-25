@@ -1,0 +1,29 @@
+# Sprints 11-20
+
+| Sprint | Funktion | Endpunkt / Datei |
+|---|---|---|
+| 11 | Eigene Anfragen, seitenweise | GET /inquiries?limit=&cursor= |
+| 12 | Angebotsvergleich | GET /inquiries/:inquiryId/quotes |
+| 13 | Betrieb lehnt ab | POST /inquiries/:inquiryId/matches/:specialistId/decline |
+| 14 | Nachrichten (letzte 200) | GET, POST .../matches/:specialistId/messages |
+| 15 | Statusverlauf | GET /inquiries/:inquiryId/history |
+| 16 | Nachrichtenlimit 20/Minute je Nutzer und Prozess | rateLimiter.ts |
+| 17 | Verwaiste Anfragen schließen (Standard: nur anzeigen) | expireStaleInquiries.ts |
+| 18 | Gebührenbericht (nur ADMIN) | GET /reports/platform-fees?month=2026-12 |
+| 19 | Export eigener Marktplatzdaten | GET /me/export |
+| 20 | Bereitschaftsprüfung | GET /health/ready |
+
+## Einbau
+
+1. Migration `migrations/20261225_marketplace.sql` ausführen (vor dem Deployment).
+2. In der App registrieren:
+
+```ts
+await app.register(marketplaceRoutes, { db, getAuthUser });
+```
+
+## Grenzen
+
+- Der Export enthält nur Anfragen, Betriebe, Matches und gesendete Nachrichten; er ist keine vollständige DSGVO-Auskunft.
+- Der Gebührenbericht ist keine Rechnung.
+- Ob ein abgelehnter Betrieb erneut anbieten darf, entscheidet der bestehende Angebotsweg; hier wird das nicht gesperrt.

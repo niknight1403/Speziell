@@ -1,0 +1,109 @@
+import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { createToken, hashPassword, readToken, verifyPassword } from '../auth/auth.js';
+import type { DbExecutor } from '../billing/entitlementService.js';
+import type { Actor } from '../marketplace/marketplaceService.js';
+import { createRateLimiter } from '../marketplace/rateLimiter.js';
+
+export function createGetAuthUser(db: DbExecutor, secret: string) {
+  return async (request: { headers: Record<string, unknown> }): Promise<Actor | null> => {
+    const header = String(request.headers['authorization'] ?? '');
+    if (!header.startsWith('Bearer ')) return null;
+    const userId = readToken(header.slice(7), secret);
+    if (!userId) return null;
+    // Rolle immer aus der Datenbank, damit gelöschte Konten sofort gesperrt sind.
+    const { rows } = await db.query<{ role: Actor['role'] }>('SELECT role FROM users WHERE id = $1', [userId]);
+    return rows[0] ? { userId, role: rows[0].role } : null;
+  };
+}
+
+const email = z.string().trim().toLowerCase().email().max(200);
+const Register = z.object({ email, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
+const Login = z.object({ email, password: z.string().min(1).max(200) }).strict();
+const Inquiry = z.object({ nicheId: z.string().uuid() }).strict();
+const Profile = z.object({
+  companyName: z.string().trim().min(2).max(120), postalCode: z.string().regex(/^[0-9]{4,5}$/), city: z.string().trim().min(2).max(80),
+  latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), serviceRadiusKm: z.number().int().min(1).max(500),
+  nicheId: z.string().uuid(), methodSummary: z.string().trim().max(500),
+  portfolioTitle: z.string().trim().min(3).max(120),
+  portfolioImageKey: z.string().regex(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/),
+}).strict();
+
+export interface CoreRouteOptions { db: DbExecutor; secret: string }
+
+export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: FastifyInstance, { db, secret }) => {
+  const getAuthUser = createGetAuthUser(db, secret);
+  const allowAuth = createRateLimiter(10, 60_000);
+
+  app.post('/auth/register', async (request, reply) => {
+    const body = Register.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+    if (!allowAuth(`register:${request.ip}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+    const { rows } = await db.query<{ id: string }>(
+      'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
+      [body.data.email, await hashPassword(body.data.password), body.data.role]);
+    if (!rows[0]) return reply.code(409).send({ error: 'EMAIL_TAKEN' });
+    return reply.code(201).send({ token: createToken(rows[0].id, secret) });
+  });
+
+  app.post('/auth/login', async (request, reply) => {
+    const body = Login.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+    if (!allowAuth(`login:${request.ip}:${body.data.email}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+    const { rows } = await db.query<{ id: string; password_hash: string }>(
+      'SELECT id, password_hash FROM users WHERE email = $1', [body.data.email]);
+    if (!rows[0] || !(await verifyPassword(body.data.password, rows[0].password_hash))) {
+      return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+    }
+    return reply.code(200).send({ token: createToken(rows[0].id, secret) });
+  });
+
+  app.get('/niches', async () => {
+    const { rows } = await db.query('SELECT id, slug, name_de FROM niches WHERE is_active = TRUE ORDER BY name_de');
+    return { niches: rows };
+  });
+
+  app.post('/inquiries', async (request, reply) => {
+    const user = await getAuthUser(request);
+    if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
+    if (user.role !== 'CUSTOMER') return reply.code(403).send({ error: 'FORBIDDEN' });
+    const body = Inquiry.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+    const { rows } = await db.query<{ id: string }>(
+      'INSERT INTO inquiries (customer_id, niche_id) SELECT $1::uuid, id FROM niches WHERE id = $2 AND is_active = TRUE RETURNING id',
+      [user.userId, body.data.nicheId]);
+    if (!rows[0]) return reply.code(404).send({ error: 'NOT_FOUND' });
+    return reply.code(201).send({ inquiryId: rows[0].id });
+  });
+
+  app.put('/specialist/profile', async (request, reply) => {
+    const user = await getAuthUser(request);
+    if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
+    if (user.role !== 'SPECIALIST') return reply.code(403).send({ error: 'FORBIDDEN' });
+    const body = Profile.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+    const p = body.data;
+    const { rows } = await db.query<{ specialist_id: string }>(
+      `WITH profile AS (
+         INSERT INTO specialist_profiles (user_id, company_name, postal_code, city, latitude, longitude, service_radius_km)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (user_id) DO UPDATE SET company_name = EXCLUDED.company_name, postal_code = EXCLUDED.postal_code,
+           city = EXCLUDED.city, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,
+           service_radius_km = EXCLUDED.service_radius_km
+         RETURNING id
+       ), niche AS (
+         INSERT INTO specialist_niches (specialist_id, niche_id, method_summary_de)
+         SELECT id, $8::uuid, $9 FROM profile
+         ON CONFLICT (specialist_id, niche_id) DO UPDATE SET method_summary_de = EXCLUDED.method_summary_de
+         RETURNING id, specialist_id
+       ), portfolio AS (
+         INSERT INTO portfolio_items (specialist_niche_id, title, image_key)
+         SELECT id, $10, $11 FROM niche
+         WHERE NOT EXISTS (SELECT 1 FROM portfolio_items x WHERE x.specialist_niche_id = niche.id AND x.image_key = $11)
+       )
+       SELECT specialist_id FROM niche`,
+      [user.userId, p.companyName, p.postalCode, p.city, p.latitude, p.longitude, p.serviceRadiusKm,
+        p.nicheId, p.methodSummary, p.portfolioTitle, p.portfolioImageKey]);
+    return reply.code(200).send({ specialistId: rows[0]?.specialist_id });
+  });
+};

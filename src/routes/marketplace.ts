@@ -1,0 +1,87 @@
+import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import type { DbExecutor } from '../billing/entitlementService.js';
+import { FeatureError, MarketplaceService, type Actor, type FeatureErrorCode } from '../marketplace/marketplaceService.js';
+import { createRateLimiter } from '../marketplace/rateLimiter.js';
+
+export interface MarketplaceRouteOptions {
+  db: DbExecutor;
+  getAuthUser: (request: { headers: Record<string, unknown> }) => Promise<Actor | null>;
+}
+
+const STATUS: Record<FeatureErrorCode, number> = {
+  BAD_CURSOR: 400,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  NOT_ALLOWED_NOW: 409,
+  DUPLICATE_MESSAGE_ID: 409,
+};
+
+const id = z.string().uuid();
+const InquiryParams = z.object({ inquiryId: id });
+const ThreadParams = z.object({ inquiryId: id, specialistId: id });
+const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(300).optional() });
+const MessageBody = z.object({ body: z.string().trim().min(1).max(2000), clientMessageId: id }).strict();
+const MonthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
+
+export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = async (fastify: FastifyInstance, opts) => {
+  const service = new MarketplaceService(opts.db);
+  const allowMessage = createRateLimiter(20, 60_000);
+
+  type Input = { params: unknown; query: unknown; body: unknown };
+
+  function route<T>(
+    method: 'get' | 'post',
+    url: string,
+    schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+    handler: (input: T, user: Actor) => Promise<unknown>,
+    pick: (request: Input) => unknown,
+    allow?: (key: string) => boolean,
+  ) {
+    fastify[method](url, async (request, reply) => {
+      try {
+        const user = await opts.getAuthUser(request);
+        if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
+        if (allow && !allow(user.userId)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+        const input = schema.safeParse(pick(request));
+        if (!input.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+        return reply.code(200).send(await handler(input.data, user));
+      } catch (err) {
+        if (err instanceof FeatureError) return reply.code(STATUS[err.code]).send({ error: err.code });
+        request.log.error({ err }, 'Fehler im Marktplatz-Endpunkt');
+        return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+      }
+    });
+  }
+
+  const params = (r: Input) => r.params;
+  const query = (r: Input) => r.query;
+
+  route('get', '/inquiries', ListQuery, (q, u) => service.listInquiries(u, q.limit, q.cursor), query);
+  route('get', '/inquiries/:inquiryId/quotes', InquiryParams, (p, u) => service.compareQuotes(p.inquiryId, u), params);
+  route('get', '/inquiries/:inquiryId/history', InquiryParams, (p, u) => service.history(p.inquiryId, u), params);
+  route('post', '/inquiries/:inquiryId/matches/:specialistId/decline', ThreadParams,
+    (p, u) => service.declineMatch(p.inquiryId, p.specialistId, u), params);
+  route('get', '/inquiries/:inquiryId/matches/:specialistId/messages', ThreadParams,
+    (p, u) => service.listMessages(p.inquiryId, p.specialistId, u), params);
+  route('post', '/inquiries/:inquiryId/matches/:specialistId/messages', ThreadParams.extend({ body: z.string(), clientMessageId: id }),
+    (i, u) => service.sendMessage(i.inquiryId, i.specialistId, u, i.body, i.clientMessageId),
+    (r) => {
+      const body = MessageBody.safeParse(r.body);
+      return body.success ? { ...(r.params as object), ...body.data } : {};
+    },
+    allowMessage);
+  route('get', '/reports/platform-fees', MonthQuery, (q, u) => service.platformFees(q.month, u), query);
+  route('get', '/me/export', z.object({}), (_i, u) => service.exportOwnData(u), () => ({}));
+
+  // Sprint 20: ohne Anmeldung, gibt keine Details preis.
+  fastify.get('/health/ready', async (request, reply) => {
+    try {
+      await opts.db.query('SELECT 1');
+      return reply.code(200).send({ status: 'ok' });
+    } catch (err) {
+      request.log.error({ err }, 'Datenbank nicht erreichbar');
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
+};

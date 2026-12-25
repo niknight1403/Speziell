@@ -1,0 +1,41 @@
+import Fastify from 'fastify';
+import { fileURLToPath } from 'node:url';
+import { createDb } from './db/pool.js';
+import { coreRoutes, createGetAuthUser } from './routes/core.js';
+import { inquiriesWorkflowRoute } from './routes/inquiriesWorkflow.js';
+import { marketplaceRoutes } from './routes/marketplace.js';
+import { speziellRoutes } from './routes/speziell.js';
+import { studioRoutes } from './routes/studio.js';
+import { webRoutes } from './routes/web.js';
+
+function required(name: string, minLength = 1): string {
+  const value = process.env[name];
+  if (!value || value.length < minLength) throw new Error(`Umgebungsvariable ${name} fehlt oder ist zu kurz.`);
+  return value;
+}
+
+const secret = required('AUTH_SECRET', 32);
+const publicUrl = process.env.PUBLIC_URL ?? 'http://localhost:3000';
+const { db } = createDb(required('DATABASE_URL'));
+const getAuthUser = createGetAuthUser(db, secret);
+const app = Fastify({ logger: true });
+
+app.setErrorHandler((err, request, reply) => {
+  const status = (err as { statusCode?: number }).statusCode;
+  if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'BAD_REQUEST' });
+  request.log.error({ err }, 'Unerwarteter Fehler');
+  return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+});
+
+await app.register(webRoutes, { db, getAuthUser, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
+await app.register(coreRoutes, { db, secret });
+await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
+await app.register(marketplaceRoutes, { db, getAuthUser });
+await app.register(studioRoutes, { db, getAuthUser });
+await app.register(speziellRoutes, {
+  db, getAuthUser, publicUrl,
+  mediaUrl: process.env.MEDIA_URL ?? `${publicUrl}/media`,
+  intakeUrl: process.env.INTAKE_URL ?? `${publicUrl}/anfrage`,
+  webhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+});
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });

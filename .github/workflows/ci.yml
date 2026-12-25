@@ -1,0 +1,27 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://speziell:speziell@localhost:5432/speziell
+      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: speziell, POSTGRES_PASSWORD: speziell, POSTGRES_DB: speziell }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --legacy-peer-deps
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run migrate
+      - run: |
+          npm start &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/niches && break; sleep 1; done
+          npm run smoke

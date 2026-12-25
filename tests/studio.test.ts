@@ -1,0 +1,83 @@
+import Fastify from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import { studioRoutes } from '../src/routes/studio.js';
+import { checkFile, cleanJpeg } from '../src/studio/fileCheck.js';
+
+const seg = (marker: number, data: string) => {
+  const body = Buffer.from(data, 'latin1');
+  return Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
+};
+const SOI = Buffer.from([0xff, 0xd8]);
+const EOI = Buffer.from([0xff, 0xd9]);
+const scan = Buffer.concat([seg(0xda, 'kopf'), Buffer.from([1, 2, 0xff, 0x00, 3, 0xff, 0xd0, 4])]);
+const jpeg = Buffer.concat([SOI, seg(0xe0, 'JFIF'), seg(0xe1, 'Exif GPS-GEHEIM'), seg(0xfe, 'KOMMENTAR'), seg(0xdb, 'tabelle'), scan, EOI, Buffer.from('ANHANG')]);
+const KEY = '11111111-1111-4111-8111-111111111111.jpg';
+const USER = '22222222-2222-4222-8222-222222222222';
+
+async function setup(role: string | null, rowsFor: (sql: string) => unknown[]) {
+  const query = vi.fn(async (sql: string, _params?: unknown[]) => ({ rows: rowsFor(sql) }));
+  const app = Fastify();
+  await app.register(studioRoutes, { db: { query } as never, getAuthUser: async () => (role ? { userId: USER, role } as never : null) });
+  await app.ready();
+  return { app, query };
+}
+const post = (app: any, payload: Buffer) => app.inject({ method: 'POST', url: '/media', headers: { 'content-type': 'image/jpeg' }, payload });
+
+describe('Dateiprüfung', () => {
+  it('entfernt GPS, Kommentare und angehängte Daten, behält aber das Bild', () => {
+    const out = cleanJpeg(jpeg)!;
+    const text = out.toString('latin1');
+    for (const secret of ['GEHEIM', 'KOMMENTAR', 'ANHANG']) expect(text.includes(secret)).toBe(false);
+    expect(out.equals(Buffer.concat([SOI, seg(0xe0, 'JFIF'), seg(0xdb, 'tabelle'), scan, EOI]))).toBe(true);
+  });
+  it('lehnt abgeschnittene und fremde Dateien ab', () => {
+    expect(checkFile(jpeg.subarray(0, 40))).toBe(null);
+    expect(checkFile(Buffer.from('<svg onload=alert(1)>'))).toBe(null);
+    expect(checkFile(Buffer.alloc(0))).toBe(null);
+    expect(checkFile(Buffer.from('%PDF-1.7 x'))!.ext).toBe('pdf');
+  });
+});
+
+describe('Studio-Endpunkte', () => {
+  it('speichert ein bereinigtes Foto', async () => {
+    const { app, query } = await setup('SPECIALIST', () => [{ key: KEY }]);
+    const res = await post(app, jpeg);
+    expect(res.statusCode).toBe(201);
+    expect(res.json().fileKey).toMatch(/^[0-9a-f-]{36}\.jpg$/);
+    const data = (query.mock?.calls ?? (query as any).calls)[0][1][3] as Buffer;
+    expect(data.toString('latin1').includes('GEHEIM')).toBe(false);
+  });
+  it.each([[null, 401], ['CUSTOMER', 403]])('Upload als %s ergibt %s', async (role: string | null, status: number) => {
+    const { app } = await setup(role, () => []);
+    expect((await post(app, jpeg)).statusCode).toBe(status);
+  });
+  it('meldet ungültige Dateien und das Dateilimit', async () => {
+    const { app } = await setup('SPECIALIST', () => []);
+    expect((await post(app, Buffer.from('kein bild'))).statusCode).toBe(400);
+    const full = await post(app, jpeg);
+    expect(full.statusCode).toBe(409);
+    expect(full.json()).toEqual({ error: 'FILE_LIMIT' });
+  });
+  it('verrät nicht, ob eine gesperrte Datei existiert', async () => {
+    const { app } = await setup(null, () => []);
+    expect((await app.inject({ method: 'GET', url: `/media/${KEY}` })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/media/geheim.txt' })).statusCode).toBe(400);
+  });
+  it('lässt nur Admins an die Prüfliste', async () => {
+    const { app } = await setup('CUSTOMER', () => []);
+    expect((await app.inject({ method: 'GET', url: '/studio/admin' })).statusCode).toBe(403);
+  });
+  it('verlangt vor dem Studio ein Betriebsprofil', async () => {
+    const { app } = await setup('SPECIALIST', () => []);
+    const res = await app.inject({ method: 'GET', url: '/studio/overview' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'PROFILE_MISSING' });
+  });
+  it('löscht beim Entfernen eines Projekts auch dessen Fotos', async () => {
+    const { app, query } = await setup('SPECIALIST', (sql) => sql.startsWith('DELETE FROM showcase') ? [{ before_key: 'a', after_key: 'b' }] : [{ id: 's' }]);
+    const res = await app.inject({ method: 'DELETE', url: `/studio/projects/${USER}` });
+    expect(res.statusCode).toBe(200);
+    const calls = query.mock?.calls ?? (query as any).calls;
+    expect(calls[2][1]).toEqual([['a', 'b'], USER]);
+  });
+});

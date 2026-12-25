@@ -1,0 +1,6 @@
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: speziell, POSTGRES_PASSWORD: speziell, POSTGRES_DB: speziell }
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "speziell"], interval: 2s, retries: 30 }
