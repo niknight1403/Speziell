@@ -10,6 +10,7 @@ const ERRORS = {
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
   STALE_QUOTE:'Dieses Angebot wurde geändert. Bitte prüfe die aktuelle Fassung.', NO_VALID_QUOTE:'Dieses Angebot ist nicht mehr verfügbar.', MISSING_QUOTE:'Bitte lade das Angebot neu und prüfe den aktuellen Betrag.',
   DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
+  BAD_CURSOR:'Nachrichtenliste hat sich geändert. Bitte neu laden.', DUPLICATE_MESSAGE_ID:'Diese Nachrichtenkennung wurde bereits verwendet. Bitte prüfe die Nachrichten.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
 };
 
@@ -146,6 +147,7 @@ function initNav(){
     const b=el('button',{type:'button',className:'nav-action'},svgIcon(icon),el('span',{textContent:label}));
     b.dataset.nav=kind;
     b.addEventListener('click',()=>run(async()=>{
+      if(kind==='messages'){await showMessageInbox();return;}
       await showHome();
       if(kind==='inquiries'){
         document.getElementById('inquiry-list')?.scrollIntoView({block:'start'});
@@ -154,7 +156,7 @@ function initNav(){
     }));
     return b;
   };
-  nav.replaceChildren(target('home','Start','home'),target('inquiries','Anfragen','inbox'),
+  nav.replaceChildren(target('home','Start','home'),target('inquiries','Anfragen','inbox'),target('messages','Nachrichten','inbox'),
     el('a',{href:'/studio',className:'nav-action'},svgIcon('studio'),el('span',{textContent:'Studio'})));
 }
 
@@ -229,6 +231,7 @@ async function showHome() {
   if (!token) return showLogin();
   const me = await api('GET', '/me');
   logout.hidden = false;
+  nav.querySelector('[data-nav=messages]').hidden=me.role==='ADMIN';
   const activeNiches=(await api('GET','/niches')).niches;
   const niches=activeNiches.map(n=>[n.id,n.name_de]);
   const list=box(me.role==='CUSTOMER'?'Meine Anfragen':'Anfragen');
@@ -272,7 +275,94 @@ async function showHome() {
 const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
   el('li', { textContent: k + ': ' + (v !== null && typeof v === 'object' ? JSON.stringify(v) : v) })));
 
-async function showInquiry(id, me) {
+async function showMessageInbox(){
+  const me=await api('GET','/me');
+  if(me.role==='ADMIN'){await showHome();return;}
+  const list=box('Nachrichten',el('p',{textContent:'Private Nachrichten zu deinen Anfragen. Keine externen Benachrichtigungen.'}));
+  list.id='message-inbox';
+  const entries=el('div',{className:'message-inbox-items'});
+  const more=el('button',{type:'button',textContent:'Weitere Gespräche',hidden:true});
+  let cursor=null,busy=false;
+  async function load(append=false){
+    if(busy)return;busy=true;more.disabled=true;
+    try{
+      const data=await api('GET','/messages/inbox?limit=20'+(append&&cursor?'&cursor='+encodeURIComponent(cursor):''));
+      if(!append)entries.replaceChildren();
+      for(const row of data.items){
+        if([...entries.children].some(node=>node.dataset.thread===row.inquiry_id+':'+row.specialist_id))continue;
+        const b=button(me.role==='CUSTOMER'?row.company_name+' · '+row.niche:row.niche+' · Nr. '+row.inquiry_id.slice(0,8),
+          ()=>showInquiry(row.inquiry_id,me,row.specialist_id));
+        b.className='row';b.dataset.thread=row.inquiry_id+':'+row.specialist_id;
+        b.append(el('span',{textContent:row.unreadCount?row.unreadCount+' ungelesen':'Gelesen'}),el('small',{textContent:new Date(row.last_message_at).toLocaleString('de-DE')}));
+        entries.append(b);
+      }
+      if(!entries.children.length)entries.append(el('p',{textContent:'Noch keine Nachrichten.'}));
+      cursor=data.nextCursor;more.hidden=!cursor;
+    }finally{busy=false;more.disabled=false;}
+  }
+  more.onclick=()=>run(()=>load(true));
+  list.append(button('Postfach aktualisieren',()=>load(false)),entries,more);
+  view.className='account-layout';view.replaceChildren(list);
+  nav.hidden=false;markNav('messages');window.scrollTo(0,0);
+  await load();
+}
+
+function threadPanel(chat,me,writable){
+  const panel=el('div',{className:'message-thread'});
+  const thread=el('ol',{className:'message-list'});
+  const state=el('p',{className:'message-state',textContent:'Nachrichten noch nicht geladen.'});
+  state.setAttribute('aria-live','polite');
+  const older=el('button',{type:'button',textContent:'Ältere Nachrichten laden',hidden:true});
+  const read=el('button',{type:'button',textContent:'Bis hier gelesen markieren',hidden:true});
+  let cursor=null,newest=null,busy=false,pending=null;
+  const render=x=>{
+    const row=el('li',{className:'message-item'},el('strong',{textContent:x.mine?'Ich':'Gegenüber'}),
+      el('small',{textContent:new Date(x.created_at).toLocaleString('de-DE')}),el('p',{textContent:x.body}));
+    row.dataset.messageId=x.id;
+    return row;
+  };
+  function showState(data){
+    state.textContent=data.unreadCount===null?'Nur Lesezugriff':data.unreadCount+' ungelesen';
+    read.hidden=me.role==='ADMIN'||!newest;read.disabled=data.lastReadMessageId===newest;
+  }
+  async function load(append=false){
+    if(busy)return;busy=true;older.disabled=true;read.disabled=true;
+    try{
+      const data=await api('GET',chat+'?limit=50'+(append&&cursor?'&cursor='+encodeURIComponent(cursor):''));
+      if(!append){thread.replaceChildren();newest=data.messages.at(-1)?.id??null;}
+      const known=new Set([...thread.children].map(node=>node.dataset.messageId));
+      const rows=data.messages.filter(x=>!known.has(x.id)).map(render);
+      if(append)thread.prepend(...rows);else thread.append(...rows);
+      cursor=data.nextCursor;older.hidden=!cursor;showState(data);
+    }finally{busy=false;older.disabled=false;}
+  }
+  const latest=button('Nachrichten laden',()=>load(false));
+  older.onclick=()=>run(()=>load(true));
+  read.onclick=()=>run(async()=>{
+    if(!newest||busy)return;
+    const data=await api('POST',chat+'/read',{messageId:newest});showState(data);
+  });
+  panel.append(state,latest,older,read,thread);
+  if(writable){
+    const send=form([['body','Nachricht','textarea']],'Senden',async d=>{
+      const body=d.body.trim();if(!body)return;
+      const submit=send.querySelector('button[type=submit]');if(submit.disabled)return;
+      submit.disabled=true;
+      try{
+        if(!pending||pending.body!==body)pending={body,id:crypto.randomUUID()};
+        await api('POST',chat,{body,clientMessageId:pending.id});
+        pending=null;send.elements.body.value='';
+        await load(false);
+      }finally{submit.disabled=false;}
+    });
+    send.elements.body.maxLength=2000;
+    panel.append(send);
+  }else panel.append(el('p',{textContent:'Dieser Gesprächsverlauf ist nur lesbar.'}));
+  return {panel,load};
+}
+
+async function showInquiry(id, me, openThreadId=null) {
+  let selectedThread=null;
   const inquiry = await api('GET', '/inquiries/' + id);
   const open = ['SUBMITTED', 'MATCHED', 'QUOTED'].includes(inquiry.status);
   const move = async body => {
@@ -368,15 +458,11 @@ async function showInquiry(id, me) {
         await api('POST', '/inquiries/' + id + '/matches/' + m.specialistId + '/decline'); await showInquiry(id, me);
       }));
     }
-    const chat = '/inquiries/' + id + '/matches/' + m.specialistId + '/messages';
-    const thread = el('ul');
-    const load = async () => thread.replaceChildren(...(await api('GET', chat)).messages.map((x) => el('li', { textContent: x.body })));
-    let clientMessageId = crypto.randomUUID();
-    card.append(button('Nachrichten laden', load), thread, form([['body', 'Nachricht', 'text']], 'Senden', async (d) => {
-      await api('POST', chat, { body: d.body, clientMessageId });
-      clientMessageId = crypto.randomUUID();
-      await load();
-    }));
+    const chat='/inquiries/'+id+'/matches/'+m.specialistId+'/messages';
+    const conversation=threadPanel(chat,me,me.role!=='ADMIN'&&inquiry.status!=='CANCELED'&&m.status!=='DECLINED');
+    card.dataset.thread=m.specialistId;
+    card.append(conversation.panel);
+    if(openThreadId===m.specialistId)selectedThread=conversation;
     parts.push(card);
   }
   if (me.role === 'SPECIALIST') {
@@ -393,6 +479,7 @@ async function showInquiry(id, me) {
   nav.hidden=false;
   markNav('inquiries');
   window.scrollTo(0,0);
+  if(selectedThread){await selectedThread.load();selectedThread.panel.scrollIntoView({block:'start'});}
 }
 
 initNav();

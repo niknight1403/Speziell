@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testMessageInbox} from './internal-message-inbox.mjs';
 import {testQuoteIntegrity} from './internal-quote-integrity.mjs';
 import {testSpecialistReadiness} from './internal-specialist-readiness.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
@@ -183,6 +184,8 @@ try{
   await testSpecialistReadiness({db,base,accounts,fakeAccount});
   stage='S24-quote-integrity';
   await testQuoteIntegrity({db,base,accounts,profile,fakeAccount});
+  stage='S25-message-inbox';
+  await testMessageInbox({db,base,accounts,profile,fakeAccount});
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));
