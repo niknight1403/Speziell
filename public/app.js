@@ -3,6 +3,8 @@ const view = document.getElementById('view');
 const msg = document.getElementById('msg');
 const logout = document.getElementById('logout');
 let token = localStorage.getItem('token');
+let sessionEpoch=0;
+function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 
 const ERRORS = {
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_CREDENTIALS: 'E-Mail oder Passwort ist falsch.',
@@ -18,12 +20,14 @@ const STATUS = { SUBMITTED: 'Eingereicht', MATCHED: 'Betriebe gefunden', QUOTED:
   COMPLETED: 'Erledigt', CANCELED: 'Storniert', PENDING: 'Angefragt', ACCEPTED: 'Angenommen', DECLINED: 'Abgelehnt' };
 
 async function api(method, path, body) {
+  const epoch=sessionEpoch,requestToken=token;
   const headers = {};
   if (body) headers['content-type'] = 'application/json';
-  if (token) headers.authorization = 'Bearer ' + token;
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-  const json = await res.json().catch(() => ({}));
-  if (res.status === 401 && token) { signOut(); }
+  if (requestToken) headers.authorization = 'Bearer ' + requestToken;
+  let res;
+  try{res=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined});}catch(err){assertSession(epoch);throw err;}
+  const json=await res.json().catch(()=>({}));assertSession(epoch);
+  if(res.status===401&&requestToken&&token===requestToken){clearLocalSession();msg.textContent='Sitzung beendet. Bitte neu anmelden.';}
   if (!res.ok) {const err=new Error(ERRORS[json.error] || 'Fehler: ' + (json.error || res.status));err.code=json.error;err.status=res.status;throw err;}
   return json;
 }
@@ -162,8 +166,8 @@ function initNav(){
 
 
 async function run(work) {
-  msg.textContent = '';
-  try { await work(); } catch (err) { msg.textContent = err.message; }
+  const epoch=sessionEpoch;msg.textContent='';
+  try{await work();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')msg.textContent=err.message;}
 }
 const button = (label, work) => el('button', { type: 'button', textContent: label, onclick: () => run(work) });
 
@@ -193,7 +197,23 @@ function form(fields, label, submit) {
   return node;
 }
 
-function signOut() { token = null; localStorage.removeItem('token'); showLogin(); }
+function clearLocalSession(){sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;msg.textContent='';showLogin();return sessionEpoch;}
+async function signOut(){
+  const previous=token;
+  const epoch=clearLocalSession();msg.dataset.logoutStatus='pending';msg.textContent='Lokal abgemeldet. Serverabmeldung wird bestätigt …';
+  if(!previous){msg.dataset.logoutStatus='confirmed';msg.textContent='Abgemeldet.';return;}
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  let confirmed=false;
+  try{
+    const response=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+previous},cache:'no-store',signal:controller.signal});
+    const outcome=await response.json().catch(()=>null);
+    confirmed=(response.status===401&&outcome?.error==='UNAUTHORIZED')||(response.ok&&outcome?.revoked===true);
+  }catch{}finally{clearTimeout(timer);}
+  if(epoch!==sessionEpoch||token!==null)return;
+  msg.dataset.logoutStatus=confirmed?'confirmed':'failed';
+  if(!confirmed)msg.textContent='Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.';
+  else if(!token)msg.textContent='Sitzung beendet.';
+}
 
 function showLogin() {
   logout.hidden = true;
@@ -201,8 +221,9 @@ function showLogin() {
   view.className='auth-layout';
   const enter = async (path, data) => {
     token = (await api('POST', path, data)).token;
+    sessionEpoch++;delete msg.dataset.logoutStatus;msg.textContent='';
     localStorage.setItem('token', token);
-    await showHome();
+    const epoch=sessionEpoch;try{await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')msg.textContent=err.message;}
   };
   const registration = form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],
     ['role', 'Ich bin', 'select', 'CUSTOMER', [['CUSTOMER', 'Kunde / Kundin'], ['SPECIALIST', 'Handwerksbetrieb']]]],

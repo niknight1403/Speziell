@@ -14,6 +14,8 @@ const main = document.getElementById('main');
 const message = document.getElementById('message');
 const logout = document.getElementById('logout');
 let token = sessionStorage.getItem('studio-token');
+let sessionEpoch=0;
+function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 let objectUrls = [];
 
 function say(text, error = false) { message.textContent = text; message.className = error ? 'error' : ''; }
@@ -26,33 +28,50 @@ function el(tag, props = {}, ...children) {
 }
 
 async function request(method, path, body) {
-  const headers = token ? { authorization: `Bearer ${token}` } : {};
+  const epoch=sessionEpoch,requestToken=token;
+  const headers=requestToken?{authorization:'Bearer '+requestToken}:{};
   let payload;
   if (body instanceof Blob) { headers['content-type'] = body.type; payload = body; }
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
   let res;
-  try { res = await fetch(path, { method, headers, body: payload }); } catch { throw new Error('Keine Verbindung zum Server.'); }
-  if (!res.ok) {
-    const code = (await res.json().catch(() => ({}))).error;
-    if (res.status === 401 && token) signOut();
+  try {res=await fetch(path,{method,headers,body:payload});}catch{assertSession(epoch);throw new Error('Keine Verbindung zum Server.');}
+  assertSession(epoch);
+  if(!res.ok){
+    const code=(await res.json().catch(()=>({}))).error;assertSession(epoch);
+    if(res.status===401&&requestToken&&token===requestToken){clearLocalSession();say('Sitzung beendet. Bitte neu anmelden.',true);}
     throw new Error(ERRORS[code] ?? 'Etwas ist schiefgelaufen. Bitte versuche es erneut.');
   }
   return res;
 }
-const api = async (...args) => (await request(...args)).json();
+const api=async (...args)=>{const epoch=sessionEpoch;const data=await (await request(...args)).json();assertSession(epoch);return data;};
 
-function signOut() { token = null; sessionStorage.removeItem('studio-token'); showLogin(); }
-logout.addEventListener('click', () => { say(''); signOut(); });
+function clearLocalSession(){sessionEpoch++;token=null;sessionStorage.removeItem('studio-token');delete message.dataset.logoutStatus;say('');showLogin();return sessionEpoch;}
+async function signOut(){
+  const previous=token;
+  const epoch=clearLocalSession();message.dataset.logoutStatus='pending';say('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
+  if(!previous){message.dataset.logoutStatus='confirmed';say('Abgemeldet.');return;}
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  let confirmed=false;
+  try{
+    const response=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+previous},cache:'no-store',signal:controller.signal});
+    const outcome=await response.json().catch(()=>null);
+    confirmed=(response.status===401&&outcome?.error==='UNAUTHORIZED')||(response.ok&&outcome?.revoked===true);
+  }catch{}finally{clearTimeout(timer);}
+  if(epoch!==sessionEpoch||token!==null)return;
+  message.dataset.logoutStatus=confirmed?'confirmed':'failed';
+  if(!confirmed)say('Nur lokal abgemeldet. Die Serverabmeldung konnte nicht bestätigt werden. Die vorherige Sitzung kann bis zu ihrem Ablauf noch gültig sein.',true);
+  else if(!token)say('Sitzung beendet.');
+}
+logout.addEventListener('click',()=>{void signOut();});
 
 function button(text, work, quiet = false) {
   const node = el('button', { type: 'button', textContent: text, className: quiet ? 'quiet' : '' });
   node.addEventListener('click', () => run(node, work));
   return node;
 }
-async function run(node, work) {
-  node.disabled = true;
-  say('Einen Moment …');
-  try { say((await work()) ?? ''); } catch (err) { say(err.message, true); } finally { node.disabled = false; }
+async function run(node,work){
+  const epoch=sessionEpoch;node.disabled=true;say('Einen Moment …');
+  try{const result=await work();if(epoch===sessionEpoch)say(result??'');}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')say(err.message,true);}finally{node.disabled=false;}
 }
 function field(text, props = {}) {
   const input = el('input', { required: true, ...props });
@@ -89,13 +108,16 @@ async function toJpeg(file) {
   return blob;
 }
 async function upload(input) {
+  const epoch=sessionEpoch;
   const file = input.files[0];
   if (!file) throw new Error('Bitte wähle eine Datei aus.');
-  return (await api('POST', '/media', file.type === 'application/pdf' ? file : await toJpeg(file))).fileKey;
+  const data=file.type==='application/pdf'?file:await toJpeg(file);assertSession(epoch);
+  return (await api('POST','/media',data)).fileKey;
 }
 
 async function blobUrl(key) {
-  const url = URL.createObjectURL(await (await request('GET', `/media/${encodeURIComponent(key)}`)).blob());
+  const epoch=sessionEpoch;const blob=await (await request('GET', `/media/${encodeURIComponent(key)}`)).blob();assertSession(epoch);
+  const url=URL.createObjectURL(blob);
   objectUrls.push(url);
   return url;
 }
@@ -127,8 +149,9 @@ function showLogin() {
   const password = field('Passwort', { type: 'password', autocomplete: 'current-password' });
   show(section('Anmelden', hint('Nutze dieselben Zugangsdaten wie in der App.'), form([email, password], 'Anmelden', async () => {
     token = (await api('POST', '/auth/login', { email: email.input.value, password: password.input.value })).token;
+    sessionEpoch++;delete message.dataset.logoutStatus;say('');
     sessionStorage.setItem('studio-token', token);
-    await load();
+    const epoch=sessionEpoch;try{await load();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION')say(err.message,true);}
   })));
 }
 
@@ -246,10 +269,11 @@ function canonicalEvidence(value){
   return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalEvidence(value[k])).join(',')+'}';
 }
 async function showPilotEvidence(){
-  const raw=await (await request('GET','/studio/pilot/evidence')).text();
+  const epoch=sessionEpoch;const raw=await (await request('GET','/studio/pilot/evidence')).text();
   const envelope=JSON.parse(raw);
   if(envelope.canonicalization!=='sorted-keys-utf8-compact-json-v1'||!envelope.report||!crypto.subtle)throw new Error('Nachweisformat oder lokale Integritätsprüfung nicht verfügbar.');
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonicalEvidence(envelope.report))))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  assertSession(epoch);
   if(digest!==envelope.sha256)throw new Error('Nachweis konnte nicht auf Integrität geprüft werden.');
   const r=envelope.report;
   const labels={not_reconciled:'Noch kein Abgleich',current:'Abgleich entspricht dieser Messung',changes_pending:'Änderungen seit letztem Abgleich',expiry_pending:'Frist abgelaufen, Abgleich ausstehend',frozen_final:'Historischer Abschluss eingefroren'};

@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testSessionHardening} from './internal-session-hardening.mjs';
 import {testPilotEvidence} from './internal-pilot-evidence.mjs';
 import {testMessageInbox} from './internal-message-inbox.mjs';
 import {testQuoteIntegrity} from './internal-quote-integrity.mjs';
@@ -189,6 +190,23 @@ try{
   await testMessageInbox({db,base,accounts,profile,fakeAccount});
   stage='S26-pilot-evidence';
   await testPilotEvidence({db,base,accounts});
+  stage='S27-session-hardening';
+  const startSibling=async()=>{
+    // Reuse only the verified isolated DSN and generated secret, never ambient config.
+    const siblingPort=await pickPort(),siblingBase='http://127.0.0.1:'+siblingPort;
+    const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,PORT:String(siblingPort),
+      PUBLIC_URL:siblingBase,MEDIA_URL:siblingBase+'/media',INTAKE_URL:siblingBase+'/anfrage'},stdio:['ignore','ignore','ignore']});
+    let failed=false;child.on('error',()=>{failed=true;});
+    try{
+      await waitFor(async()=>{
+        if(failed||child.exitCode!==null)return false;
+        const r=await fetch(siblingBase+'/health/ready',{signal:AbortSignal.timeout(1000)});
+        return r.ok&&(await r.json()).status==='ok';
+      },'S27_SIBLING_NOT_READY',30000);
+      return {base:siblingBase,stop:()=>stopChild(child)};
+    }catch(e){await stopChild(child);throw e;}
+  };
+  await testSessionHardening({db,base,accounts,authSecret,startSibling});
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));

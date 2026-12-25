@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
+import { purgeExpiredRevocations } from './auth/revocations.js';
 import { trustedProxyCidrs } from './routes/trustedProxy.js';
 import { createDb } from './db/pool.js';
 import { coreRoutes, createGetAuthUser } from './routes/core.js';
@@ -21,7 +22,7 @@ const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
 const publicUrl = process.env.PUBLIC_URL || (domain ? `https://${domain}` : 'http://localhost:3000');
 const { db, pool } = createDb(required('DATABASE_URL'));
 const getAuthUser = createGetAuthUser(db, secret);
-const app = Fastify({ logger: true, trustProxy: trustedProxyCidrs(process.env.TRUST_PROXY_CIDRS) });
+const app = Fastify({logger:{redact:{paths:['req.headers.authorization','req.headers.cookie','res.headers["set-cookie"]','req.body.password','req.body.token'],censor:'[redacted]'}}, trustProxy: trustedProxyCidrs(process.env.TRUST_PROXY_CIDRS) });
 
 app.setErrorHandler((err, request, reply) => {
   const status = (err as { statusCode?: number }).statusCode;
@@ -42,6 +43,16 @@ await app.register(speziellRoutes, {
   intakeUrl: process.env.INTAKE_URL ?? `${publicUrl}/anfrage`,
   webhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
 });
+// Opportunistic cleanup only during actual host uptime; no paid or external scheduler.
+let cleaning=false;
+const cleanup=async()=>{
+  if(cleaning)return;cleaning=true;
+  try{await purgeExpiredRevocations(db);}catch{app.log.error('Sitzungsbereinigung fehlgeschlagen');}
+  finally{cleaning=false;}
+};
+app.addHook('onReady',cleanup);
+const cleanupTimer=setInterval(()=>void cleanup(),3600000);cleanupTimer.unref();
+app.addHook('onClose',async()=>clearInterval(cleanupTimer));
 // Beim Deployment laufende Anfragen zu Ende führen, dann die Verbindungen schließen.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

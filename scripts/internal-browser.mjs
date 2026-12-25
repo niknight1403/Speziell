@@ -20,7 +20,8 @@ export async function withInternalBrowser(base,work) {
   const profile=await mkdtemp(join(tmpdir(),'speziell-internal-browser-'));
   const child=spawn(chrome,['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
     '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv(),detached:true});
-  let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0;
+  let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0,failLogoutOnce=false,proxyLogoutOnce=false,holdLogoutOnce=false,holdProtectedPath=null;
+  const heldSessionRequests=new Map(),sessionNetworkIds=new Map(),heldSessionResponses=new Map();
   child.on('error',()=>{spawnFailed=true;});
   let id=0;const pending=new Map();
   try{
@@ -46,12 +47,20 @@ export async function withInternalBrowser(base,work) {
     ws.addEventListener('message',e=>{
       const msg=JSON.parse(e.data);
       if(msg.method==='Runtime.exceptionThrown')runtimeErrors++;
+      if(msg.method==='Network.responseReceived'&&sessionNetworkIds.has(msg.params.requestId))heldSessionResponses.set(sessionNetworkIds.get(msg.params.requestId),msg.params.response.status);
       if(msg.method==='Fetch.requestPaused'){
         const request=msg.params.request, url=request.url;
         let allowed=url.startsWith('data:')||url==='about:blank';
         try { allowed ||= new URL(url).origin===origin.origin; } catch {}
         if(!allowed)externalRequests++;
-        void cdp(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'}).catch(()=>interceptErrors++);
+        const isLogout=request.url===origin.origin+'/auth/logout'&&request.method==='POST';
+        if(holdLogoutOnce&&isLogout){holdLogoutOnce=false;heldSessionRequests.set('logout',msg.params.requestId);if(msg.params.networkId)sessionNetworkIds.set(msg.params.networkId,'logout');return;}
+        if(holdProtectedPath&&request.url===origin.origin+holdProtectedPath&&request.method==='GET'){holdProtectedPath=null;heldSessionRequests.set('protected',msg.params.requestId);if(msg.params.networkId)sessionNetworkIds.set(msg.params.networkId,'protected');return;}
+        if(proxyLogoutOnce&&isLogout){proxyLogoutOnce=false;void cdp('Fetch.fulfillRequest',{requestId:msg.params.requestId,responseCode:401,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('<html>Test gateway denial</html>').toString('base64')}).catch(()=>interceptErrors++);return;}
+        const intentionalFailure=failLogoutOnce&&isLogout;
+        if(intentionalFailure)failLogoutOnce=false;
+        const permit=allowed&&!intentionalFailure;
+        void cdp(permit?'Fetch.continueRequest':'Fetch.failRequest',permit?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'}).catch(()=>interceptErrors++);
       }
       const entry=pending.get(msg.id);
       if(entry){pending.delete(msg.id);msg.error?entry.reject(new Error('CDP_COMMAND_FAILED')):entry.resolve(msg.result);}
@@ -60,7 +69,7 @@ export async function withInternalBrowser(base,work) {
       const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
       // Never print the expression or protocol error, which may contain a
       // generated test password or token.
-      if(r.exceptionDetails)throw new Error('BROWSER_EVALUATION_FAILED');
+      if(r.exceptionDetails){const type=r.exceptionDetails.exception?.className;throw new Error('BROWSER_EVALUATION_FAILED'+(['TypeError','ReferenceError','SyntaxError','DOMException','Error'].includes(type)?'_'+type.toUpperCase():''));}
       return r.result.value;
     };
     const visible=selector=>evaluate("!!document.querySelector("+JSON.stringify(selector)+") && document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect().width>0");
@@ -75,17 +84,20 @@ export async function withInternalBrowser(base,work) {
       await evaluate("(()=>{const form=Array.from(document.querySelectorAll('form')).find(f=>f.querySelector('input[type=email]:not(:disabled)')&&f.querySelector('input[type=password]:not(:disabled)'));if(!form)throw Error('login');form.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";form.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";form.querySelector('button[type=submit]').click();return true;})()");
       await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');
     };
-    const logout=async storageKey=>{
+    const logout=async (storageKey,expected='confirmed')=>{
       const storage=storageKey==='studio-token'?'sessionStorage':'localStorage';
       await evaluate("document.getElementById('logout').click()");
       await waitFor(()=>visible('input[type=email]'),'LOGOUT_FORM_MISSING');
       check(await evaluate(storage+'.getItem('+JSON.stringify(storageKey)+')===null'),'LOCAL_SESSION_NOT_CLEARED');
+      const statusId=storageKey==='studio-token'?'message':'msg';
+      await waitFor(()=>evaluate('document.getElementById('+JSON.stringify(statusId)+').dataset.logoutStatus==='+JSON.stringify(expected)),'SERVER_LOGOUT_STATUS_NOT_CONFIRMED');
     };
     // Only role/status booleans leave the browser. The token stays in JS.
     const role=()=>evaluate("(async()=>{const studio=location.pathname==='/studio';const t=studio?sessionStorage.getItem('studio-token'):localStorage.getItem('token');if(!t)return null;const r=await fetch(studio?'/studio/me':'/me',{headers:{authorization:'Bearer '+t}});return r.ok?(await r.json()).role:null;})()");
     const pilotStatus=()=>evaluate("(async()=>{const t=location.pathname==='/studio'?sessionStorage.getItem('studio-token'):localStorage.getItem('token');const r=await fetch('/studio/pilot',{headers:t?{authorization:'Bearer '+t}:{}});return r.status;})()");
     await cdp('Runtime.enable');
     await cdp('Page.enable');
+    await cdp('Network.enable');
     await cdp('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
     await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     const setFixtureFile=async(selector,path)=>{
@@ -106,7 +118,19 @@ export async function withInternalBrowser(base,work) {
       if(!raw||raw.length>100000)return false;
       try{JSON.parse(raw);return raw;}catch{return false;}
     },'S26_DOWNLOAD_MISSING');
-    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload});
+    const simulateLogoutNetworkFailure=()=>{failLogoutOnce=true;};
+    const simulateLogoutProxyFailure=()=>{proxyLogoutOnce=true;};
+    const holdSessionRequests=path=>{
+      if(!['/me','/studio/me','/studio/pilot'].includes(path))throw new Error('S27_HOLD_PATH_NOT_APPROVED');
+      holdLogoutOnce=true;holdProtectedPath=path;
+    };
+    const waitHeldSessionRequest=kind=>waitFor(()=>heldSessionRequests.has(kind),'S27_HELD_REQUEST_MISSING');
+    const releaseHeldSessionRequest=async kind=>{
+      const requestId=heldSessionRequests.get(kind);check(requestId,'S27_HELD_REQUEST_MISSING');
+      heldSessionRequests.delete(kind);await cdp('Fetch.continueRequest',{requestId});
+    };
+    const waitHeldSessionResponse=(kind,status)=>waitFor(()=>heldSessionResponses.get(kind)===status,'S27_HELD_RESPONSE_NOT_OBSERVED');
+    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

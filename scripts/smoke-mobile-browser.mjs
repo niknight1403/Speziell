@@ -78,6 +78,7 @@ try{
   const logout=async()=>{
     await val("document.getElementById('logout').click()");
     await waitFor(()=>visible('input[type=email]'),'Abmeldung');
+    await waitFor(()=>val("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'Server-Abmeldung App');
     assert.equal(await val("document.getElementById('section-nav')?.hidden ?? true"),true);
   };
   await cdp('Runtime.enable');
@@ -123,6 +124,7 @@ try{
   for(const [w,h,big] of [[320,844,false],[390,844,false],[844,390,false],[320,844,true]])await layout('Kunden Studio',w,h,big);
   await val("document.getElementById('logout').click()");
   await waitFor(()=>visible('input[type=email]'),'Studio Abmeldung Kunde');
+  await waitFor(()=>val("document.getElementById('message').dataset.logoutStatus==='confirmed'"),'Server-Abmeldung Studio Kunde');
   await cdp('Page.navigate',{url:base});
   await waitFor(()=>visible('.atelier-hero'),'Kunde zurück in App');
   await logout();
@@ -141,6 +143,7 @@ try{
   for(const [w,h,big] of [[320,844,false],[390,844,false],[844,390,false],[320,844,true]])await layout('Fachbetriebsstudio',w,h,big);
   await val("document.getElementById('logout').click()");
   await waitFor(()=>visible('input[type=email]'),'Studio Abmeldung Fachbetrieb');
+  await waitFor(()=>val("document.getElementById('message').dataset.logoutStatus==='confirmed'"),'Server-Abmeldung Studio Fachbetrieb');
   await cdp('Page.navigate',{url:base});
   await waitFor(()=>val("document.getElementById('view').innerText.includes('Betriebsprofil')"),'Fachbetrieb zurück in App');
   await logout();
