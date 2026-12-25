@@ -6,6 +6,7 @@ const ERRORS = {
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
   NO_CREDITS: 'Dafür reichen deine Credits nicht.', RATE_LIMITED: 'Zu viele Anfragen. Bitte warte eine Minute.',
   NOT_ALLOWED_NOW: 'Das ist gerade nicht möglich.', NOT_FOUND: 'Nicht gefunden.',
+  PILOT_LEGAL_REQUIRED: 'Das rechtliche Gate ist geschlossen.', PILOT_NOT_RUNNING:'Pilot läuft nicht.', PILOT_INVALID_TRANSITION:'Diese Statusänderung ist nicht zulässig.', PILOT_FINISHED:'Der Pilot ist beendet.', PILOT_NOT_FINISHED:'Der Pilot ist noch nicht beendet.', PILOT_PROFILE_UNVERIFIED:'Kein passendes oder bereits verknüpftes Profil.', PILOT_INQUIRY_UNVERIFIED:'Keine gültige, im Pilotzeitraum qualifizierte Anfrage.', PILOT_CANDIDATE_LIMIT:'Maximal 200 Kandidaten.', PILOT_INVALID_SOURCE:'Ungültige öffentliche Quellen-URL.',
 };
 const KINDS = { MATERIAL: 'Material', TOOL: 'Werkzeug', CERTIFICATE: 'Zertifikat' };
 const main = document.getElementById('main');
@@ -225,9 +226,106 @@ async function showCustomer() {
       }, p.published))), 'Im Moment gibt es nichts freizugeben.')));
 }
 
+
+const PILOT_STATES = { ready: 'Vorbereitung', running: 'Läuft', paused: 'Pausiert', finished: 'Beendet' };
+const PILOT_TASKS = { planned: 'Geplant', ready: 'Fällig', overdue: 'Überfällig', complete: 'Nachgewiesen', blocked: 'Rechtliche Freigabe fehlt', paused: 'Pausiert', missed: 'Nicht erreicht' };
+const PILOT_CANDIDATES = { candidate: 'Recherche – unkontaktiert', opted_in: 'Einwilligung dokumentiert', approved: 'Kontakt intern freigegeben (nicht versandt)', feedback: 'Feedback dokumentiert', active: 'Profil verknüpft', withdrawn: 'Ausgeschlossen/Widerrufen' };
+const PILOT_ACTIONS = { opt_in: 'Vorliegende freiwillige Einwilligung dokumentieren', approve: 'Kontakt intern einzeln freigeben', feedback: 'Tatsächliches Gespräch dokumentieren', activate: 'Bestehendes Betriebsprofil verknüpfen', withdraw: 'Ausschließen / Einwilligung widerrufen' };
+function noteField(text) { return field(text, { minLength: 12, maxLength: 1000, placeholder: 'Nachvollziehbarer interner Nachweis – keine personenbezogenen Daten' }); }
+async function showPilot() {
+  const d = await api('GET', '/studio/pilot');
+  const p = d.plan;
+  const refresh = async (text) => { await showPilot(); return text; };
+  const submit = async (path, body, text) => { await api('POST', '/studio/pilot/' + path, body); return refresh(text); };
+  const controlActions = { ready: [['start','14-Tage-Pilot starten']], running: [['pause','Pausieren']], paused: [['resume','Fortsetzen']], finished: [] };
+  const controls = controlActions[p.state].map(([action, label]) => button(label, async () => {
+    if (!confirm(label + '? Beim Pausieren läuft die ursprüngliche Kalenderfrist weiter.')) return '';
+    return submit('control', { action }, 'Pilot aktualisiert.');
+  }));
+  const metrics = [['Recherchierte Betriebe',p.metrics.candidates,10], ['Dokumentiertes Opt-in',p.metrics.optedIn], ['Interne Kontaktfreigaben',p.metrics.approved], ['Feedbackgespräche',p.metrics.feedback,3], ['Tatsächliche Betriebsprofile',p.metrics.profiles,5], ['Qualifizierte verknüpfte Anfragen',p.metrics.inquiries,10], ['Anfragen mit nachweisbarem Angebot',p.metrics.offers,3]];
+  const legalEvidence = noteField(d.legalVerified ? 'Grund für Widerruf bzw. erneuten Nachweis' : 'Nachweis der geprüften Rechtstexte und des Opt-in-Prozesses');
+  const legalControl = d.plan.state === 'finished' ? hint('Der historische Pilot ist beendet.') : form([legalEvidence], d.legalVerified ? 'Rechtliche Freigabe widerrufen' : 'Rechtliche Prüfung bestätigen', async () => {
+    if (!confirm(d.legalVerified ? 'Freigabe widerrufen und bisherige Kontaktfreigaben sperren?' : 'Bestätigst du, dass Impressum, Datenschutzhinweise und der Einwilligungsprozess tatsächlich geprüft und einsatzbereit sind?')) return '';
+    return submit('legal', { verified: !d.legalVerified, evidence: legalEvidence.input.value, confirmed: true }, 'Rechtliches Gate aktualisiert.');
+  });
+  const source = field('Private JSON-Datei', { type:'file', accept:'application/json,.json', required:false });
+  const input = el('textarea', { rows: 4, maxLength: 160000, placeholder:'Alternativ hier das vorbereitete JSON-Array einfügen' });
+  const importForm = form([source, {input,node:el('label',{},'JSON einfügen',input)}], 'Kandidaten privat importieren', async () => {
+    const file = source.input.files[0];
+    if (file && file.size > 160000) throw new Error('Datei ist zu groß.');
+    let rows;
+    try { rows=JSON.parse(file ? await file.text() : input.value); } catch { throw new Error('Ungültiges JSON. Erwartet wird ein Array.'); }
+    if (!Array.isArray(rows) || !rows.length || rows.length > 50) throw new Error('Bitte 1–50 Kandidaten je Import übergeben.');
+    const result = await api('POST','/studio/pilot/import',rows);
+    return refresh(result.added + ' neu, ' + result.duplicates + ' Duplikate übersprungen. Keine Kontakte ausgelöst.');
+  });
+  const entries = d.candidates.map(c => {
+    const choices=[];
+    if (p.state === 'running') {
+      if (c.status === 'candidate') choices.push('opt_in');
+      if (d.canApproveOutreach && c.status === 'opted_in') choices.push('approve');
+      if (d.canApproveOutreach && c.status === 'approved') choices.push('feedback');
+      if (d.canApproveOutreach && c.status === 'feedback') choices.push('activate');
+    }
+    if (c.status !== 'withdrawn') choices.push('withdraw');
+    const note = noteField('Beleg der ausgewählten Aktion (keine persönlichen Angaben)');
+    const kind = select('Aktion',choices.map(x=>[x,PILOT_ACTIONS[x]]));
+    const suggested = d.matchingProfiles.filter(x=>x.candidate_id===c.id);
+    const profile = field('Profil-ID bei Verknüpfung', { required:false, value: suggested.length===1 ? suggested[0].profile_id : '', maxLength:36 });
+    const details = el('details',{className:'pilot-detail'},el('summary',{textContent:c.name+' · '+PILOT_CANDIDATES[c.status]}),
+      hint(c.city+' · '+c.niche),
+      el('p',{textContent:c.evidence}),hint('Öffentliche Quelle: '+c.source_url),
+      ...(suggested.length ? suggested.map(x=>hint('Namensgleiches Profil zur manuellen Kontrolle: '+x.company_name+' · '+x.city+' · '+x.postal_code+' · '+x.profile_id)) : []),
+      choices.length ? form([kind,note,profile],'Aktion bestätigen', async () => {
+        if (!confirm(PILOT_ACTIONS[kind.input.value]+'? '+(kind.input.value==='activate'?'Bestätige die Betriebsidentität und den regionalen Bezug. ':'')+'Es wird weder eine Nachricht gesendet noch eine Seite veröffentlicht.')) return '';
+        const data = {action:kind.input.value,evidence:note.input.value,confirmed:true};
+        if (kind.input.value==='activate') {
+          if (!profile.input.value) throw new Error('Bitte tatsächliche Profil-ID prüfen und eintragen.');
+          data.profileId=profile.input.value;
+        }
+        return submit('candidates/'+c.id,data,'Aktion dokumentiert.');
+      }) : null);
+    return details;
+  });
+  const iid = field('ID der tatsächlich qualifizierten Anfrage', { maxLength:36 });
+  const inquiryProof = noteField('Nachweis zur freiwilligen Teilnahme und zur Region (Umkreis ≤ 30 km)');
+  const links = d.canApproveOutreach ? form([iid,inquiryProof],'Echte Anfrage zuordnen',async()=>{
+    if(!confirm('Bestätigst du den regionalen Bezug und die freiwillige Pilotteilnahme dieser Anfrage?')) return '';
+    return submit('inquiries',{inquiryId:iid.input.value,evidence:inquiryProof.input.value,confirmed:true},'Anfrage zugeordnet.');
+  }) : hint('Zuordnung erst nach gestartetem Pilot und rechtlicher Freigabe.');
+  const decision = select('Entscheidung',[['continue','Ausweiten prüfen'],['revise','Überarbeiten'],['stop','Stoppen']]);
+  const decisionNote = noteField('Ergebnis und Entscheidung begründen');
+  const finish = p.state === 'finished' ? form([decision,decisionNote],'Entscheidung dokumentieren',async()=>{
+    if(!confirm('Ergebnisentscheidung bestätigen? Sie löst keine Veröffentlichung oder Ausgabe aus.')) return '';
+    return submit('decision',{decision:decision.input.value,evidence:decisionNote.input.value,confirmed:true},'Entscheidung gespeichert.');
+  }) : hint('Die abschließende Entscheidung ist erst nach 14 Tagen möglich.');
+  show(
+    section('Pilot-Autopilot · Heinsberg 52525',button('Zurück zur Studio-Verwaltung',showAdmin,true),
+      hint('Umkreis ca. 30 km · 14 Tage · Zusatzbudget 0 € · Mikrozement / Sonderanfertigung'),
+      el('p',{textContent:PILOT_STATES[p.state]+' · Tag '+p.day+' von 14 · zuletzt intern abgeglichen '+new Date(d.lastTickAt).toLocaleString('de-DE')}),
+      d.end ? hint('Kalenderende: '+new Date(d.end).toLocaleString('de-DE')) : hint('Der Zeitraum beginnt erst mit Startfreigabe.'),
+      hint('Der Autopilot bewertet interne Aufgaben bei Serverstart, stündlich im laufenden Dienst und bei Dashboard-Aufruf. Bei Schlafmodus findet der nächste Abgleich erst beim Aufwachen statt. Kein Versand, keine Werbung, keine automatischen Registrierungen oder Ausgaben.'),
+      ...controls,button('Jetzt aktualisieren',showPilot,true)),
+    section('Reale Kennzahlen',el('div',{className:'pilot-grid'},...metrics.map(([label,count,target])=>el('div',{className:'pilot-metric'},
+      el('strong',{textContent:String(count)+(target?' / '+target:'')}),hint(label)))),
+      hint('Recherche und interne Freigaben sind keine Anfragen, versandten Kontakte oder Umsätze. Anfragen/Angebote werden nur aus zugeordneten realen Datensätzen gezählt.')),
+    section('14-Tage-Plan',...p.tasks.map(t=>el('div',{className:'item'},el('h3',{textContent:t.title}),hint('Tag '+t.from+'–'+t.to+' · '+PILOT_TASKS[t.status]+' · '+t.completed+'/'+t.target),t.reason?hint(t.reason):null))),
+    section('Rechtliches Freigabegate',el('p',{textContent:d.legalVerified?'Vom Admin bestätigt – keine automatische juristische Prüfung':'Gesperrt – keine Kontaktfreigaben oder Anfragezuordnungen'}),
+      d.legalEvidence?hint('Letzter interner Nachweis: '+d.legalEvidence):null,legalControl),
+    section('Private Fachbetriebs-Pipeline',hint('Import erwartet name, city, niche (mikrozement oder sonderanfertigung), sourceUrl, evidence und status: candidate. Kein Opt-in durch Import. Duplikate werden abgefangen.'),
+      p.state==='finished'?null:importForm,...listOr(entries,'Noch keine Fachbetriebe recherchiert.')),
+    section('Qualifizierte Anfragen',hint('Nur freiwillige, bereits real qualifizierte Anfragen. Keine Kundendetails werden hier angezeigt.'),
+      ...d.availableInquiries.map(i=>button('Zuordnung vorbereiten: '+i.region+' · '+i.id,async()=>{iid.input.value=i.id; return 'Bitte Nachweis eingeben und bestätigen.';},true)),
+      links,...listOr(d.linked.map(i=>hint(i.inquiry_id+' · '+i.region+' · '+i.status)),'Noch keine Anfragen im Pilot zugeordnet.')),
+    section('Pilotabschluss',d.decision?hint('Vorherige Entscheidung: '+d.decision+' · '+d.decisionEvidence):null,finish),
+    section('Privates Auditprotokoll',...listOr(d.audit.map(e=>hint(new Date(e.created_at).toLocaleString('de-DE')+' · '+e.event+(e.evidence?' · '+e.evidence:''))),'Noch keine Ereignisse.'))
+  );
+}
+
 async function showAdmin() {
   const data = await api('GET', '/studio/admin');
   show(
+    section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),
       button('Datei herunterladen', () => download(p.file_key), true),

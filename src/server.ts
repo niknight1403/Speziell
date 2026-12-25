@@ -6,6 +6,7 @@ import { coreRoutes, createGetAuthUser } from './routes/core.js';
 import { inquiriesWorkflowRoute } from './routes/inquiriesWorkflow.js';
 import { marketplaceRoutes } from './routes/marketplace.js';
 import { speziellRoutes } from './routes/speziell.js';
+import { pilotRoutes } from './routes/pilot.js';
 import { studioRoutes } from './routes/studio.js';
 import { webRoutes } from './routes/web.js';
 
@@ -34,6 +35,7 @@ await app.register(coreRoutes, { db, secret });
 await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
 await app.register(marketplaceRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
+await app.register(pilotRoutes, { db, getAuthUser });
 await app.register(speziellRoutes, {
   db, getAuthUser, publicUrl,
   mediaUrl: process.env.MEDIA_URL ?? `${publicUrl}/media`,

@@ -13,3 +13,11 @@ header button{margin:0;background:#fff;color:#1f4d3f}
 #message{max-width:860px;margin:12px auto 0;padding:0 16px;min-height:1.5em;font-weight:600}#message.error{color:#a32318}
 .item{border-top:1px solid #ddd8cc;padding:14px 0}.photos{display:flex;gap:10px;margin:8px 0}
 .photos img{width:50%;height:200px;object-fit:cover;border-radius:8px;background:#e8e4da}.hint{color:#55625c;margin:4px 0}
+
+textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;border:1px solid #8b958f;border-radius:8px;resize:vertical}
+.pilot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px}
+.pilot-metric{padding:10px;border:1px solid #ddd8cc;border-radius:8px;min-width:0}
+.pilot-metric strong{display:block;font-size:1.35rem}
+.pilot-detail{border-top:1px solid #ddd8cc;padding:10px 0;overflow-wrap:anywhere}
+.pilot-detail summary{font-weight:600;cursor:pointer}
+section p,section button{overflow-wrap:anywhere}
