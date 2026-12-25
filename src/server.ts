@@ -49,4 +49,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
-await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });
+// Production keeps its existing bind address. Isolated internal fixtures explicitly
+// bind literal loopback; never expose their synthetic accounts to a network.
+const bindHost=process.env.BIND_HOST ?? '0.0.0.0';
+if (!['0.0.0.0','127.0.0.1'].includes(bindHost)) throw new Error('Ungültige BIND_HOST-Konfiguration.');
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: bindHost });

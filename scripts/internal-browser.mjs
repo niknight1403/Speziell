@@ -1,0 +1,116 @@
+// Real browser, fresh private profile, loopback-only page network.
+// Reusable helper for subsequent internal S21–30 tests; no external credentials.
+import {spawn,execFileSync} from 'node:child_process';
+import {access,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export const check=(test,label)=>{if(!test)throw new Error(label);};
+export async function waitFor(fn,label,timeout=20000){
+  const end=Date.now()+timeout;
+  do{try{const result=await fn();if(result)return result;}catch{}await sleep(200);}while(Date.now()<end);
+  throw new Error(label);
+}
+const browserEnv=()=>Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','XDG_RUNTIME_DIR','SYSTEMROOT'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+const chromePath=()=>process.env.CHROME_BIN||execFileSync('which',['google-chrome'],{encoding:'utf8',env:browserEnv()}).trim();
+export async function withInternalBrowser(base,work) {
+  const origin=new URL(base);
+  if(origin.protocol!=='http:'||origin.hostname!=='127.0.0.1'||!origin.port||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password) throw new Error('BROWSER_NOT_LOOPBACK');
+  const chrome=chromePath();
+  const profile=await mkdtemp(join(tmpdir(),'speziell-internal-browser-'));
+  const child=spawn(chrome,['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
+    '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv(),detached:true});
+  let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0;
+  child.on('error',()=>{spawnFailed=true;});
+  let id=0;const pending=new Map();
+  try{
+    const port=await waitFor(async()=>{
+      if(spawnFailed||child.exitCode!==null)throw new Error('BROWSER_START_FAILED');
+      return Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]);
+    },'BROWSER_DEBUG_PORT_MISSING');
+    const page=await waitFor(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page'&&typeof x.webSocketDebuggerUrl==='string'),'BROWSER_TAB_MISSING');
+    const wsUrl=new URL(page.webSocketDebuggerUrl);
+    check(wsUrl.protocol==='ws:'&&wsUrl.hostname==='127.0.0.1'&&Number(wsUrl.port)===port,'BROWSER_DEBUG_ENDPOINT_NOT_LOOPBACK');
+    ws=new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('BROWSER_SOCKET_TIMEOUT')),10000);
+      ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});
+      ws.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('BROWSER_SOCKET_FAILED'));},{once:true});
+    });
+    const cdp=(method,params={})=>new Promise((resolve,reject)=>{
+      const key=++id;
+      pending.set(key,{resolve,reject});
+      try{ws.send(JSON.stringify({id:key,method,params}));}catch{pending.delete(key);reject(new Error('CDP_SEND_FAILED'));return;}
+      setTimeout(()=>{if(pending.delete(key))reject(new Error('CDP_TIMEOUT_'+method));},15000).unref();
+    });
+    ws.addEventListener('message',e=>{
+      const msg=JSON.parse(e.data);
+      if(msg.method==='Runtime.exceptionThrown')runtimeErrors++;
+      if(msg.method==='Fetch.requestPaused'){
+        const request=msg.params.request, url=request.url;
+        let allowed=url.startsWith('data:')||url==='about:blank';
+        try { allowed ||= new URL(url).origin===origin.origin; } catch {}
+        if(!allowed)externalRequests++;
+        void cdp(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'}).catch(()=>interceptErrors++);
+      }
+      const entry=pending.get(msg.id);
+      if(entry){pending.delete(msg.id);msg.error?entry.reject(new Error('CDP_COMMAND_FAILED')):entry.resolve(msg.result);}
+    });
+    const evaluate=async expression=>{
+      const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+      // Never print the expression or protocol error, which may contain a
+      // generated test password or token.
+      if(r.exceptionDetails)throw new Error('BROWSER_EVALUATION_FAILED');
+      return r.result.value;
+    };
+    const visible=selector=>evaluate("!!document.querySelector("+JSON.stringify(selector)+") && document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect().width>0");
+    const go=async path=>{
+      if(!['/','/studio'].includes(path))throw new Error('BROWSER_ROUTE_NOT_APPROVED');
+      await cdp('Page.navigate',{url:origin.origin+path});
+      await waitFor(()=>evaluate("location.origin==="+JSON.stringify(origin.origin)+" && location.pathname==="+JSON.stringify(path)),'BROWSER_NAVIGATION_FAILED');
+    };
+    const login=async account=>{
+      await waitFor(()=>visible('input[type=email]'),'LOGIN_FORM_MISSING');
+      // Real rendered form; no direct token injection, no public registration.
+      await evaluate("(()=>{const form=Array.from(document.querySelectorAll('form')).find(f=>f.querySelector('input[type=email]:not(:disabled)')&&f.querySelector('input[type=password]:not(:disabled)'));if(!form)throw Error('login');form.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";form.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";form.querySelector('button[type=submit]').click();return true;})()");
+      await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');
+    };
+    const logout=async storageKey=>{
+      const storage=storageKey==='studio-token'?'sessionStorage':'localStorage';
+      await evaluate("document.getElementById('logout').click()");
+      await waitFor(()=>visible('input[type=email]'),'LOGOUT_FORM_MISSING');
+      check(await evaluate(storage+'.getItem('+JSON.stringify(storageKey)+')===null'),'LOCAL_SESSION_NOT_CLEARED');
+    };
+    // Only role/status booleans leave the browser. The token stays in JS.
+    const role=()=>evaluate("(async()=>{const studio=location.pathname==='/studio';const t=studio?sessionStorage.getItem('studio-token'):localStorage.getItem('token');if(!t)return null;const r=await fetch(studio?'/studio/me':'/me',{headers:{authorization:'Bearer '+t}});return r.ok?(await r.json()).role:null;})()");
+    const pilotStatus=()=>evaluate("(async()=>{const t=location.pathname==='/studio'?sessionStorage.getItem('studio-token'):localStorage.getItem('token');const r=await fetch('/studio/pilot',{headers:t?{authorization:'Bearer '+t}:{}});return r.status;})()");
+    await cdp('Runtime.enable');
+    await cdp('Page.enable');
+    await cdp('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
+    await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus});
+    check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
+    check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
+    return result;
+  }finally{
+    try{ws?.close();}catch{}
+    // Chromium can leave child processes writing its fresh profile after the
+    // main process exits. This spawn owns a separate POSIX process group;
+    // terminate only that group, never other browser sessions.
+    const running=()=>child.exitCode===null&&child.signalCode===null;
+    const killGroup=signal=>{
+      if(!child.pid)return;
+      try{process.kill(-child.pid,signal);}catch(e){if(e.code!=='ESRCH')throw new Error('BROWSER_GROUP_STOP_FAILED');}
+    };
+    killGroup('SIGTERM');
+    if(running())await Promise.race([new Promise(r=>child.once('exit',r)),sleep(2500)]);
+    killGroup('SIGKILL');
+    if(running())await Promise.race([new Promise(r=>child.once('exit',r)),sleep(1000)]);
+    check(!child.pid||!running(),'BROWSER_PROCESS_STOP_UNVERIFIED');
+    try{
+      await rm(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+      let absent=false;try{await access(profile);}catch(e){absent=e.code==='ENOENT';}
+      check(absent,'BROWSER_PROFILE_CLEANUP_UNVERIFIED');
+    }catch{throw new Error('BROWSER_PROFILE_CLEANUP_UNVERIFIED');}
+  }
+}
