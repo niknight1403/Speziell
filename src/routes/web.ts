@@ -2,12 +2,15 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { join } from 'node:path';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
+import type { LegalEnv } from '../legal/config.js';
+import { legalRoutes } from './legal.js';
 import { staticFile } from './staticFile.js';
 
 export interface WebRouteOptions {
   db: DbExecutor;
   getAuthUser: (request: { headers: Record<string, unknown> }) => Promise<Actor | null>;
   publicDir: string;
+  legalEnv?: LegalEnv;
 }
 
 const FILES: Array<[url: string, file: string, type: string]> = [
@@ -21,6 +24,8 @@ export const webRoutes: FastifyPluginAsync<WebRouteOptions> = async (app: Fastif
   for (const [url, file, type] of FILES) {
     staticFile(app, url, join(opts.publicDir, file), type, { 'content-security-policy': "default-src 'self'" });
   }
+
+  legalRoutes(app, opts.publicDir, opts.legalEnv ?? process.env);
 
   app.get('/me', async (request, reply) => {
     const user = await opts.getAuthUser(request);

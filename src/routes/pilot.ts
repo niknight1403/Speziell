@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { legalRevision, readLegalConfig, type LegalEnv } from '../legal/config.js';
 import type { StudioRouteOptions } from './studio.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { PilotError, PilotService } from '../pilot/service.js';
@@ -23,8 +24,8 @@ const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   return result.data;
 };
 
-export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app,opts) => {
-  const service = new PilotService(opts.db);
+export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions & { legalEnv?: LegalEnv }> = async (app,opts) => {
+  const service = new PilotService(opts.db,()=>legalRevision(readLegalConfig(opts.legalEnv ?? process.env)));
   const allow = createRateLimiter(40,60_000);
   type Req = { headers: Record<string,unknown>; body: unknown; params: unknown };
   const authorized = async (req: Req, reply: FastifyReply, run: (actor: string) => Promise<unknown>) => {

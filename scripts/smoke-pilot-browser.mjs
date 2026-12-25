@@ -61,7 +61,14 @@ export async function verifyPilotBrowser(token,expected,candidate) {
     await val("document.querySelector('textarea').value="+JSON.stringify(JSON.stringify([candidate])));
     await val("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Kandidaten privat importieren').click()");
     await waitFor(()=>val("document.getElementById('message').textContent.includes('0 neu, 1 Duplikate')"));
-    console.log('Pilot: echter Chromium Studio-Login, Pilot-Dashboard, 320/390px ohne horizontalen Überlauf.');
+    await waitFor(()=>val("document.getElementById('legal-warning').hidden===true"));
+    await val("document.querySelector('.legal-nav a[href=\"/impressum\"]').click()");
+    await waitFor(()=>val("document.title.startsWith('Impressum') && document.body.innerText.includes('Fiktiver CI-Prüfbetrieb')"));
+    assert.equal(await val("document.documentElement.scrollWidth <= document.documentElement.clientWidth"),true);
+    await val("document.querySelector('.legal-nav a[href=\"/datenschutz\"]').click()");
+    await waitFor(()=>val("document.title.startsWith('Datenschutzhinweise') && document.body.innerText.includes('Pilotbetrieb und öffentliche Unternehmensquellen')"));
+    assert.equal(await val("document.documentElement.scrollWidth <= document.documentElement.clientWidth"),true);
+    console.log('Pilot: echter Chromium Studio-Login, Pilot-Dashboard 320/390px, Rechtstext-Navigation und freigegebene synthetische Hinweise geprüft.');
   }catch(e){console.error(errorLog);throw e;}
   finally{
     ws?.close();

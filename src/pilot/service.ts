@@ -1,3 +1,4 @@
+import { legalRevision, readLegalConfig } from '../legal/config.js';
 import type { DbExecutor } from '../billing/entitlementService.js';
 import { candidateKeys, elapsedDay, pilotPlan, normalizeCompanyName, withinPilotRadius, type PilotMetrics, type PilotState } from './plan.js';
 
@@ -12,7 +13,7 @@ type ProfileEvidence = { name: string; company_name: string; latitude: number; l
 const verifiedProfile = (p: ProfileEvidence) => normalizeCompanyName(p.name)===normalizeCompanyName(p.company_name) && withinPilotRadius(p.latitude,p.longitude);
 type Pilot = {
   state: PilotState; started_at: Date | null; ends_at: Date | null; legal_verified_at: Date | null;
-  legal_evidence: string | null; last_tick_at: Date | null; snapshot: Record<string, unknown>;
+  legal_evidence: string | null; legal_notice_revision: string | null; current_notice_revision: string | null; last_tick_at: Date | null; snapshot: Record<string, unknown>;
   decision: string | null; decision_evidence: string | null;
 };
 export class PilotError extends Error {
@@ -21,12 +22,18 @@ export class PilotError extends Error {
 const conflict = (code: string): never => { throw new PilotError(409, code); };
 
 export class PilotService {
-  constructor(private readonly db: DbExecutor) {}
+  constructor(private readonly db: DbExecutor, private readonly noticeRevision: ()=>string|null = ()=>legalRevision(readLegalConfig(process.env))) {}
   private async locked<T>(work: (tx: DbExecutor, pilot: Pilot, now: Date) => Promise<T>): Promise<T> {
     if (!this.db.transaction) throw new Error('Pilot requires transaction support');
     return this.db.transaction(async tx => {
       const row = (await tx.query<Pilot & { now: Date }>('SELECT *, clock_timestamp() AS now FROM speziell_pilot WHERE id=1 FOR UPDATE')).rows[0];
       if (!row) throw new Error('Pilot migration missing');
+      row.current_notice_revision=this.noticeRevision();
+      if (row.state!=='finished' && row.legal_notice_revision && row.legal_notice_revision!==row.current_notice_revision) {
+        row.legal_notice_revision=null;
+        await tx.query('UPDATE speziell_pilot SET legal_notice_revision=NULL WHERE id=1');
+        await this.audit(tx,null,'legal_notice_revision_invalidated');
+      }
       if ((row.state === 'running' || row.state === 'paused') && row.ends_at && row.ends_at <= row.now) {
         row.state = 'finished';
         await tx.query("UPDATE speziell_pilot SET state='finished' WHERE id=1");
@@ -40,7 +47,11 @@ export class PilotService {
       [actor, event, evidence ?? null, candidateId ?? null]);
   }
   private requireRunning(p: Pilot) { if (p.state !== 'running') conflict('PILOT_NOT_RUNNING'); }
-  private requireLegal(p: Pilot) { if (!p.legal_verified_at) conflict('PILOT_LEGAL_REQUIRED'); }
+  private effectiveLegal(p: Pilot) { return Boolean(p.legal_verified_at && p.current_notice_revision && p.legal_notice_revision===p.current_notice_revision); }
+  private requireLegal(p: Pilot) {
+    if (!p.current_notice_revision) conflict('PILOT_LEGAL_NOTICES_REQUIRED');
+    if (!this.effectiveLegal(p)) conflict('PILOT_LEGAL_REQUIRED');
+  }
   private async measure(tx: DbExecutor, p: Pilot): Promise<PilotMetrics> {
     // Candidate evidence is private research; it is never counted as a registration or contact.
     const counts = (await tx.query<Pick<PilotMetrics,'candidates'|'optedIn'|'approved'|'feedback'>>(
@@ -57,7 +68,7 @@ export class PilotService {
     if (p.state === 'finished' && p.snapshot.state === 'finished') return p.snapshot;
     const day = elapsedDay(p.started_at, now);
     const metrics = await this.measure(tx, p);
-    const legal = Boolean(p.legal_verified_at);
+    const legal = this.effectiveLegal(p);
     const tasks = pilotPlan(day, p.state, legal, metrics);
     const snapshot = { state: p.state, day, legal, metrics, tasks, budgetCents: 0 };
     if (JSON.stringify(p.snapshot) !== JSON.stringify(snapshot)) {
@@ -81,8 +92,8 @@ export class PilotService {
       const matchingProfiles = (await tx.query("SELECT DISTINCT c.id AS candidate_id,sp.id AS profile_id,sp.company_name,sp.city,sp.postal_code FROM pilot_candidates c JOIN specialist_profiles sp ON lower(trim(sp.company_name))=lower(trim(c.name)) JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id WHERE c.status='feedback' AND n.slug=c.niche AND sn.is_enabled AND n.is_active LIMIT 200")).rows;
       const audit = (await tx.query('SELECT id::text,event,candidate_id,evidence,created_at FROM pilot_audit ORDER BY created_at DESC,id DESC LIMIT 60')).rows;
       return { region: 'Heinsberg', postalCode: '52525', radiusKm: 30, durationDays: 14, start: p.started_at, end: p.ends_at,
-        lastTickAt: p.state==='finished' && p.snapshot.state==='finished' ? p.last_tick_at : now, legalEvidence: p.legal_evidence, legalVerified: Boolean(p.legal_verified_at),
-        canApproveOutreach: p.state === 'running' && Boolean(p.legal_verified_at),
+        lastTickAt: p.state==='finished' && p.snapshot.state==='finished' ? p.last_tick_at : now, legalEvidence: p.legal_evidence, legalVerified: this.effectiveLegal(p), legalAttested: Boolean(p.legal_verified_at), legalNoticesConfigured: Boolean(p.current_notice_revision),
+        canApproveOutreach: p.state === 'running' && this.effectiveLegal(p),
         plan, decision: p.decision, decisionEvidence: p.decision_evidence,
         candidates, linked, availableInquiries, matchingProfiles, audit };
     });
@@ -104,9 +115,11 @@ export class PilotService {
   async legal(actor: string, verified: boolean, evidence: string) {
     return this.locked(async (tx,p,now) => {
       if (p.state === 'finished') conflict('PILOT_FINISHED');
+      if (verified && !p.current_notice_revision) conflict('PILOT_LEGAL_NOTICES_REQUIRED');
       p.legal_verified_at = verified ? now : null;
-      await tx.query('UPDATE speziell_pilot SET legal_verified_at=$1,legal_verified_by=$2,legal_evidence=$3 WHERE id=1',
-        [p.legal_verified_at, verified ? actor : null, evidence]);
+      p.legal_notice_revision=verified ? p.current_notice_revision : null;
+      await tx.query('UPDATE speziell_pilot SET legal_verified_at=$1,legal_verified_by=$2,legal_evidence=$3,legal_notice_revision=$4 WHERE id=1',
+        [p.legal_verified_at, verified ? actor : null, evidence, p.legal_notice_revision]);
       // Revoke existing outreach approvals: fresh review required after gate restoration.
       if (!verified) await tx.query("UPDATE pilot_candidates SET status='opted_in',approved_at=NULL,profile_id=NULL,updated_at=$1 WHERE status IN ('approved','feedback','active')", [now]);
       await this.audit(tx,actor,verified ? 'legal_attested' : 'legal_revoked',evidence);

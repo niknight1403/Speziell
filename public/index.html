@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Speziell – Handwerk für Sonderwünsche</title>
 <link rel="stylesheet" href="/style.css">
-</head>
+<link rel="stylesheet" href="/legal.css"></head>
 <body>
 <header><a href="#" id="home">Speziell</a><button id="logout" hidden>Abmelden</button></header>
+<nav class="legal-nav" aria-label="Rechtliche Informationen"><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutzhinweise</a></nav>
+<p id="legal-warning" class="legal-warning" role="status">Die rechtlichen Hinweise sind möglicherweise noch nicht vollständig hinterlegt. Bitte prüfe sie vor einer Registrierung oder Eingabe personenbezogener Daten.</p>
 <p id="msg" role="status" aria-live="polite"></p>
 <main id="view"></main>
 <script src="/app.js"></script>
-</body>
+<script src="/legal-status.js" defer></script></body>
 </html>

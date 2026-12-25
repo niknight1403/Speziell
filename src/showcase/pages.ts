@@ -20,7 +20,7 @@ function page(title: string, path: string, c: PageConfig, image: string | undefi
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>${escapeHtml(title)}</title><link rel="canonical" href="${escapeHtml(c.publicUrl + path)}">
 <meta property="og:title" content="${escapeHtml(title)}">${image ? `<meta property="og:image" content="${escapeHtml(`${c.mediaUrl}/${image}`)}">` : ''}
-</head><body><h1>${escapeHtml(title)}</h1>${body}</body></html>`;
+</head><body><nav aria-label="Rechtliche Informationen"><a href="/impressum">Impressum</a> · <a href="/datenschutz">Datenschutzhinweise</a></nav><h1>${escapeHtml(title)}</h1>${body}</body></html>`;
 }
 
 export const projectPage = (p: PublicProject, c: PageConfig) =>
