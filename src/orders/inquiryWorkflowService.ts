@@ -178,6 +178,12 @@ ranked_specialists AS (
   WHERE sp.latitude IS NOT NULL
     AND sp.longitude IS NOT NULL
     AND COALESCE(pc.portfolio_count, 0) >= n.min_portfolio_items
+    AND NOT EXISTS (
+      SELECT 1 FROM inquiry_matches declined_match
+      WHERE declined_match.inquiry_id = $5::uuid
+        AND declined_match.specialist_id = sp.id
+        AND declined_match.status = 'DECLINED'
+    )
 )
 SELECT
   specialist_id,

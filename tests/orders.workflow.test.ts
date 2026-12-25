@@ -43,6 +43,7 @@ interface MockState {
   quotedSpecialistIds?: string[];
   bookedUserId?: string;
   matchedSpecialistIds?: string[];
+  declinedMatchSpecialistIds?: string[];
   concurrentChange?: boolean;
   openMatchIds?: string[];
   noSubscription?: boolean;
@@ -75,7 +76,10 @@ function createStrictDb(state: MockState) {
       ];
     }
     if (sql.startsWith('WITH params AS')) {
-      return (state.matchedSpecialistIds ?? []).map((id) => ({ specialist_id: id }));
+      const declined = new Set(state.declinedMatchSpecialistIds ?? []);
+      return (state.matchedSpecialistIds ?? [])
+        .filter((id) => !sql.includes('declined_match') || !declined.has(id))
+        .map((id) => ({ specialist_id: id }));
     }
     if (sql.startsWith('SELECT status FROM inquiry_matches')) {
       const open = state.openMatchIds ?? [SPECIALIST_A_ID, SPECIALIST_B_ID];
@@ -491,5 +495,23 @@ describe('Speziell: Nischen-Match', () => {
     expect(match?.params[4]).toBe(INQUIRY_ID);
     expect(match?.sql).toContain('LEFT JOIN specialist_subscriptions');
     expect(match?.sql).toContain('tag_hits > 0');
+  });
+
+  it('meldet abgelehnte Betriebe beim erneuten Matching nicht wieder als Treffer', async () => {
+    const { service, queries } = setup({
+      status: 'MATCHED',
+      matchedSpecialistIds: [SPECIALIST_A_ID, SPECIALIST_B_ID],
+      declinedMatchSpecialistIds: [SPECIALIST_A_ID],
+    });
+
+    const result = await service.runMatching(
+      { inquiryId: INQUIRY_ID, customerLat: 50.9, customerLon: 6.9 },
+      CUSTOMER,
+    );
+
+    expect(result.matches.map((match) => match.specialist_id)).toEqual([SPECIALIST_B_ID]);
+    const query = queries.find((q) => q.sql.includes('wanted_tags'));
+    expect(query?.sql).toContain("declined_match.status = 'DECLINED'");
+    expect(query?.params[4]).toBe(INQUIRY_ID);
   });
 });

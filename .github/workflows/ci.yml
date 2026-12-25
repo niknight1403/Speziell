@@ -21,6 +21,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run migrate
+      - run: npm run test:refund-policy
       - run: |
           npm start &
           for i in $(seq 1 30); do curl -sf http://localhost:3000/niches && break; sleep 1; done

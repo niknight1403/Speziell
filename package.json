@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "test:refund-policy": "node scripts/test-refund-policy.mjs",
     "migrate": "node --env-file-if-exists=.env dist/db/migrate.js",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "smoke": "node scripts/smoke.mjs && node scripts/smoke-studio.mjs",
