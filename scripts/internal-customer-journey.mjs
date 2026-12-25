@@ -1,4 +1,5 @@
 // S22 runs only inside the S21 verified ephemeral schema and loopback server.
+import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import {randomUUID} from 'node:crypto';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}){
@@ -15,13 +16,12 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
   const second=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'Fiktiver Zweitbetrieb','52525','Fiktiver Testort',51.06,6.1,30) RETURNING id",[b.id])).rows[0].id;
   await db.query("INSERT INTO specialist_niches (specialist_id,niche_id,method_summary_de) VALUES ($1,$2,'Synthetische Prüfung')",[second,niche]);
   // Use actual uploaded image payload through Studio before matching; never a fake production reference.
-  const jpeg=Buffer.from([0xff,0xd8,0xff,0xda,0x00,0x02,0x01,0x02,0xff,0xd9]);
+  const jpeg=syntheticJpeg();
   for(const [sid,token] of [[profile,st],[second,bt]]){
     const upload=await fetch(base+'/media',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'image/jpeg'},body:jpeg});
     check(upload.status===201,'S22_MEDIA_UPLOAD_FAILED');
     const key=(await upload.json()).fileKey;
-    await db.query('INSERT INTO portfolio_items (specialist_niche_id,title,image_key) SELECT id,\'Synthetische Testreferenz\',$2 FROM specialist_niches WHERE specialist_id=$1',[sid,key]);
-    await call('PUT','/studio/portfolio',token,{title:'Synthetische Testreferenz',fileKey:key});
+    await call('PUT','/studio/portfolio',token,{nicheId:niche,title:'Synthetische Testreferenz',fileKey:key});
     await call('PUT','/showcase/profile',token,{tags:['mikrozement'],freeKm:20,eurPerKm:0});
   }
   const details={tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische Kundenanfrage für eine Oberflächenprüfung. Keine tatsächlichen Personen oder Aufträge.',contactName:'Synthetischer Name',contactEmail:'synthetisch@example.invalid',contactPhone:'00000000'};

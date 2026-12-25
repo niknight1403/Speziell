@@ -1,3 +1,4 @@
+import { encode,decode } from 'jpeg-js';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { studioRoutes } from '../src/routes/studio.js';
@@ -11,6 +12,10 @@ const SOI = Buffer.from([0xff, 0xd8]);
 const EOI = Buffer.from([0xff, 0xd9]);
 const scan = Buffer.concat([seg(0xda, 'kopf'), Buffer.from([1, 2, 0xff, 0x00, 3, 0xff, 0xd0, 4])]);
 const jpeg = Buffer.concat([SOI, seg(0xe0, 'JFIF'), seg(0xe1, 'Exif GPS-GEHEIM'), seg(0xfe, 'KOMMENTAR'), seg(0xdb, 'tabelle'), scan, EOI, Buffer.from('ANHANG')]);
+// Unit tests use the same real decoder; integration exercises the bounded worker.
+vi.mock('../src/studio/validateUpload.js',()=>({validateUpload:async(input:Buffer)=>checkFile(input)}));
+const genuineBase=Buffer.from(encode({width:8,height:8,data:Buffer.alloc(8*8*4,120)},85).data);
+const genuine=Buffer.concat([SOI,seg(0xe1,'Exif GPS-GEHEIM'),genuineBase.subarray(2),Buffer.from('ANHANG')]);
 const KEY = '11111111-1111-4111-8111-111111111111.jpg';
 const USER = '22222222-2222-4222-8222-222222222222';
 
@@ -32,6 +37,8 @@ describe('Dateiprüfung', () => {
   });
   it('lehnt abgeschnittene und fremde Dateien ab', () => {
     expect(checkFile(jpeg.subarray(0, 40))).toBe(null);
+    expect(checkFile(jpeg)).toBe(null);
+    const real=checkFile(genuine)!;expect(decode(real.data).width).toBe(8);expect(real.data.includes('GEHEIM')).toBe(false);
     expect(checkFile(Buffer.from('<svg onload=alert(1)>'))).toBe(null);
     expect(checkFile(Buffer.alloc(0))).toBe(null);
     expect(checkFile(Buffer.from('%PDF-1.7 x'))!.ext).toBe('pdf');
@@ -46,7 +53,7 @@ describe('Studio-Endpunkte', () => {
       if (sql.includes('INSERT INTO media_files')) return [{ key: KEY }];
       return [];
     });
-    const res = await post(app, jpeg);
+    const res = await post(app, genuine);
     expect(res.statusCode).toBe(201);
     expect(res.json().fileKey).toMatch(/^[0-9a-f-]{36}\.jpg$/);
     const insert = (query.mock?.calls ?? (query as any).calls).find(([sql]: [string]) => sql.includes('INSERT INTO media_files'));

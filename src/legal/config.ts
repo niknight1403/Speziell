@@ -73,7 +73,7 @@ export function legalStatus(config: LegalConfig) {
 /** Bind each manual pilot attestation to the exact approved public notice content. */
 export function legalRevision(config: LegalConfig): string | null {
   if (!config.imprint || !config.privacy) return null;
-  return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  return createHash('sha256').update(JSON.stringify({noticeTextRevision:'S23-20270102',config})).digest('hex');
 }
 
 

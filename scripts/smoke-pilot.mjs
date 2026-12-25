@@ -1,5 +1,6 @@
 // Real HTTP + PostgreSQL pilot acceptance, ONLY in ephemeral CI. Never against production.
 import assert from 'node:assert/strict';
+import {uploadSyntheticReference} from './synthetic-jpeg.mjs';
 import Fastify from 'fastify';
 import {pilotRoutes} from '../dist/routes/pilot.js';
 import {createGetAuthUser} from '../dist/routes/core.js';
@@ -109,6 +110,7 @@ try {
   await db.query("UPDATE specialist_profiles SET company_name='Geänderter Fremdname CI' WHERE id=$1",[specialistId]);
   assert.equal((await get()).plan.metrics.profiles,0);
   await db.query("UPDATE specialist_profiles SET company_name=$2 WHERE id=$1",[specialistId,name]);
+  await uploadSyntheticReference(base,specialist,niche);
   await request('PUT','/showcase/profile',specialist,{tags:['mikrozement'],freeKm:20,eurPerKm:0.5});
   const {inquiryId}=await request('POST','/inquiries',customer,{nicheId:niche},201);
   const link={inquiryId,evidence:note,confirmed:true};

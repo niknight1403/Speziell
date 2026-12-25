@@ -4,6 +4,7 @@ import { createToken, hashPassword, readToken, verifyPassword } from '../auth/au
 import type { DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
+import { readSpecialistReadiness } from '../studio/readiness.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
@@ -26,8 +27,8 @@ const Profile = z.object({
   companyName: z.string().trim().min(2).max(120), postalCode: z.string().regex(/^[0-9]{4,5}$/), city: z.string().trim().min(2).max(80),
   latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), serviceRadiusKm: z.number().int().min(1).max(500),
   nicheId: z.string().uuid(), methodSummary: z.string().trim().max(500),
-  portfolioTitle: z.string().trim().min(3).max(120),
-  portfolioImageKey: z.string().regex(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/),
+  portfolioTitle: z.string().trim().min(3).max(120).optional(),
+  portfolioImageKey: z.string().regex(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/).optional(),
 }).strict();
 
 export interface CoreRouteOptions { db: DbExecutor; secret: string; legalEnv?: LegalEnv }
@@ -86,6 +87,14 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     return reply.code(201).send({ inquiryId: rows[0].id });
   });
 
+  app.get('/specialist/readiness',async (request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const user=await getAuthUser(request);
+    if(!user)return reply.code(401).send({error:'UNAUTHORIZED'});
+    if(user.role!=='SPECIALIST')return reply.code(403).send({error:'FORBIDDEN'});
+    return readSpecialistReadiness(db,user.userId);
+  });
+
   app.put('/specialist/profile', async (request, reply) => {
     const user = await getAuthUser(request);
     if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
@@ -96,7 +105,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     const { rows } = await db.query<{ specialist_id: string }>(
       `WITH profile AS (
          INSERT INTO specialist_profiles (user_id, company_name, postal_code, city, latitude, longitude, service_radius_km)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         SELECT $1::uuid,$2,$3,$4,$5,$6,$7 FROM niches WHERE id=$8 AND is_active=TRUE
          ON CONFLICT (user_id) DO UPDATE SET company_name = EXCLUDED.company_name, postal_code = EXCLUDED.postal_code,
            city = EXCLUDED.city, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,
            service_radius_km = EXCLUDED.service_radius_km
@@ -106,14 +115,12 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
          SELECT id, $8::uuid, $9 FROM profile
          ON CONFLICT (specialist_id, niche_id) DO UPDATE SET method_summary_de = EXCLUDED.method_summary_de
          RETURNING id, specialist_id
-       ), portfolio AS (
-         INSERT INTO portfolio_items (specialist_niche_id, title, image_key)
-         SELECT id, $10, $11 FROM niche
-         WHERE NOT EXISTS (SELECT 1 FROM portfolio_items x WHERE x.specialist_niche_id = niche.id AND x.image_key = $11)
        )
        SELECT specialist_id FROM niche`,
       [user.userId, p.companyName, p.postalCode, p.city, p.latitude, p.longitude, p.serviceRadiusKm,
-        p.nicheId, p.methodSummary, p.portfolioTitle, p.portfolioImageKey]);
-    return reply.code(200).send({ specialistId: rows[0]?.specialist_id });
+        p.nicheId, p.methodSummary]);
+    if(!rows[0])return reply.code(404).send({error:'NOT_FOUND'});
+    // Legacy reference fields are accepted for older clients but never create a portfolio row.
+    return reply.code(200).send({ specialistId: rows[0].specialist_id, readiness:await readSpecialistReadiness(db,user.userId) });
   });
 };

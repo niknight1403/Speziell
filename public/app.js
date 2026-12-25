@@ -236,16 +236,21 @@ async function showHome() {
   const parts=[];
   if(me.role==='CUSTOMER')parts.push(...customerHome(activeNiches,me));
   if (me.role === 'SPECIALIST') {
-    parts.push(box('Betriebsprofil', form([
-      ['companyName', 'Firmenname', 'text'], ['postalCode', 'PLZ', 'text'], ['city', 'Ort', 'text'],
-      ['latitude', 'Breitengrad', 'number'], ['longitude', 'Längengrad', 'number'],
-      ['serviceRadiusKm', 'Anfahrtsradius in km', 'number', 50],
-      ['nicheId', 'Nische', 'select', niches[0] && niches[0][0], niches],
-      ['methodSummary', 'So arbeitest du', 'textarea'], ['portfolioTitle', 'Titel eines Referenzprojekts', 'text'],
+    const readiness=await api('GET','/specialist/readiness');
+    const p=readiness.profile||{}, selected=readiness.niches[0];
+    const statusBox=box('Bereit für passende Anfragen?',el('p',{id:'specialist-readiness',textContent:readiness.ready?'Mindestens ein Fachbereich ist bereit. Treffer hängen zusätzlich von Anfrage, Stichworten und Entfernung ab.':'Noch nicht bereit. Ergänze dein Profil, Spezialgebiete und echte Referenzfotos im Studio.'}));
+    for(const n of readiness.niches)statusBox.append(el('p',{textContent:n.name_de+': '+n.reference_count+' / '+n.required_references+' geprüfte Referenzen · '+(n.ready?'Bereit':!n.enabled?'Fachbereich nicht aktiv':!n.profile_valid?'Profildaten prüfen':!n.has_tags?'Spezialgebiete im Studio ergänzen':'Referenzfoto im Studio ergänzen')}));
+    statusBox.append(el('a',{href:'/studio',textContent:'Referenzen im Studio verwalten'}));
+    parts.push(statusBox,box('Betriebsprofil', form([
+      ['companyName', 'Firmenname', 'text',p.company_name], ['postalCode', 'PLZ', 'text',p.postal_code], ['city', 'Ort', 'text',p.city],
+      ['latitude', 'Breitengrad', 'number',p.latitude], ['longitude', 'Längengrad', 'number',p.longitude],
+      ['serviceRadiusKm', 'Anfahrtsradius in km', 'number',p.service_radius_km??50],
+      ['nicheId', 'Nische', 'select', selected?.niche_id??(niches[0] && niches[0][0]), niches],
+      ['methodSummary', 'So arbeitest du', 'textarea',selected?.method_summary_de],
     ], 'Profil speichern', async (d) => {
       await api('PUT', '/specialist/profile', { ...d, latitude: Number(d.latitude), longitude: Number(d.longitude),
-        serviceRadiusKm: Number(d.serviceRadiusKm), portfolioImageKey: 'referenz.jpg' });
-      msg.textContent = 'Profil gespeichert.';
+        serviceRadiusKm: Number(d.serviceRadiusKm) });
+      await showHome();msg.textContent = 'Profil gespeichert. Referenzfotos im Studio ergänzen.';
     })));
   }
   const { items } = await api('GET', '/inquiries?limit=100');

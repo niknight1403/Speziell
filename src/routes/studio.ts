@@ -16,7 +16,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const ById = z.object({ id: z.string().uuid() });
 const ByKey = z.object({ key: z.string().regex(/^[0-9a-f-]{36}\.(jpg|pdf)$/) });
 const Portfolio = z.object({
-  title: z.string().trim().min(3).max(120), fileKey: z.string().regex(/^[0-9a-f-]{36}\.jpg$/),
+  nicheId:z.string().uuid().optional(), title: z.string().trim().min(3).max(120), fileKey: z.string().regex(/^[0-9a-f-]{36}\.jpg$/),
 }).strict();
 const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 

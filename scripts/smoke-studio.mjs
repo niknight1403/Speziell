@@ -1,5 +1,6 @@
 // Echter Durchlauf: Foto hochladen, Projekt anlegen, freigeben und Freigabe widerrufen.
 import assert from 'node:assert';
+import {syntheticJpeg,attachFixtureMetadata} from './synthetic-jpeg.mjs';
 const base = process.env.BASE_URL ?? 'http://localhost:3000';
 const niche = '33333333-3333-4333-8333-333333333301';
 async function raw(method, path, body, token) {
@@ -17,11 +18,7 @@ async function call(...args) {
   console.log('OK', args[0], args[1]);
   return json;
 }
-const seg = (marker, text) => {
-  const data = Buffer.from(text, 'latin1');
-  return Buffer.concat([Buffer.from([0xff, marker, 0, data.length + 2]), data]);
-};
-const photo = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe1, 'Exif GPS-GEHEIM'), seg(0xda, 'x'), Buffer.from([1, 2, 0xff, 0xd9])]);
+const photo=attachFixtureMetadata(syntheticJpeg());
 const run = Date.now();
 const account = async (role) => (await call('POST', '/auth/register', { email: `studio-${role.toLowerCase()}${run}@example.org`, password: 'smoke-test-passwort', role })).token;
 const customer = await account('CUSTOMER');
@@ -32,7 +29,7 @@ const { specialistId } = await call('PUT', '/specialist/profile', {
 }, specialist);
 await call('PUT', '/showcase/profile', { tags: ['mikrozement'], freeKm: 20, eurPerKm: 0.5 }, specialist);
 const upload = async () => (await call('POST', '/media', photo, specialist)).fileKey;
-await call('PUT', '/studio/portfolio', { title: 'Treppe', fileKey: await upload() }, specialist);
+await call('PUT', '/studio/portfolio', { nicheId:niche,title: 'Treppe', fileKey: await upload() }, specialist);
 
 const { inquiryId } = await call('POST', '/inquiries', { nicheId: niche }, customer);
 await call('PUT','/showcase/profile',{tags:['mikrozement'],freeKm:20,eurPerKm:0.5},specialist);

@@ -1,5 +1,6 @@
 // Echter Durchlauf gegen Server und PostgreSQL: Registrierung bis Abschluss.
 import assert from 'node:assert';
+import {uploadSyntheticReference} from './synthetic-jpeg.mjs';
 const base = process.env.BASE_URL ?? 'http://localhost:3000';
 const niche = '33333333-3333-4333-8333-333333333301';
 async function call(method, path, body, token) {
@@ -22,6 +23,7 @@ const { specialistId } = await call('PUT', '/specialist/profile', {
   companyName: 'Testbetrieb', postalCode: '52525', city: 'Heinsberg', latitude: 51.06, longitude: 6.1,
   serviceRadiusKm: 100, nicheId: niche, methodSummary: 'Test', portfolioTitle: 'Treppe', portfolioImageKey: 'treppe.jpg',
 }, specialist);
+await uploadSyntheticReference(base,specialist,niche);
 const { inquiryId } = await call('POST', '/inquiries', { nicheId: niche }, customer);
 await call('PUT','/showcase/profile',{tags:['mikrozement'],freeKm:20,eurPerKm:0.5},specialist);
 await call('POST',`/inquiries/${inquiryId}/details`,{tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische CI-Anfrage für Matching und Angebot. Keine echten Kontaktdaten oder Aufträge.',contactName:'Test Kunde',contactEmail:'test@example.invalid',contactPhone:'00000000'},customer);

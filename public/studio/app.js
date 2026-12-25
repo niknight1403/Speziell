@@ -2,7 +2,7 @@ const ERRORS = {
   INVALID_CREDENTIALS: 'E-Mail oder Passwort stimmt nicht.', UNAUTHORIZED: 'Bitte neu anmelden.',
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
-  BAD_REQUEST: 'Die Datei ist zu groß oder ungültig (höchstens 5 MB).', FILE_LIMIT: 'Du hast die Höchstzahl von 100 Dateien erreicht.',
+  NICHE_REQUIRED:'Wähle einen aktiven Fachbereich.', FILE_BUSY:'Bildprüfung ausgelastet. Bitte versuche es gleich erneut.', BAD_REQUEST: 'Die Datei ist zu groß oder ungültig (höchstens 5 MB).', FILE_LIMIT: 'Du hast die Höchstzahl von 100 Dateien erreicht.',
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
   NO_CREDITS: 'Dafür reichen deine Credits nicht.', RATE_LIMITED: 'Zu viele Anfragen. Bitte warte eine Minute.',
   NOT_ALLOWED_NOW: 'Das ist gerade nicht möglich.', NOT_FOUND: 'Nicht gefunden.',
@@ -146,12 +146,19 @@ async function showSpecialist() {
     return reload('Gespeichert.');
   });
 
+  const readiness=data.readiness;
+  const readyItems=readiness.niches.map(n=>hint(n.name_de+': '+n.reference_count+' / '+n.required_references+' geprüfte Referenzen – '+(n.ready?'Bereit für passende Anfragen':!n.enabled?'Inaktiv':!n.profile_valid?'Profildaten prüfen':!n.has_tags?'Spezialgebiete ergänzen':'Foto hinzufügen')));
+  const coverNiche=select('Fachbereich',readiness.niches.filter(n=>n.enabled).map(n=>[n.niche_id,n.name_de]));
   const coverTitle = field('Titel', { minLength: 3, maxLength: 120 });
   const coverFile = field('Foto', { type: 'file', accept: 'image/*' });
-  const coverForm = form([coverTitle, coverFile], 'Foto setzen', async () => {
-    await api('PUT', '/studio/portfolio', { title: coverTitle.input.value, fileKey: await upload(coverFile.input) });
-    return reload('Vorstellungsfoto gespeichert.');
+  const coverForm = form([coverNiche,coverTitle, coverFile], 'Foto setzen', async () => {
+    if(!coverNiche.input.value)throw new Error('Zuerst einen aktiven Fachbereich in der App wählen.');
+    if(!coverFile.input.files[0]?.type.startsWith('image/'))throw new Error('Bitte ein echtes Bild auswählen.');
+    const result=await api('PUT', '/studio/portfolio', { nicheId:coverNiche.input.value,title: coverTitle.input.value, fileKey: await upload(coverFile.input) });
+    return reload(result.added?'Vorstellungsfoto gespeichert.':'Dieses Foto ist bereits vorhanden und zählt nur einmal.');
   });
+  coverForm.id='reference-form';
+  coverForm.querySelector('button').disabled=!coverNiche.input.value;
 
   const projects = data.projects.map((p) => el('div', { className: 'item' },
     el('h3', { textContent: p.title }),
@@ -203,7 +210,7 @@ async function showSpecialist() {
 
   show(
     section(data.profile.company_name, hint(`Credits: ${data.credits}`), profileForm),
-    section('Vorstellungsfoto', hint('Dieses Foto ist sofort öffentlich abrufbar.'), coverForm),
+    section('Vorstellungsfoto und Referenzen', hint('Nur eigene, technisch geprüfte Fotos verwenden. Ein Foto ist im internen Test privat; öffentlich erst bei rechtlicher und öffentlicher Freigabe. Alte Platzhalter zählen nicht.'),...readyItems,coverForm),
     section('Projekte', ...listOr(projects, 'Noch keine Projekte.')),
     section('Neues Projekt', projectForm),
     section('Nachweise', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },

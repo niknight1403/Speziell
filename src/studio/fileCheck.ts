@@ -1,3 +1,4 @@
+import { decode, encode } from 'jpeg-js';
 /**
  * Entfernt EXIF/GPS, XMP und Kommentare und verwirft alles nach dem Bildende.
  * Liefert null, wenn die Datei kein vollständiges JPEG ist.
@@ -39,8 +40,19 @@ export function cleanJpeg(input: Buffer): Buffer | null {
 
 /** Entscheidet nach dem Inhalt, nicht nach Dateiname oder angegebenem Typ. */
 export function checkFile(input: Buffer): { mime: 'image/jpeg' | 'application/pdf'; ext: 'jpg' | 'pdf'; data: Buffer } | null {
+  if(input.length<1||input.length>5*1024*1024)return null;
   const jpeg = cleanJpeg(input);
-  if (jpeg) return { mime: 'image/jpeg', ext: 'jpg', data: jpeg };
+  if (jpeg) {
+    try {
+      // Decode real pixels (not markers), bound resource use, and re-encode
+      // only pixels so no original EXIF, XMP, ICC, comments or trailer survive.
+      const pixels=decode(jpeg,{tolerantDecoding:false,maxResolutionInMP:4,maxMemoryUsageInMB:64});
+      if(!pixels.width||!pixels.height||pixels.width>2000||pixels.height>2000)return null;
+      const data=Buffer.from(encode({data:pixels.data,width:pixels.width,height:pixels.height},85).data);
+      if(!data.length||data.length>5*1024*1024)return null;
+      return {mime:'image/jpeg',ext:'jpg',data};
+    } catch { return null; }
+  }
   if (input.subarray(0, 5).toString('latin1') === '%PDF-') return { mime: 'application/pdf', ext: 'pdf', data: input };
   return null;
 }
