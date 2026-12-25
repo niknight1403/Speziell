@@ -1,5 +1,8 @@
 // Real HTTP + PostgreSQL pilot acceptance, ONLY in ephemeral CI. Never against production.
 import assert from 'node:assert/strict';
+import Fastify from 'fastify';
+import {pilotRoutes} from '../dist/routes/pilot.js';
+import {createGetAuthUser} from '../dist/routes/core.js';
 import {randomUUID} from 'node:crypto';
 import {hashPassword} from '../dist/auth/auth.js';
 import {createDb} from '../dist/db/pool.js';
@@ -43,7 +46,23 @@ try {
   assert.deepEqual(imported,{added:1,duplicates:1});
   assert.deepEqual((await get()).plan.metrics,{candidates:1,optedIn:0,approved:0,feedback:0,profiles:0,inquiries:0,offers:0});
   await verifyPilotBrowser(admin,'Recherche – unkontaktiert',candidate);
-  await post('/control',{action:'start'});
+  // Temporarily exercise the real backend routes against an incomplete legal
+  // configuration in the isolated CI DB. Private preparation must still work.
+  const incomplete = () => {
+    const a=Fastify();
+    a.register(pilotRoutes,{db,getAuthUser:createGetAuthUser(db,process.env.AUTH_SECRET),legalEnv:{}});
+    return a;
+  };
+  const gateCall=(a,path,body,status=200)=>a.inject({method:body===undefined?'GET':'POST',url:route+path,headers:{authorization:'Bearer '+admin},payload:body}).then(r=>{
+    assert.equal(r.statusCode,status,route+path+' '+r.body);return r.json();
+  });
+  const first=incomplete();
+  try {
+    assert.equal((await gateCall(first,'/import',[candidate])).duplicates,1);
+    await gateCall(first,'/control',{action:'start'});
+    const denied=await gateCall(first,'/legal',{verified:true,evidence:note,confirmed:true},409);
+    assert.equal(denied.error,'PILOT_LEGAL_NOTICES_REQUIRED');
+  } finally { await first.close(); }
   const c=(await get()).candidates[0];
   const change=(action,extra={},status=200)=>post('/candidates/'+c.id,{action,evidence:note,confirmed:true,...extra},status);
   await change('approve',{},409);
@@ -51,6 +70,25 @@ try {
   await change('opt_in');
   await change('approve',{},409);
   await post('/legal',{verified:true,evidence:note,confirmed:false},400);
+  await post('/legal',{verified:true,evidence:note,confirmed:true});
+  // Simulate deployment with notices disabled after prior attestation: no
+  // historical data deletion, but a fresh verified legal revision is required.
+  const disabled=incomplete();
+  try {
+    const overview=await gateCall(disabled,'');
+    assert.equal(overview.legalAttested,true);
+    assert.equal(overview.legalNoticesConfigured,false);
+    assert.equal(overview.legalVerified,false);
+    assert.equal(overview.canApproveOutreach,false);
+    assert.equal(overview.candidates.length,1);
+    assert.equal(overview.candidates[0].status,'opted_in');
+    const denyApproval=await gateCall(disabled,'/candidates/'+c.id,{action:'approve',evidence:note,confirmed:true},409);
+    assert.equal(denyApproval.error,'PILOT_LEGAL_NOTICES_REQUIRED');
+    const denyInquiry=await gateCall(disabled,'/inquiries',{inquiryId:randomUUID(),evidence:note,confirmed:true},409);
+    assert.equal(denyInquiry.error,'PILOT_LEGAL_NOTICES_REQUIRED');
+    assert.ok(overview.audit.some(e=>e.event==='legal_notice_revision_invalidated'));
+  } finally {await disabled.close();}
+  await change('approve',{},409); // original server restored, old revision still invalidated
   await post('/legal',{verified:true,evidence:note,confirmed:true});
   await post('/control',{action:'pause'});
   await change('approve',{},409);
@@ -106,5 +144,5 @@ try {
   assert.equal((await get()).decision,'revise');
   // No outgoing actions or credit mutations by the pilot.
   assert.equal((await db.query('SELECT count(*)::int AS n FROM credit_ledger WHERE specialist_id=$1',[specialistId])).rows[0].n,0);
-  console.log('Pilot: echte HTTP/DB-Abnahme, Admin-Schutz, JSON-Deduplizierung, Gate, Pause, Profil/Anfrage/Angebot, Widerruf, Ablauf und Entscheidung erfolgreich.');
+  console.log('Pilot: echte HTTP/DB-Abnahme, Admin-Schutz, JSON-Deduplizierung, öffentlicher Rechtstext-Revisionsschutz, Gate, Pause, Profil/Anfrage/Angebot, Widerruf, Ablauf und Entscheidung erfolgreich.');
 } finally { await pool.end(); }

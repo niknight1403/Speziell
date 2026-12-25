@@ -16,7 +16,7 @@ Nur neutrale geschäftliche Recherchedaten importieren, keine privaten Angaben.
 Normalisierte Namen und URLs werden dedupliziert. Quellen werden **nicht**
 automatisch aufgerufen, es wird niemand automatisch kontaktiert.
 
-Vor Kontaktfreigaben muss ein Admin die tatsächlich geprüften Rechtstexte und
+Die öffentlichen Betreiber- und Datenschutzhinweise müssen vollständig bestätigt und konfiguriert sein (siehe [Rechtsinformationen](legal-review.md)). Die Freigabe ist an deren genaue Fassung gebunden; wenn diese geändert oder deaktiviert wird, sperrt der Backend-Abgleich künftige Freigaben und Anfragezuordnungen, ohne bestehende Kandidaten-/Anfragedaten zu löschen. Private Recherche, Import und Start bleiben verfügbar. Vor Kontaktfreigaben muss ein Admin die tatsächlich geprüften Rechtstexte und
 den Opt-in-Prozess nachvollziehbar bestätigen. Diese Bestätigung ist keine
 automatische Rechtsprüfung oder Rechtstextgenerator. Kandidaten werden erst
 nach vorliegender dokumentierter Einwilligung einzeln freigegeben; ein Freigabe-

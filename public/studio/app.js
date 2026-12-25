@@ -6,7 +6,7 @@ const ERRORS = {
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
   NO_CREDITS: 'Dafür reichen deine Credits nicht.', RATE_LIMITED: 'Zu viele Anfragen. Bitte warte eine Minute.',
   NOT_ALLOWED_NOW: 'Das ist gerade nicht möglich.', NOT_FOUND: 'Nicht gefunden.',
-  PILOT_LEGAL_REQUIRED: 'Das rechtliche Gate ist geschlossen.', PILOT_NOT_RUNNING:'Pilot läuft nicht.', PILOT_INVALID_TRANSITION:'Diese Statusänderung ist nicht zulässig.', PILOT_FINISHED:'Der Pilot ist beendet.', PILOT_NOT_FINISHED:'Der Pilot ist noch nicht beendet.', PILOT_PROFILE_UNVERIFIED:'Kein passendes oder bereits verknüpftes Profil.', PILOT_INQUIRY_UNVERIFIED:'Keine gültige, im Pilotzeitraum qualifizierte Anfrage.', PILOT_CANDIDATE_LIMIT:'Maximal 200 Kandidaten.', PILOT_INVALID_SOURCE:'Ungültige öffentliche Quellen-URL.',
+  PILOT_LEGAL_REQUIRED: 'Das rechtliche Gate ist geschlossen oder muss erneut bestätigt werden.', PILOT_LEGAL_NOTICES_REQUIRED:'Impressum und Datenschutzhinweise sind noch nicht vollständig freigegeben.', PILOT_NOT_RUNNING:'Pilot läuft nicht.', PILOT_INVALID_TRANSITION:'Diese Statusänderung ist nicht zulässig.', PILOT_FINISHED:'Der Pilot ist beendet.', PILOT_NOT_FINISHED:'Der Pilot ist noch nicht beendet.', PILOT_PROFILE_UNVERIFIED:'Kein passendes oder bereits verknüpftes Profil.', PILOT_INQUIRY_UNVERIFIED:'Keine gültige, im Pilotzeitraum qualifizierte Anfrage.', PILOT_CANDIDATE_LIMIT:'Maximal 200 Kandidaten.', PILOT_INVALID_SOURCE:'Ungültige öffentliche Quellen-URL.',
 };
 const KINDS = { MATERIAL: 'Material', TOOL: 'Werkzeug', CERTIFICATE: 'Zertifikat' };
 const main = document.getElementById('main');
@@ -243,8 +243,8 @@ async function showPilot() {
     return submit('control', { action }, 'Pilot aktualisiert.');
   }));
   const metrics = [['Recherchierte Betriebe',p.metrics.candidates,10], ['Dokumentiertes Opt-in',p.metrics.optedIn], ['Interne Kontaktfreigaben',p.metrics.approved], ['Feedbackgespräche',p.metrics.feedback,3], ['Tatsächliche Betriebsprofile',p.metrics.profiles,5], ['Qualifizierte verknüpfte Anfragen',p.metrics.inquiries,10], ['Anfragen mit nachweisbarem Angebot',p.metrics.offers,3]];
-  const legalEvidence = noteField(d.legalVerified ? 'Grund für Widerruf bzw. erneuten Nachweis' : 'Nachweis der geprüften Rechtstexte und des Opt-in-Prozesses');
-  const legalControl = d.plan.state === 'finished' ? hint('Der historische Pilot ist beendet.') : form([legalEvidence], d.legalVerified ? 'Rechtliche Freigabe widerrufen' : 'Rechtliche Prüfung bestätigen', async () => {
+  const legalEvidence = noteField(d.legalVerified ? 'Grund für Widerruf' : 'Nachweis der geprüften Rechtstexte und des Opt-in-Prozesses');
+  const legalControl = d.plan.state === 'finished' ? hint('Der historische Pilot ist beendet.') : !d.legalNoticesConfigured ? hint('Impressum und Datenschutzhinweise müssen vollständig eingerichtet und freigegeben sein. Die private Recherche bleibt verfügbar.') : form([legalEvidence], d.legalVerified ? 'Rechtliche Freigabe widerrufen' : 'Rechtliche Prüfung bestätigen', async () => {
     if (!confirm(d.legalVerified ? 'Freigabe widerrufen und bisherige Kontaktfreigaben sperren?' : 'Bestätigst du, dass Impressum, Datenschutzhinweise und der Einwilligungsprozess tatsächlich geprüft und einsatzbereit sind?')) return '';
     return submit('legal', { verified: !d.legalVerified, evidence: legalEvidence.input.value, confirmed: true }, 'Rechtliches Gate aktualisiert.');
   });
@@ -310,7 +310,7 @@ async function showPilot() {
       el('strong',{textContent:String(count)+(target?' / '+target:'')}),hint(label)))),
       hint('Recherche und interne Freigaben sind keine Anfragen, versandten Kontakte oder Umsätze. Anfragen/Angebote werden nur aus zugeordneten realen Datensätzen gezählt.')),
     section('14-Tage-Plan',...p.tasks.map(t=>el('div',{className:'item'},el('h3',{textContent:t.title}),hint('Tag '+t.from+'–'+t.to+' · '+PILOT_TASKS[t.status]+' · '+t.completed+'/'+t.target),t.reason?hint(t.reason):null))),
-    section('Rechtliches Freigabegate',el('p',{textContent:d.legalVerified?'Vom Admin bestätigt – keine automatische juristische Prüfung':'Gesperrt – keine Kontaktfreigaben oder Anfragezuordnungen'}),
+    section('Rechtliches Freigabegate',el('p',{textContent:d.legalVerified?'Vom Admin für die aktuelle Fassung bestätigt – keine automatische juristische Prüfung':d.legalAttested?'Gesperrt – bisheriger Nachweis gilt nicht für die aktuelle Fassung; neue Prüfung erforderlich':'Gesperrt – keine Kontaktfreigaben oder Anfragezuordnungen'}),
       d.legalEvidence?hint('Letzter interner Nachweis: '+d.legalEvidence):null,legalControl),
     section('Private Fachbetriebs-Pipeline',hint('Import erwartet name, city, niche (mikrozement oder sonderanfertigung), sourceUrl, evidence und status: candidate. Kein Opt-in durch Import. Duplikate werden abgefangen.'),
       p.state==='finished'?null:importForm,...listOr(entries,'Noch keine Fachbetriebe recherchiert.')),

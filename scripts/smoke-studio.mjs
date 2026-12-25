@@ -60,3 +60,23 @@ await call('DELETE', `/studio/projects/${id}`, undefined, specialist);
 assert.equal(await status(specialist), 404, 'Foto muss gelöscht sein');
 assert.equal((await raw('GET', '/studio')).status, 200);
 console.log('Studio-Durchlauf erfolgreich');
+
+// Legal entrypoints: real running server (no operator secrets or production values).
+for (const path of ['/','/anfrage','/studio']) {
+  const response=await raw('GET',path);
+  assert.equal(response.status,200);
+  const html=await response.text();
+  assert.ok(html.includes('href="/impressum"')&&html.includes('href="/datenschutz"')&&html.includes('id="legal-warning"'));
+}
+const legalStatusResponse=await raw('GET','/legal/status');
+assert.equal(legalStatusResponse.status,200);
+const legalStatus=await legalStatusResponse.json();
+assert.deepEqual(Object.keys(legalStatus).sort(),['imprintConfigured','privacyConfigured']);
+for (const [path,configured] of [['/impressum',legalStatus.imprintConfigured],['/datenschutz',legalStatus.privacyConfigured]]) {
+  const response=await raw('GET',path);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const html=await response.text();
+  assert.equal(html.includes('Noch nicht vollständig konfiguriert'),!configured);
+}
+console.log('Rechtliche Links und öffentliche Rechtshinweise im laufenden HTTP-Dienst geprüft.');

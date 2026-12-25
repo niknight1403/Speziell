@@ -6,6 +6,27 @@ jobs:
     env:
       DATABASE_URL: postgres://speziell:speziell@localhost:5432/speziell
       AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only
+      # Exclusively synthetic ephemeral-CI renderer data. Not production defaults.
+      LEGAL_OPERATOR_NAME: 'Fiktiver CI-Prüfbetrieb'
+      LEGAL_OPERATOR_STREET: 'CI-Testweg 123'
+      LEGAL_OPERATOR_POSTAL_CODE: '12345'
+      LEGAL_OPERATOR_CITY: 'CI-Testort'
+      LEGAL_OPERATOR_COUNTRY: 'Deutschland'
+      LEGAL_OPERATOR_EMAIL: 'ci-check@fixture-ci-legal.de'
+      LEGAL_IMPRINT_REVIEW_DATE: '2026-01-01'
+      LEGAL_IMPRINT_APPROVED: 'true'
+      LEGAL_PRIVACY_REVIEW_DATE: '2026-01-01'
+      LEGAL_PRIVACY_APPROVED: 'true'
+      LEGAL_PRIVACY_BASES: 'Nur synthetische CI-Renderer-Konfigurationsprobe.'
+      LEGAL_PRIVACY_HOSTING: 'Nur synthetische CI-Hosting-Konfigurationsprobe.'
+      LEGAL_PRIVACY_RECIPIENTS: 'Nur synthetische CI-Empfänger-Konfigurationsprobe.'
+      LEGAL_PRIVACY_TRANSFERS: 'Nur synthetische CI-Transfer-Konfigurationsprobe.'
+      LEGAL_PRIVACY_RETENTION: 'Nur synthetische CI-Aufbewahrungs-Konfigurationsprobe.'
+      LEGAL_PRIVACY_RIGHTS: 'Nur synthetische CI-Rechte-Konfigurationsprobe.'
+      LEGAL_PRIVACY_AUTHORITY: 'Nur synthetische CI-Aufsichts-Konfigurationsprobe.'
+      LEGAL_PRIVACY_CONSEQUENCES: 'Nur synthetische CI-Konsequenzen-Konfigurationsprobe.'
+      LEGAL_PRIVACY_AUTOMATED: 'Nur synthetische CI-Matching-Konfigurationsprobe.'
+      LEGAL_PRIVACY_PILOT: 'Nur synthetische CI-Pilot-Konfigurationsprobe.'
     services:
       postgres:
         image: postgres:16
