@@ -34,7 +34,9 @@ const match = await call('POST', `/inquiries/${inquiryId}/match`, { customerLat:
 assert.ok(match.matches.length > 0, 'keine Treffer');
 const step = (body, token) => call('POST', `/inquiries/${inquiryId}/transition`, body, token);
 await step({ targetStatus: 'QUOTED', specialistId, quotedAmountEur: 1200 }, specialist);
-await step({ targetStatus: 'BOOKED', specialistId }, customer);
+const offer=(await call('GET',`/inquiries/${inquiryId}`,undefined,customer)).matches.find(m=>m.specialistId===specialistId);
+assert.ok(offer?.quoteRevision,'must have exact quote revision');
+await step({targetStatus:'BOOKED',specialistId,quoteRevision:offer.quoteRevision,acceptedAmountEur:offer.quotedAmountEur},customer);
 await step({ targetStatus: 'COMPLETED' }, customer);
 assert.equal((await call('GET', `/inquiries/${inquiryId}`, undefined, customer)).status, 'COMPLETED');
 console.log('Durchlauf erfolgreich');

@@ -39,6 +39,7 @@ function mapWorkflowErrorToHttpStatus(code: WorkflowErrorCode): number {
       return 422;
     case 'NO_VALID_QUOTE':
     case 'NO_ACTIVE_SUBSCRIPTION':
+    case 'STALE_QUOTE':
     case 'DETAILS_REQUIRED':
     case 'INVALID_TRANSITION':
       return 409;
@@ -62,6 +63,7 @@ export const inquiriesWorkflowRoute: FastifyPluginAsync<
 
   // GET /inquiries/:inquiryId
   fastify.get('/inquiries/:inquiryId', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const user = await opts.getAuthUser(request);
     if (!user) {
       return reply.code(401).send({ error: 'UNAUTHORIZED' });

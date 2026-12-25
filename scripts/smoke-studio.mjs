@@ -37,7 +37,9 @@ await call('POST',`/inquiries/${inquiryId}/details`,{tags:['mikrozement'],region
 await call('POST', `/inquiries/${inquiryId}/match`, { customerLat: 51.06, customerLon: 6.1, limit: 50 }, customer);
 const step = (body, token) => call('POST', `/inquiries/${inquiryId}/transition`, body, token);
 await step({ targetStatus: 'QUOTED', specialistId, quotedAmountEur: 1200 }, specialist);
-await step({ targetStatus: 'BOOKED', specialistId }, customer);
+const offer=(await call('GET',`/inquiries/${inquiryId}`,undefined,customer)).matches.find(m=>m.specialistId===specialistId);
+assert.ok(offer?.quoteRevision,'must have exact quote revision');
+await step({targetStatus:'BOOKED',specialistId,quoteRevision:offer.quoteRevision,acceptedAmountEur:offer.quotedAmountEur},customer);
 await step({ targetStatus: 'COMPLETED' }, customer);
 assert.equal((await call('GET', '/studio/overview', undefined, specialist)).completedInquiries.length, 1);
 
