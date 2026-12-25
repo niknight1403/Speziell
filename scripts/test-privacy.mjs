@@ -80,7 +80,7 @@ try{
   const closedUi=await browser('http://127.0.0.1:'+app.server.address().port+'/','closed');
   assert.match(closedUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
   assert.match(closedUi,/<button type="submit">Anmelden<\/button>/);
-  assert.ok(closedUi.includes('Neue Registrierungen sind bis zur Freigabe'));
+  assert.ok(closedUi.includes('Neue Registrierungen sind bis zur vollständigen rechtlichen und öffentlichen Freigabe gesperrt.'));
   const closedLaunchUi=await browser('http://127.0.0.1:'+launchClosed.server.address().port+'/','launch-closed');
   assert.match(closedLaunchUi,/<button[^>]*disabled[^>]*>Konto anlegen<\/button>/);
   assert.match(closedLaunchUi,/<button type="submit">Anmelden<\/button>/);
