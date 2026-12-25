@@ -209,9 +209,16 @@ try{
       return {base:siblingBase,stop:()=>stopChild(child)};
     }catch(e){await stopChild(child);throw e;}
   };
-  const sessionProof=await testSessionHardening({db,base,accounts,authSecret,startSibling});
+  // Real production rate limit is per process/IP/account. Reset the isolated
+  // process boundary between independent scenarios, never its policy/window.
+  // Both stages continue using the same actual fixture DB and auth secret.
+  const runIsolatedStage=async work=>{
+    const owned=await startSibling();
+    try{return await work(owned.base);}finally{await owned.stop();}
+  };
+  const sessionProof=await runIsolatedStage(stageBase=>testSessionHardening({db,base:stageBase,accounts,authSecret,startSibling}));
   stage='S28-accessibility';
-  await testAccessibility({db,base,accounts,profile,fakeAccount});
+  await runIsolatedStage(stageBase=>testAccessibility({db,base:stageBase,accounts,profile,fakeAccount}));
   stage='S29-backup-restore';
   // Quiesce *only* the owned local source server. No source writes during archive and checks.
   await stopChild(server);server=null;

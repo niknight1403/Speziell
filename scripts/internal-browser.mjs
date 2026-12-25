@@ -22,6 +22,8 @@ export async function withInternalBrowser(base,work) {
     '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv(),detached:true});
   let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0,failLogoutOnce=false,proxyLogoutOnce=false,holdLogoutOnce=false,holdProtectedPath=null;
   const heldSessionRequests=new Map(),sessionNetworkIds=new Map(),heldSessionResponses=new Map();
+  // Only status codes and request ids, never the request body/credentials.
+  const loginRequests=[];
   child.on('error',()=>{spawnFailed=true;});
   let id=0;const pending=new Map();
   try{
@@ -47,6 +49,8 @@ export async function withInternalBrowser(base,work) {
     ws.addEventListener('message',e=>{
       const msg=JSON.parse(e.data);
       if(msg.method==='Runtime.exceptionThrown')runtimeErrors++;
+      if(msg.method==='Network.requestWillBeSent'&&msg.params.request.url===origin.origin+'/auth/login'&&msg.params.request.method==='POST')loginRequests.push({id:msg.params.requestId,status:null});
+      if(msg.method==='Network.responseReceived'){const entry=loginRequests.find(x=>x.id===msg.params.requestId);if(entry)entry.status=msg.params.response.status;}
       if(msg.method==='Network.responseReceived'&&sessionNetworkIds.has(msg.params.requestId))heldSessionResponses.set(sessionNetworkIds.get(msg.params.requestId),msg.params.response.status);
       if(msg.method==='Fetch.requestPaused'){
         const request=msg.params.request, url=request.url;
@@ -79,13 +83,20 @@ export async function withInternalBrowser(base,work) {
       await waitFor(()=>evaluate("location.origin==="+JSON.stringify(origin.origin)+" && location.pathname==="+JSON.stringify(path)),'BROWSER_NAVIGATION_FAILED');
     };
     const login=async account=>{
-      await waitFor(()=>visible('input[type=email]'),'LOGIN_FORM_MISSING');
+      await waitFor(()=>evaluate("Array.from(document.querySelectorAll('form')).some(f=>{const e=f.querySelector('input[type=email]:not(:disabled)'),p=f.querySelector('input[type=password]:not(:disabled)'),b=f.querySelector('button[type=submit]:not(:disabled)');return !!(e&&p&&b&&e.getBoundingClientRect().width>0&&p.getBoundingClientRect().width>0&&b.getBoundingClientRect().width>0)})"),'LOGIN_FORM_NOT_READY');
+      const baseline=loginRequests.length;
       // Real rendered form; no direct token injection, no public registration.
       await evaluate("(()=>{const form=Array.from(document.querySelectorAll('form')).find(f=>f.querySelector('input[type=email]:not(:disabled)')&&f.querySelector('input[type=password]:not(:disabled)'));if(!form)throw Error('login');form.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";form.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";form.querySelector('button[type=submit]').click();return true;})()");
-      try{await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');}
+      try{
+        const status=await waitFor(()=>loginRequests[baseline]?.status,'LOGIN_HTTP_RESPONSE_MISSING');
+        check(loginRequests.length===baseline+1,'LOGIN_HTTP_REQUEST_COUNT_WRONG');
+        check(status===200,'LOGIN_HTTP_STATUS_'+status);
+        await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'ACTUAL_LOGIN_FAILED');
+        check(await role()===account.role,'ACTUAL_LOGIN_ROLE_WRONG');
+      }
       catch(err){
         const flags=await evaluate("(()=>{const s=(document.getElementById('msg')||document.getElementById('message'))?.textContent||'';return {rate:s.includes('Zu viele'),credentials:s.includes('Passwort')&&s.includes('falsch'),network:s.includes('Keine Verbindung'),invalid:!!document.querySelector('[aria-invalid=true]'),disabled:!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Anmelden'&&b.disabled),token:!!(localStorage.getItem('token')||sessionStorage.getItem('studio-token'))}})()");
-        console.log('S28 fixture login diagnostic '+JSON.stringify(flags));
+        console.log('Fixture login diagnostic '+JSON.stringify({...flags,requests:loginRequests.length-baseline,httpStatus:loginRequests[baseline]?.status??null}));
         throw err;
       }
     };

@@ -5,7 +5,7 @@ import {purgeExpiredRevocations} from '../dist/auth/revocations.js';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 export async function testSessionHardening({db,base,accounts,authSecret,startSibling}){
   const customer=accounts.find(a=>a.role==='CUSTOMER'),specialist=accounts.find(a=>a.role==='SPECIALIST'),admin=accounts.find(a=>a.role==='ADMIN');
-  let sibling,phase='SERVER';
+  let sibling,limiterProbe,phase='RATE_LIMIT_CONTROL';
   async function raw(origin,method,path,token,body){
     const res=await fetch(origin+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
     return {status:res.status,json:await res.json(),cache:res.headers.get('cache-control')};
@@ -24,7 +24,17 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
   const signed=x=>signedText(JSON.stringify(x));
   const baseline=(await db.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM pilot_candidates) AS candidates")).rows[0];
   try{
-    sibling=await startSibling();
+    // Real unchanged production rate limiter, on a fresh isolated server.
+    // The scenario must not burn the login window of later browser stages.
+    limiterProbe=await startSibling();
+    const probeBody={email:customer.email,password:customer.password};
+    for(let i=0;i<10;i++)await call(limiterProbe.base,'POST','/auth/login',null,probeBody);
+    const denied=await call(limiterProbe.base,'POST','/auth/login',null,probeBody,429);
+    check(denied.error==='RATE_LIMITED','S27_RATE_LIMIT_RESPONSE_WRONG');
+    check(typeof await login(limiterProbe.base,specialist)==='string','S27_RATE_LIMIT_ACCOUNT_ISOLATION_WRONG');
+    await limiterProbe.stop();limiterProbe=null;
+    console.log('PASS S27 actual fresh-process auth limiter: 10 successful same-account logins, 11th denied HTTP 429, other account still logs in. Production guard unchanged.');
+    phase='SERVER';sibling=await startSibling();
     const [first,second,other,operator]=await Promise.all([login(base,customer),login(base,customer),login(sibling.base,specialist),login(sibling.base,admin)]);
     check(first!==second,'S27_SAME_USER_IDENTICAL_SESSIONS');
     for(const origin of [base,sibling.base]){
@@ -159,5 +169,5 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     // Runtime-only synthetic proof handed to the immediately following isolated backup drill.
     return {revokedToken:first,validToken:second};
   }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S27_'+phase+'_'+code);}
-  finally{if(sibling)await sibling.stop();}
+  finally{try{if(limiterProbe)await limiterProbe.stop();}finally{if(sibling)await sibling.stop();}}
 }

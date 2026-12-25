@@ -92,3 +92,7 @@ Datenbank erneut laufen und keine beliebigen Schemas entfernen.
 
 ## S29 zusätzlicher Restore-Drill
 Der vollständige interne Test verwendet jetzt die Docker-Hülle und zwei getrennte frische PostgreSQL-Datenbanken. Der direkte Node-Test erwartet zusätzlich die von der Hülle erzeugten lokalen Ziel- und Container-Identitäten; ohne diese bricht er vor Quellwrites ab. Siehe [Backup-/Restore-Nachweis](backup-restore-drill.md). Es wird kein Archiv veröffentlicht.
+
+### Authentische Login-Grenzen im isolierten Test
+
+Die Produktionsgrenze (10 Anmeldungen pro 60 Sekunden je IP/E-Mail) bleibt unverändert. S27 prüft auf einem eigenen frischen Loopback-Prozess zehn erfolgreiche Anmeldungen, die elfte mit HTTP 429 und die weiterhin mögliche Anmeldung eines anderen synthetischen Kontos. S27 und S28 laufen anschließend jeweils in ihrem eigenen entsprechend gestarteten und wieder gestoppten Prozess, mit derselben markierten Testdatenbank und demselben Test-Signaturschlüssel. So verbrauchen vorausgehende, unabhängige Testfälle nicht versehentlich das Anmeldebudget. Die Browser-Anmeldung prüft genau einen echten POST an `/auth/login`, HTTP 200, die sichtbare Abmeldefunktion und die echte serverseitige Rolle; bei Fehlern werden lediglich Status und DOM-Flags ohne Zugangsdaten ausgegeben. Kein Warten auf ein zufälliges Rate-Limit-Zeitfenster, kein Retry und kein Produktions-Override.
