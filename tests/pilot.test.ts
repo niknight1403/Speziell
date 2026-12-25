@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import {canonicalJson,pilotEvidencePayload,type EvidencePilot} from '../src/pilot/evidence.js';
 import { candidateKeys, elapsedDay, pilotPlan, withinPilotRadius, type PilotMetrics } from '../src/pilot/plan.js';
 
 const zero: PilotMetrics = { candidates:0,optedIn:0,approved:0,feedback:0,profiles:0,inquiries:0,offers:0 };
@@ -44,5 +45,28 @@ describe('Candidate import normalization',()=>{
   });
   it.each(['file:///etc/passwd','javascript:alert(1)','https://u:p@example.org/','http://127.0.0.1/','http://localhost/'])('rejects unusable sources %s',url=>{
     expect(()=>candidateKeys('Testbetrieb',url)).toThrow();
+  });
+});
+
+describe('Private evidence projection',()=>{
+  const now=new Date('2027-01-15T10:00:00Z'),start=new Date('2027-01-01T10:00:00Z');
+  const row:EvidencePilot={state:'paused',started_at:start,ends_at:now,legal_verified_at:null,legal_notice_revision:null,current_notice_revision:null,last_tick_at:start,snapshot:{},decision:null,now};
+  it('projects expiry without changing stored state and never includes arbitrary audit keys',()=>{
+    const report=pilotEvidencePayload(row,zero,[],[{event:'PRIVATE_TOKEN',count:3,latest:now}]);
+    expect(report.status).toMatchObject({stored:'paused',effective:'finished',reconciliation:'expiry_pending',day:14});
+    expect(report.audit.otherCount).toBe(3);expect(JSON.stringify(report)).not.toContain('PRIVATE_TOKEN');
+    expect(row.state).toBe('paused');
+  });
+  it('frozen historical snapshot retains actual historical count and task outcomes',()=>{
+    const metrics={...zero,candidates:11};
+    const tasks=pilotPlan(14,'finished',false,metrics);
+    const report=pilotEvidencePayload({...row,state:'finished',snapshot:{state:'finished',day:14,legal:false,metrics,tasks,private:'PRIVATE_NOTE'}},zero,[{status:'withdrawn',count:3}],[]);
+    expect(report.measurement.basis).toBe('frozen_final_snapshot');
+    expect(report.metrics.candidates).toBe(11);expect(report.tasks.find(t=>t.id==='research')?.status).toBe('complete');
+    expect(report.currentCandidateStages.withdrawn).toBe(3);expect(JSON.stringify(report)).not.toContain('PRIVATE_NOTE');
+  });
+  it('canonicalizes nested JSON independent of insertion order, not value',()=>{
+    expect(canonicalJson({z:2,a:{y:1,x:[3,2]}})).toBe(canonicalJson({a:{x:[3,2],y:1},z:2}));
+    expect(canonicalJson({z:2})).not.toBe(canonicalJson({z:3}));
   });
 });

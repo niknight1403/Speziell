@@ -1,7 +1,7 @@
 // Real browser, fresh private profile, loopback-only page network.
 // Reusable helper for subsequent internal S21–30 tests; no external credentials.
 import {spawn,execFileSync} from 'node:child_process';
-import {access,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {access,mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -96,7 +96,17 @@ export async function withInternalBrowser(base,work) {
       check(target.nodeId>0,'BROWSER_FILE_INPUT_MISSING');
       await cdp('DOM.setFileInputFiles',{nodeId:target.nodeId,files:[path]});
     };
-    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile});
+    const downloadPath=join(profile,'s26-evidence-download');
+    const prepareEvidenceDownload=async()=>{
+      await mkdir(downloadPath,{mode:0o700});
+      await cdp('Page.setDownloadBehavior',{behavior:'allow',downloadPath});
+    };
+    const readEvidenceDownload=async()=>waitFor(async()=>{
+      const raw=await readFile(join(downloadPath,'Speziell-Pilotnachweis.json'),'utf8');
+      if(!raw||raw.length>100000)return false;
+      try{JSON.parse(raw);return raw;}catch{return false;}
+    },'S26_DOWNLOAD_MISSING');
+    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;
