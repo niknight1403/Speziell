@@ -39,6 +39,7 @@ const PROFILE_OWNERS: Record<string, string> = {
 interface MockState {
   status: InquiryStatus;
   inquiryExists?: boolean;
+  detailsSaved?: boolean;
   billingMode?: 'subscription_slots' | 'hybrid_fee';
   quotedSpecialistIds?: string[];
   bookedUserId?: string;
@@ -61,7 +62,7 @@ function createStrictDb(state: MockState) {
   const respond = (sql: string, params: unknown[]): unknown[] => {
     const written = state.concurrentChange ? [] : [{ id: INQUIRY_ID }];
 
-    if (/^SELECT id, customer_id, (niche_id, )?status, billing_mode_used FROM inquiries/.test(sql)) {
+    if (/^SELECT id, customer_id, (niche_id, )?status, billing_mode_used(?:, EXISTS .*? AS details_saved)? FROM inquiries/.test(sql)) {
       if (state.inquiryExists === false) {
         return [];
       }
@@ -70,6 +71,7 @@ function createStrictDb(state: MockState) {
           id: INQUIRY_ID,
           customer_id: CUSTOMER_ID,
           niche_id: NICHE_ID,
+          details_saved: state.detailsSaved !== false,
           status: state.status,
           billing_mode_used: state.billingMode ?? 'subscription_slots',
         },
@@ -203,6 +205,13 @@ describe('Matching', () => {
     expect(writes()[0]?.params).toEqual([INQUIRY_ID, [SPECIALIST_A_ID, SPECIALIST_B_ID]]);
     expect(writes()[0]?.sql).toContain("SET status = 'MATCHED'");
     expect(writes()[0]?.sql).toContain('INSERT INTO inquiry_matches');
+  });
+
+  it('blockiert Matching ohne gespeicherte Details vor der Kandidatensuche', async () => {
+    const {service,queries,writes}=setup({status:'SUBMITTED',detailsSaved:false});
+    await expect(service.runMatching(matchInput,CUSTOMER)).rejects.toMatchObject({code:'DETAILS_REQUIRED'});
+    expect(queries).toHaveLength(1);
+    expect(writes()).toHaveLength(0);
   });
 
   it('erlaubt ADMIN das Matching für fremde Anfragen', async () => {

@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let admin,db,server,target,marker,created=false,stage='configuration',error=null;
@@ -174,6 +175,8 @@ try{
   const counters=(await db.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM inquiries) AS inquiries,(SELECT count(*)::int FROM inquiry_messages) AS messages,(SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM pilot_candidates) AS candidates,(SELECT state FROM speziell_pilot WHERE id=1) AS pilot_state,(SELECT legal_verified_at IS NULL AND legal_notice_revision IS NULL FROM speziell_pilot WHERE id=1) AS pilot_locked")).rows[0];
   check(counters.users===3&&counters.inquiries===0&&counters.messages===0&&counters.credits===0&&counters.candidates===0&&counters.pilot_state==='ready'&&counters.pilot_locked===true,'UNEXPECTED_FIXTURE_OR_PILOT_MUTATION');
   console.log('PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked; no provider/outreach or business launch.');
+  stage='S22-customer-journey';
+  await testCustomerJourney({db,base,accounts,profile,fakeAccount});
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));

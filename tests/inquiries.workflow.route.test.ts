@@ -28,6 +28,7 @@ const ADMIN: AuthUser = { userId: ADMIN_ID, role: 'ADMIN' };
 interface DbState {
   status: 'SUBMITTED' | 'MATCHED' | 'QUOTED' | 'BOOKED' | 'COMPLETED' | 'CANCELED';
   inquiryExists?: boolean;
+  detailsSaved?: boolean;
   quotedSpecialistIds?: string[];
   matchedSpecialistIds?: string[];
 }
@@ -36,7 +37,7 @@ function createStrictRouteDb(state: DbState) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
 
   const respond = (sql: string, params: unknown[]): unknown[] => {
-    if (/^SELECT id, customer_id, (niche_id, )?status, billing_mode_used FROM inquiries/.test(sql)) {
+    if (/^SELECT id, customer_id, (niche_id, )?status, billing_mode_used(?:, EXISTS .*? AS details_saved)? FROM inquiries/.test(sql)) {
       if (state.inquiryExists === false) {
         return [];
       }
@@ -45,6 +46,7 @@ function createStrictRouteDb(state: DbState) {
           id: INQUIRY_ID,
           customer_id: CUSTOMER_ID,
           niche_id: NICHE_ID,
+          details_saved: state.detailsSaved !== false,
           status: state.status,
           billing_mode_used: 'subscription_slots',
         },

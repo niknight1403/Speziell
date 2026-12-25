@@ -40,6 +40,7 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
   ) {
     fastify[method](url, async (request, reply) => {
       try {
+        reply.header('cache-control','private, no-store');
         const user = await opts.getAuthUser(request);
         if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
         if (allow && !allow(user.userId)) return reply.code(429).send({ error: 'RATE_LIMITED' });

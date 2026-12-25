@@ -23,6 +23,8 @@ const { specialistId } = await call('PUT', '/specialist/profile', {
   serviceRadiusKm: 100, nicheId: niche, methodSummary: 'Test', portfolioTitle: 'Treppe', portfolioImageKey: 'treppe.jpg',
 }, specialist);
 const { inquiryId } = await call('POST', '/inquiries', { nicheId: niche }, customer);
+await call('PUT','/showcase/profile',{tags:['mikrozement'],freeKm:20,eurPerKm:0.5},specialist);
+await call('POST',`/inquiries/${inquiryId}/details`,{tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische CI-Anfrage für Matching und Angebot. Keine echten Kontaktdaten oder Aufträge.',contactName:'Test Kunde',contactEmail:'test@example.invalid',contactPhone:'00000000'},customer);
 assert.equal((await call('GET', '/me', undefined, customer)).role, 'CUSTOMER');
 const listed = (await call('GET', '/inquiries?limit=100', undefined, customer)).items;
 assert.ok(listed.some(item => item.id === inquiryId && typeof item.niche === 'string' && item.niche.length > 0), 'Anfrage muss ihren Bereich anzeigen');

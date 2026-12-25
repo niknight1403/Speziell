@@ -26,8 +26,8 @@ const Project = z.object({
   durationDays: z.number().int().min(1).max(730), beforeKey: fileKey, afterKey: fileKey,
 }).strict().refine((p) => p.budgetMaxEur >= p.budgetMinEur);
 const Details = z.object({
-  tags: z.array(slug).min(1).max(5), region: slug, description: text(80, 3000),
-  contactName: text(2, 100), contactEmail: z.string().email().max(200), contactPhone: z.string().regex(/^\+?[0-9 ()\/-]{7,25}$/),
+  tags: z.array(slug).min(1).max(5).refine(tags=>new Set(tags).size===tags.length), region: slug, description: text(80, 3000),
+  contactName: text(2, 100), contactEmail: z.string().email().max(200), contactPhone: z.string().trim().regex(/^\+?[0-9 ()\/-]{7,25}$/).refine(phone=>phone.replace(/\D/g,'').length>=7),
 }).strict();
 
 export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (app: FastifyInstance, opts) => {
@@ -51,6 +51,7 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
   };
   const authed = (method: 'get' | 'post' | 'put', url: string, run: (user: Actor, req: Req) => Promise<unknown>) => {
     app[method](url, (request, reply) => guard(reply, async () => {
+      reply.header('cache-control','private, no-store');
       const user = await opts.getAuthUser(request);
       if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
       if (!allow(user.userId)) return reply.code(429).send({ error: 'RATE_LIMITED' });
@@ -66,6 +67,13 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
   authed('post', '/showcase/projects/:id/consent', (u, r) => service.consent(u, param(r)));
   authed('post', '/showcase/projects/:id/withdraw', (u, r) => service.withdrawConsent(u, param(r)));
   authed('post', '/showcase/projects/:id/boost', (u, r) => service.boost(u, param(r)));
+  authed('get', '/inquiries/:id/details', (u,r)=>service.getDetails(u,param(r)));
+  const ConsentParams=z.object({id,specialistId:id});
+  const ConsentBody=z.object({granted:z.boolean()}).strict();
+  authed('put','/inquiries/:id/contact-consent/:specialistId',(u,r)=>{
+    const p=parse(ConsentParams,r.params);
+    return service.setContactConsent(u,p.id,p.specialistId,parse(ConsentBody,r.body).granted);
+  });
   authed('post', '/inquiries/:id/details', (u, r) => service.saveDetails(u, param(r), parse(Details, r.body)));
   authed('post', '/admin/inquiries/:id/qualify', (u, r) => service.qualify(u, param(r)));
   authed('get', '/leads/:id', (u, r) => service.preview(u, param(r)));

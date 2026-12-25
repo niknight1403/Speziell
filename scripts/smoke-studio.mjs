@@ -35,6 +35,8 @@ const upload = async () => (await call('POST', '/media', photo, specialist)).fil
 await call('PUT', '/studio/portfolio', { title: 'Treppe', fileKey: await upload() }, specialist);
 
 const { inquiryId } = await call('POST', '/inquiries', { nicheId: niche }, customer);
+await call('PUT','/showcase/profile',{tags:['mikrozement'],freeKm:20,eurPerKm:0.5},specialist);
+await call('POST',`/inquiries/${inquiryId}/details`,{tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische CI-Anfrage für Matching und Angebot. Keine echten Kontaktdaten oder Aufträge.',contactName:'Test Kunde',contactEmail:'test@example.invalid',contactPhone:'00000000'},customer);
 await call('POST', `/inquiries/${inquiryId}/match`, { customerLat: 51.06, customerLon: 6.1, limit: 50 }, customer);
 const step = (body, token) => call('POST', `/inquiries/${inquiryId}/transition`, body, token);
 await step({ targetStatus: 'QUOTED', specialistId, quotedAmountEur: 1200 }, specialist);

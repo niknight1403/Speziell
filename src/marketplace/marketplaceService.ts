@@ -1,5 +1,5 @@
-import type { DbExecutor } from '../billing/entitlementService.js';
-import { maskContacts } from '../monetization/rules.js';
+import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
+import { maskKnownContacts } from '../monetization/rules.js';
 
 export interface Actor { userId: string; role: 'CUSTOMER' | 'SPECIALIST' | 'ADMIN' }
 export type FeatureErrorCode = 'BAD_CURSOR' | 'FORBIDDEN' | 'NOT_FOUND' | 'NOT_ALLOWED_NOW' | 'DUPLICATE_MESSAGE_ID';
@@ -11,7 +11,7 @@ export class FeatureError extends Error {
   }
 }
 
-interface Thread { inquiry_status: string; customer_id: string; owner_user_id: string; match_status: string; unlocked?: boolean }
+interface Thread { inquiry_status: string; customer_id: string; owner_user_id: string; match_status: string; unlocked?: boolean; contact_granted?: boolean; contact_name?: string; contact_email?: string; contact_phone?: string }
 interface Message { id: string; inquiry_id: string; specialist_id: string; sender_user_id: string; body: string; created_at: string }
 
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?[+-]\d{2}(:\d{2})?$/;
@@ -90,11 +90,12 @@ export class MarketplaceService {
 
   /** Sprint 14: Nachrichten je Anfrage und Betrieb. */
   async listMessages(inquiryId: string, specialistId: string, actor: Actor) {
-    const thread = await this.loadThread(inquiryId, specialistId);
+    return inTransaction(this.db, async db=>{
+    const thread = await this.loadThread(inquiryId, specialistId,db,true);
     if (actor.role !== 'ADMIN' && actor.userId !== thread.customer_id && actor.userId !== thread.owner_user_id) {
       throw new FeatureError('NOT_FOUND');
     }
-    const { rows } = await this.db.query<Message>(
+    const { rows } = await db.query<Message>(
       `SELECT id, inquiry_id, specialist_id, sender_user_id, body, created_at
        FROM inquiry_messages
        WHERE inquiry_id = $1 AND specialist_id = $2
@@ -102,12 +103,14 @@ export class MarketplaceService {
        LIMIT 200`,
       [inquiryId, specialistId],
     );
-    return { messages: rows.reverse() };
+    return { messages: rows.reverse().map(row=>({...row,body:this.sharedContact(thread)?row.body:maskKnownContacts(row.body,[thread.contact_name,thread.contact_email,thread.contact_phone])})) };
+    });
   }
 
   /** Sprint 14: clientMessageId macht Wiederholungen nach Netzfehlern gefahrlos. */
   async sendMessage(inquiryId: string, specialistId: string, actor: Actor, body: string, clientMessageId: string) {
-    const thread = await this.loadThread(inquiryId, specialistId);
+    return inTransaction(this.db, async db=>{
+    const thread = await this.loadThread(inquiryId, specialistId,db,true);
     if (actor.userId !== thread.customer_id && actor.userId !== thread.owner_user_id) {
       throw new FeatureError(actor.role === 'ADMIN' ? 'FORBIDDEN' : 'NOT_FOUND');
     }
@@ -115,8 +118,8 @@ export class MarketplaceService {
       throw new FeatureError('NOT_ALLOWED_NOW');
     }
     // Kontaktdaten erst nach Freischaltung oder Buchung dieses Betriebs.
-    const text = thread.unlocked || thread.match_status === 'ACCEPTED' ? body : maskContacts(body);
-    const { rows } = await this.db.query<Message>(
+    const text = this.sharedContact(thread) ? body : maskKnownContacts(body,[thread.contact_name,thread.contact_email,thread.contact_phone]);
+    const { rows } = await db.query<Message>(
       `INSERT INTO inquiry_messages (inquiry_id, specialist_id, sender_user_id, body, client_message_id)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (sender_user_id, client_message_id)
@@ -129,6 +132,7 @@ export class MarketplaceService {
       throw new FeatureError('DUPLICATE_MESSAGE_ID');
     }
     return message;
+    });
   }
 
   /** Sprint 15: Statusverlauf (wird per Datenbank-Trigger gefüllt). */
@@ -180,14 +184,23 @@ export class MarketplaceService {
     };
   }
 
-  private async loadThread(inquiryId: string, specialistId: string): Promise<Thread> {
-    const { rows } = await this.db.query<Thread>(
+  private sharedContact(thread: Thread): boolean {
+    return thread.contact_granted === true && thread.inquiry_status !== 'CANCELED' && thread.match_status !== 'DECLINED'
+        && (thread.unlocked === true || thread.match_status === 'ACCEPTED');
+  }
+  private async loadThread(inquiryId: string, specialistId: string, db=this.db, lock=false): Promise<Thread> {
+    // Lock then read a fresh READ COMMITTED snapshot; a waiting lock alone could retain stale consent.
+    if(lock && this.db.transaction) await db.query('SELECT id FROM inquiries WHERE id=$1 FOR SHARE',[inquiryId]);
+    const { rows } = await db.query<Thread>(
       `SELECT i.status AS inquiry_status, i.customer_id, sp.user_id AS owner_user_id, m.status AS match_status,
               EXISTS (SELECT 1 FROM lead_unlocks u WHERE u.inquiry_id = i.id AND u.specialist_id = m.specialist_id
-                      AND u.refunded_at IS NULL) AS unlocked
+                      AND u.refunded_at IS NULL) AS unlocked,
+              EXISTS(SELECT 1 FROM inquiry_contact_consents c WHERE c.inquiry_id=i.id AND c.specialist_id=m.specialist_id AND c.revoked_at IS NULL) AS contact_granted,
+              d.contact_name,d.contact_email,d.contact_phone
        FROM inquiries i
        JOIN inquiry_matches m ON m.inquiry_id = i.id AND m.specialist_id = $2
        JOIN specialist_profiles sp ON sp.id = m.specialist_id
+       LEFT JOIN inquiry_details d ON d.inquiry_id=i.id
        WHERE i.id = $1`,
       [inquiryId, specialistId],
     );
