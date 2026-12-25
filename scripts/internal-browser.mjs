@@ -20,7 +20,8 @@ export async function withInternalBrowser(base,work) {
   const profile=await mkdtemp(join(tmpdir(),'speziell-internal-browser-'));
   const child=spawn(chrome,['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
     '--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','about:blank'],{stdio:['ignore','ignore','ignore'],env:browserEnv(),detached:true});
-  let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0,failLogoutOnce=false,proxyLogoutOnce=false;
+  let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0,failLogoutOnce=false,proxyLogoutOnce=false,holdLogoutOnce=false,holdProtectedPath=null;
+  const heldSessionRequests=new Map();
   child.on('error',()=>{spawnFailed=true;});
   let id=0;const pending=new Map();
   try{
@@ -52,6 +53,8 @@ export async function withInternalBrowser(base,work) {
         try { allowed ||= new URL(url).origin===origin.origin; } catch {}
         if(!allowed)externalRequests++;
         const isLogout=request.url===origin.origin+'/auth/logout'&&request.method==='POST';
+        if(holdLogoutOnce&&isLogout){holdLogoutOnce=false;heldSessionRequests.set('logout',msg.params.requestId);return;}
+        if(holdProtectedPath&&request.url===origin.origin+holdProtectedPath&&request.method==='GET'){holdProtectedPath=null;heldSessionRequests.set('protected',msg.params.requestId);return;}
         if(proxyLogoutOnce&&isLogout){proxyLogoutOnce=false;void cdp('Fetch.fulfillRequest',{requestId:msg.params.requestId,responseCode:401,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('<html>Test gateway denial</html>').toString('base64')}).catch(()=>interceptErrors++);return;}
         const intentionalFailure=failLogoutOnce&&isLogout;
         if(intentionalFailure)failLogoutOnce=false;
@@ -115,7 +118,16 @@ export async function withInternalBrowser(base,work) {
     },'S26_DOWNLOAD_MISSING');
     const simulateLogoutNetworkFailure=()=>{failLogoutOnce=true;};
     const simulateLogoutProxyFailure=()=>{proxyLogoutOnce=true;};
-    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure});
+    const holdSessionRequests=path=>{
+      if(!['/me','/studio/me'].includes(path))throw new Error('S27_HOLD_PATH_NOT_APPROVED');
+      holdLogoutOnce=true;holdProtectedPath=path;
+    };
+    const waitHeldSessionRequest=kind=>waitFor(()=>heldSessionRequests.has(kind),'S27_HELD_REQUEST_MISSING');
+    const releaseHeldSessionRequest=async kind=>{
+      const requestId=heldSessionRequests.get(kind);check(requestId,'S27_HELD_REQUEST_MISSING');
+      heldSessionRequests.delete(kind);await cdp('Fetch.continueRequest',{requestId});
+    };
+    const result=await work({evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

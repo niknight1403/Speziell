@@ -108,6 +108,33 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
         }
       });
     }
+    // Delay real old protected request and old logout across a new user's
+    // successful login. Releasing old logout first revokes the old bearer;
+    // delayed protected request returns 401. Neither response may alter new UI/session.
+    for(const studio of [false,true]){
+      await withInternalBrowser(base,async browser=>{
+        const {go,login,evaluate,role,logout,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest}=browser;
+        await go(studio?'/studio':'/');await login(customer);
+        const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',endpoint=studio?'/studio/me':'/me',statusId=studio?'message':'msg';
+        const digest=await evaluate("(async()=>{const t="+store+".getItem("+JSON.stringify(key)+");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))).map(x=>x.toString(16).padStart(2,'0')).join('')})()");
+        holdSessionRequests(endpoint);
+        await evaluate("window.__s27oldOutcome='pending';void api('GET',"+JSON.stringify(endpoint)+").then(()=>{window.__s27oldOutcome='resolved';}).catch(e=>{window.__s27oldOutcome=e.code||'OTHER';});true");
+        await waitHeldSessionRequest('protected');
+        await evaluate("document.getElementById('logout').click()");
+        await waitHeldSessionRequest('logout');
+        check(await evaluate(store+'.getItem('+JSON.stringify(key)+')===null'),'S27_DELAYED_LOGOUT_NOT_LOCALLY_CLEARED');
+        await login(specialist);
+        check(await role()==='SPECIALIST','S27_NEW_LOGIN_BEFORE_OLD_RESPONSE_FAILED');
+        await releaseHeldSessionRequest('logout');
+        await waitFor(async()=> (await db.query('SELECT count(*)::int AS n FROM revoked_sessions WHERE token_hash=$1',[digest])).rows[0].n===1,'S27_DELAYED_OLD_REVOCATION_NOT_PERSISTED');
+        await releaseHeldSessionRequest('protected');
+        await waitFor(()=>evaluate("window.__s27oldOutcome==='STALE_SESSION'"),'S27_STALE_401_NOT_IGNORED');
+        check(await role()==='SPECIALIST','S27_OLD_RESPONSE_CLEARED_NEW_SESSION');
+        check(await evaluate("!document.getElementById("+JSON.stringify(statusId)+").dataset.logoutStatus&&!document.getElementById('logout').hidden"),'S27_OLD_RESPONSE_OVERWROTE_NEW_STATUS');
+        await logout(key);
+      });
+    }
+    console.log('PASS S27 delayed actual old logout and protected 401, both app and Studio preserve newly authenticated different account and status.');
     console.log('PASS S27 real Chromium app and Studio call backend logout, local token clears, revoked digest durable and replay denied; controlled network-failure both clients and non-app proxy 401 honestly warn local-only and clear local storage, synthetic token then revoked.');
     // Actual indexed bounded cleanup. Existing still-valid revocations must survive.
     await db.query("INSERT INTO revoked_sessions (token_hash,expires_at) SELECT replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),now()-interval '10 minutes' FROM generate_series(1,505)");
