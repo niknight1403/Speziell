@@ -123,7 +123,8 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
   await call('GET',lead+'/contact',bt,undefined,403);
   await call('POST',lead+'/unlock',bt,undefined,409);
   await call('POST',path+'/transition',bt,{targetStatus:'QUOTED',specialistId:second,quotedAmountEur:1200});
-  await call('POST',path+'/transition',ct,{targetStatus:'BOOKED',specialistId:second});
+  const offer=(await call('GET',path,ct)).matches.find(m=>m.specialistId===second);
+  await call('POST',path+'/transition',ct,{targetStatus:'BOOKED',specialistId:second,quoteRevision:offer.quoteRevision,acceptedAmountEur:offer.quotedAmountEur});
   await call('GET',lead+'/contact',bt,undefined,403);
   await consent(second,true);
   check((await call('GET',lead+'/contact',bt)).contact_email===details.contactEmail,'S22_BOOKED_EXPLICIT_GRANT_FAILED');

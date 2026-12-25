@@ -19,7 +19,8 @@ export type WorkflowErrorCode =
   | 'NO_VALID_QUOTE'
   | 'NO_ACTIVE_SUBSCRIPTION'
   | 'FORBIDDEN'
-  | 'DETAILS_REQUIRED';
+  | 'DETAILS_REQUIRED'
+  | 'STALE_QUOTE';
 
 // MATCHED -> MATCHED (erneutes Matching) und QUOTED -> QUOTED (weitere Angebote)
 // sind bewusst erlaubt. Alle anderen Wiederholungen sind gesperrt.
@@ -41,17 +42,17 @@ export const RunMatchingInputSchema = z.object({
 });
 export type RunMatchingInput = z.infer<typeof RunMatchingInputSchema>;
 
+const AmountSchema=z.number().positive().max(1_000_000)
+  .refine(v=>Math.abs(v*100-Math.round(v*100))<1e-6,'Höchstens zwei Nachkommastellen.');
 export const TransitionInquiryInputSchema = z
   .object({
     inquiryId: z.string().uuid(),
     targetStatus: z.enum(['QUOTED', 'BOOKED', 'COMPLETED', 'CANCELED']),
     specialistId: z.string().uuid().optional(),
-    quotedAmountEur: z
-      .number()
-      .positive()
-      .max(1_000_000)
-      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'Höchstens zwei Nachkommastellen.')
-      .optional(),
+    quotedAmountEur: AmountSchema.optional(),
+    quoteRevision:z.string().uuid().optional(),
+    acceptedAmountEur:AmountSchema.optional(),
+    expectedStatus:z.enum(['DRAFT','SUBMITTED','MATCHED','QUOTED','BOOKED','COMPLETED','CANCELED']).optional(),
   })
   .strict();
 export type TransitionInquiryInput = z.infer<typeof TransitionInquiryInputSchema>;
@@ -223,14 +224,15 @@ INSERT INTO inquiry_matches (
   specialist_id,
   status,
   quoted_amount_eur,
-  platform_fee_eur
+  platform_fee_eur, quote_revision
 )
-SELECT quoted.id, $2::uuid, 'QUOTED', $3::numeric, $4::numeric
+SELECT quoted.id, $2::uuid, 'QUOTED', $3::numeric, $4::numeric,gen_random_uuid()
 FROM quoted
 ON CONFLICT (inquiry_id, specialist_id) DO UPDATE SET
   status = 'QUOTED',
   quoted_amount_eur = EXCLUDED.quoted_amount_eur,
-  platform_fee_eur = EXCLUDED.platform_fee_eur
+  platform_fee_eur = EXCLUDED.platform_fee_eur,
+  quote_revision = EXCLUDED.quote_revision
 `;
 
 // Buchung, Zusage und Absagen gelingen gemeinsam oder gar nicht.
@@ -246,6 +248,7 @@ WITH booked AS (
       WHERE im.inquiry_id = $1
         AND im.specialist_id = $2
         AND im.status = 'QUOTED'
+        AND im.quote_revision=$3::uuid AND im.quoted_amount_eur=$4::numeric
     )
   RETURNING id
 ),
@@ -376,7 +379,15 @@ export class InquiryWorkflowService {
 
   async transitionStatus(raw: TransitionInquiryInput, actor: WorkflowActor) {
     const input = TransitionInquiryInputSchema.parse(raw);
-    const inquiry = await this.loadInquiry(input.inquiryId);
+    if(input.targetStatus!=='BOOKED'&&(input.quoteRevision!==undefined||input.acceptedAmountEur!==undefined))throw new WorkflowError('INVALID_TRANSITION','Angebotsbestätigung nur beim Buchen.');
+    if(input.targetStatus!=='QUOTED'&&input.quotedAmountEur!==undefined)throw new WorkflowError('INVALID_TRANSITION','Angebotspreis nur beim Angebot.');
+    if(input.targetStatus!=='CANCELED'&&input.expectedStatus!==undefined)throw new WorkflowError('INVALID_TRANSITION','Statusvorbedingung nur beim Stornieren.');
+    return inTransaction(this.db,db=>new InquiryWorkflowService(db).transitionLocked(input,actor));
+  }
+
+  private async transitionLocked(input:TransitionInquiryInput,actor:WorkflowActor) {
+    // All state changes serialize via the same inquiry row before reading the match.
+    const inquiry = await this.loadInquiry(input.inquiryId,true);
 
     switch (input.targetStatus) {
       case 'QUOTED':
@@ -392,6 +403,7 @@ export class InquiryWorkflowService {
         break;
       case 'CANCELED':
         await this.assertCanCancel(inquiry, actor);
+        if(input.expectedStatus!==undefined&&inquiry.status!==input.expectedStatus)throw new WorkflowError('INVALID_TRANSITION','Anfrage wurde geändert. Bitte neu laden.');
         this.assertTransition(inquiry.status, 'CANCELED');
         {
           const canceled = await this.db.query(CANCEL_SQL, [inquiry.id, inquiry.status]);
@@ -444,35 +456,27 @@ export class InquiryWorkflowService {
     input: TransitionInquiryInput,
     actor: WorkflowActor,
   ): Promise<void> {
-    this.assertCustomerOrAdmin(inquiry, actor, 'Nur der Auftraggeber darf buchen.');
-    if (!input.specialistId) {
-      throw new WorkflowError('MISSING_QUOTE', 'Für BOOKED wird specialistId benötigt.');
+    if(actor.role!=='CUSTOMER'||actor.userId!==inquiry.customer_id)throw new WorkflowError('FORBIDDEN','Nur der Auftraggeber selbst darf das Angebot annehmen.');
+    if (!input.specialistId || !input.quoteRevision || input.acceptedAmountEur===undefined) {
+      throw new WorkflowError('MISSING_QUOTE','Bitte Angebot mit aktueller Revision und angezeigtem Betrag neu laden.');
+    }
+    const { rows: quotes } = await this.db.query<{ specialist_id:string; status:MatchStatus;quote_revision:string|null;quoted_amount_eur:string|number|null }>(
+      `SELECT specialist_id,status,quote_revision,quoted_amount_eur FROM inquiry_matches
+       WHERE inquiry_id=$1 AND specialist_id=$2 LIMIT 1`,
+      [inquiry.id,input.specialistId]);
+    const q=quotes[0];
+    const exact=q?.quote_revision===input.quoteRevision && q.quoted_amount_eur!==null
+      && Math.round(Number(q.quoted_amount_eur)*100)===Math.round(input.acceptedAmountEur*100);
+    // Exact replay after a lost response: no further state/history/fee write.
+    if(inquiry.status==='BOOKED' && q?.status==='ACCEPTED' && exact)return;
+    if(inquiry.status==='BOOKED'||inquiry.status==='CANCELED'||inquiry.status==='COMPLETED'){
+      throw new WorkflowError('STALE_QUOTE','Anfrage oder Angebot wurde bereits geändert. Bitte neu laden.');
     }
     this.assertTransition(inquiry.status, 'BOOKED');
-
-    const { rows: quotes } = await this.db.query<{ specialist_id: string }>(
-      `
-      SELECT specialist_id
-      FROM inquiry_matches
-      WHERE inquiry_id = $1
-        AND specialist_id = $2
-        AND status = 'QUOTED'
-      LIMIT 1
-      `,
-      [inquiry.id, input.specialistId],
-    );
-    if (quotes.length === 0) {
-      throw new WorkflowError(
-        'NO_VALID_QUOTE',
-        'Betrieb kann nicht gebucht werden, weil kein gültiges Angebot (QUOTED) vorliegt.',
-      );
-    }
-
-    const booked = await this.db.query<{ id: string }>(BOOK_SPECIALIST_SQL, [
-      inquiry.id,
-      input.specialistId,
-    ]);
-    this.assertRowWritten(booked.rows.length, inquiry.id);
+    if(!q||q.status!=='QUOTED')throw new WorkflowError('NO_VALID_QUOTE','Kein aktuelles Angebot. Bitte neu laden.');
+    if(!exact)throw new WorkflowError('STALE_QUOTE','Angebot oder Preis wurde geändert. Bitte neu laden und erneut prüfen.');
+    const booked=await this.db.query<{id:string}>(BOOK_SPECIALIST_SQL,[inquiry.id,input.specialistId,input.quoteRevision,input.acceptedAmountEur]);
+    this.assertRowWritten(booked.rows.length,inquiry.id);
   }
 
   /** Auftraggeber und ADMIN sehen alle Treffer, ein Betrieb nur den eigenen. */
@@ -484,9 +488,10 @@ export class InquiryWorkflowService {
       status: MatchStatus;
       quoted_amount_eur: string | number | null;
       platform_fee_eur: string | number | null;
+      quote_revision:string|null;
     }>(
       `
-      SELECT sp.user_id, im.specialist_id, im.status, im.quoted_amount_eur, im.platform_fee_eur
+      SELECT sp.user_id, im.specialist_id, im.status, im.quoted_amount_eur, im.platform_fee_eur, im.quote_revision
       FROM inquiry_matches im
       JOIN specialist_profiles sp ON sp.id = im.specialist_id
       WHERE im.inquiry_id = $1
@@ -510,6 +515,7 @@ export class InquiryWorkflowService {
         specialistId: row.specialist_id,
         status: row.status,
         quotedAmountEur: row.quoted_amount_eur === null ? null : Number(row.quoted_amount_eur),
+        quoteRevision:row.quote_revision??null,
         ...(isAdmin || own(row.user_id)
           ? { platformFeeEur: Number(row.platform_fee_eur ?? 0) }
           : {}),
@@ -534,13 +540,13 @@ export class InquiryWorkflowService {
     }
   }
 
-  private async loadInquiry(inquiryId: string): Promise<InquiryRow> {
+  private async loadInquiry(inquiryId: string,lock=false): Promise<InquiryRow> {
     const { rows } = await this.db.query<InquiryRow>(
       `
       SELECT id, customer_id, status, billing_mode_used
       FROM inquiries
       WHERE id = $1
-      LIMIT 1
+      LIMIT 1 ${lock?'FOR UPDATE':''}
       `,
       [inquiryId],
     );

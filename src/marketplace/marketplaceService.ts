@@ -60,7 +60,7 @@ export class MarketplaceService {
   async compareQuotes(inquiryId: string, actor: Actor) {
     await this.requireCustomerOrAdmin(inquiryId, actor);
     const { rows } = await this.db.query(
-      `SELECT m.specialist_id, sp.company_name, sp.city, m.quoted_amount_eur, m.status
+      `SELECT m.specialist_id, sp.company_name, sp.city, m.quoted_amount_eur, m.status,m.quote_revision
        FROM inquiry_matches m JOIN specialist_profiles sp ON sp.id = m.specialist_id
        WHERE m.inquiry_id = $1 AND m.quoted_amount_eur IS NOT NULL AND m.status IN ('QUOTED', 'ACCEPTED')
        ORDER BY m.quoted_amount_eur ASC, sp.company_name ASC`,
@@ -72,9 +72,11 @@ export class MarketplaceService {
   /** Sprint 13: Betrieb lehnt ab. Gegen eine parallele Buchung sichert zusätzlich der Trigger der Migration. */
   async declineMatch(inquiryId: string, specialistId: string, actor: Actor) {
     if (actor.role === 'CUSTOMER') throw new FeatureError('FORBIDDEN');
-    const thread = await this.loadThread(inquiryId, specialistId);
+    return inTransaction(this.db,async db=>{
+    if(this.db.transaction)await db.query('SELECT id FROM inquiries WHERE id=$1 FOR UPDATE',[inquiryId]);
+    const thread = await this.loadThread(inquiryId, specialistId,db);
     if (actor.role !== 'ADMIN' && thread.owner_user_id !== actor.userId) throw new FeatureError('NOT_FOUND');
-    const { rows } = await this.db.query(
+    const { rows } = await db.query(
       `WITH open_inquiry AS (
          SELECT id FROM inquiries WHERE id = $1 AND status IN ('MATCHED', 'QUOTED') FOR UPDATE
        )
@@ -86,6 +88,7 @@ export class MarketplaceService {
     );
     if (rows.length === 0) throw new FeatureError('NOT_ALLOWED_NOW');
     return { inquiryId, specialistId, status: 'DECLINED' as const };
+    });
   }
 
   /** Sprint 14: Nachrichten je Anfrage und Betrieb. */
@@ -177,7 +180,7 @@ export class MarketplaceService {
       inquiries: await read(`SELECT id, niche_id, status, billing_mode_used, updated_at FROM inquiries WHERE customer_id = $1`),
       businesses: await read(`SELECT id, company_name, postal_code, city FROM specialist_profiles WHERE user_id = $1`),
       matches: await read(
-        `SELECT m.inquiry_id, m.specialist_id, m.status, m.quoted_amount_eur
+        `SELECT m.inquiry_id, m.specialist_id, m.status, m.quoted_amount_eur,m.quote_revision
          FROM inquiry_matches m JOIN specialist_profiles sp ON sp.id = m.specialist_id WHERE sp.user_id = $1`,
       ),
       sentMessages: await read(`SELECT inquiry_id, specialist_id, body, created_at FROM inquiry_messages WHERE sender_user_id = $1`),

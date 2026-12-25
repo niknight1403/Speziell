@@ -8,6 +8,7 @@ const ERRORS = {
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_CREDENTIALS: 'E-Mail oder Passwort ist falsch.',
   EMAIL_TAKEN: 'Diese E-Mail ist bereits registriert.', LEGAL_NOTICES_REQUIRED:'Neue Registrierungen sind bis zur vollständigen Freigabe der Rechtshinweise gesperrt.', PUBLIC_SIGNUP_CLOSED:'Neue Registrierungen sind noch nicht öffentlich freigegeben.', RATE_LIMITED: 'Zu viele Versuche. Bitte kurz warten.',
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
+  STALE_QUOTE:'Dieses Angebot wurde geändert. Bitte prüfe die aktuelle Fassung.', NO_VALID_QUOTE:'Dieses Angebot ist nicht mehr verfügbar.', MISSING_QUOTE:'Bitte lade das Angebot neu und prüfe den aktuellen Betrag.',
   DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
 };
@@ -22,7 +23,7 @@ async function api(method, path, body) {
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && token) { signOut(); }
-  if (!res.ok) throw new Error(ERRORS[json.error] || 'Fehler: ' + (json.error || res.status));
+  if (!res.ok) {const err=new Error(ERRORS[json.error] || 'Fehler: ' + (json.error || res.status));err.code=json.error;err.status=res.status;throw err;}
   return json;
 }
 
@@ -274,14 +275,24 @@ const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
 async function showInquiry(id, me) {
   const inquiry = await api('GET', '/inquiries/' + id);
   const open = ['SUBMITTED', 'MATCHED', 'QUOTED'].includes(inquiry.status);
-  const move = async (body) => { await api('POST', '/inquiries/' + id + '/transition', body); await showInquiry(id, me); };
+  const move = async body => {
+    try{await api('POST','/inquiries/'+id+'/transition',body);}
+    catch(err){
+      if(body.targetStatus==='BOOKED'&&[409,422].includes(err.status)){
+        await showInquiry(id,me);msg.textContent='Angebot geändert oder nicht mehr verfügbar. Bitte prüfe den aktuellen Stand. Diese Bestätigung wurde nicht übernommen.';return;
+      }
+      if(body.targetStatus==='CANCELED'&&err.status===409){await showInquiry(id,me);msg.textContent='Anfrage wurde zwischenzeitlich geändert. Bitte erneut prüfen.';return;}
+      throw err;
+    }
+    await showInquiry(id,me);
+  };
   const names = {};
   if (me.role !== 'SPECIALIST') {
     for (const q of (await api('GET', '/inquiries/' + id + '/quotes')).quotes) names[q.specialist_id] = q.company_name + ', ' + q.city;
   }
   const head = box('Anfrage ' + id.slice(0, 8), el('p', { textContent: 'Status: ' + STATUS[inquiry.status] }), button('Zurück', showHome));
   if (me.role === 'CUSTOMER' && inquiry.status === 'BOOKED') head.append(button('Als erledigt markieren', () => move({ targetStatus: 'COMPLETED' })));
-  if (me.role === 'CUSTOMER' && (open || inquiry.status === 'BOOKED')) head.append(button('Stornieren', () => move({ targetStatus: 'CANCELED' })));
+  if (me.role === 'CUSTOMER' && (open || inquiry.status === 'BOOKED')) head.append(button('Stornieren', () => move({ targetStatus: 'CANCELED',expectedStatus:inquiry.status })));
   if (me.role === 'ADMIN' && open) {
     head.append(button('Als echte Anfrage bestätigen', async () => {
       await api('POST', '/admin/inquiries/' + id + '/qualify'); msg.textContent = 'Bestätigt.';
@@ -331,8 +342,9 @@ async function showInquiry(id, me) {
   }
   for (const m of inquiry.matches) {
     const recipient=intake?.recipients.find(r=>r.specialistId===m.specialistId);
+    const offerAmount=m.quotedAmountEur===null?'':new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(m.quotedAmountEur);
     const card = box(recipient?recipient.companyName+', '+recipient.city:names[m.specialistId] || 'Betrieb ' + m.specialistId.slice(0, 8), el('p', {
-      textContent: STATUS[m.status] + (m.quotedAmountEur === null ? '' : ' · ' + m.quotedAmountEur + ' €') }));
+      textContent: STATUS[m.status] + (m.quotedAmountEur === null ? '' : ' · ' + offerAmount) }));
     if(recipient && intake.details && recipient.status!=='DECLINED' && inquiry.status!=='CANCELED'){
       const consentStatus=el('p',{className:'contact-permission',textContent:recipient.granted?'Kontaktfreigabe erteilt.':'Keine Kontaktfreigabe.'});
       const setConsent=async granted=>{
@@ -343,7 +355,11 @@ async function showInquiry(id, me) {
       card.append(consentStatus,el('p',{textContent:'Name, E-Mail und Telefon nur für diesen Betrieb und diese Anfrage, sichtbar nach Freischaltung oder Buchung. Keine Freigabe durch Matching oder Angebotsannahme. Widerruf sperrt neue Abrufe, bereits erhaltene Daten können nicht zurückgerufen werden.'}),button(recipient.granted?'Kontaktfreigabe widerrufen':'Kontakt für diesen Betrieb freigeben',()=>setConsent(!recipient.granted)));
     }
     if (me.role === 'CUSTOMER' && open && m.status === 'QUOTED') {
-      card.append(button('Angebot annehmen', () => move({ targetStatus: 'BOOKED', specialistId: m.specialistId })));
+      if(m.quoteRevision && m.quotedAmountEur!==null){
+        const accept=button('Angebot über '+offerAmount+' annehmen',()=>move({targetStatus:'BOOKED',specialistId:m.specialistId,quoteRevision:m.quoteRevision,acceptedAmountEur:m.quotedAmountEur}));
+        accept.dataset.action='accept-quote';accept.dataset.specialistId=m.specialistId;
+        card.append(el('p',{textContent:'Du bestätigst genau diesen angezeigten Betrag. Es wird keine Zahlung ausgelöst.'}),accept);
+      }else card.append(el('p',{textContent:'Dieses ältere Angebot benötigt eine neue Fassung vom Betrieb.'}),button('Anfrage neu laden',()=>showInquiry(id,me)));
     }
     if (me.role === 'SPECIALIST' && open && m.status !== 'DECLINED') {
       card.append(form([['amount', 'Dein Angebot in €', 'number']], 'Angebot senden',

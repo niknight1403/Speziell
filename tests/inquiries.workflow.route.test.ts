@@ -10,6 +10,7 @@ import { speziellRoutes } from '../src/routes/speziell.js';
 const INQUIRY_ID = '55555555-5555-4555-8555-555555555501';
 const NICHE_ID = '33333333-3333-4333-8333-333333333301';
 const INVALID_UUID = 'nicht-eine-uuid-123';
+const QUOTE_REV='77777777-7777-4777-8777-777777777701';
 const CUSTOMER_ID = '11111111-1111-4111-8111-111111111199';
 const OTHER_CUSTOMER_ID = '11111111-1111-4111-8111-111111111188';
 const SPECIALIST_USER_ID = '11111111-1111-4111-8111-111111111101';
@@ -52,9 +53,9 @@ function createStrictRouteDb(state: DbState) {
         },
       ];
     }
-    if (sql.startsWith('SELECT specialist_id FROM inquiry_matches')) {
+    if (sql.startsWith('SELECT specialist_id,status,quote_revision,quoted_amount_eur FROM inquiry_matches')) {
       const id = String(params[1]);
-      return state.quotedSpecialistIds?.includes(id) ? [{ specialist_id: id }] : [];
+      return state.quotedSpecialistIds?.includes(id) ? [{ specialist_id:id,status:'QUOTED',quote_revision:QUOTE_REV,quoted_amount_eur:1200 }] : [];
     }
     if (sql.startsWith('SELECT sp.user_id, im.specialist_id')) {
       return [];
@@ -270,7 +271,7 @@ describe('inquiriesWorkflowRoute (fastify.inject)', () => {
       );
       const res = await post('transition', {
         targetStatus: 'BOOKED',
-        specialistId: SPECIALIST_B_ID,
+        specialistId: SPECIALIST_B_ID,quoteRevision:QUOTE_REV,acceptedAmountEur:1200,
       });
 
       expect(res.statusCode).toBe(409);

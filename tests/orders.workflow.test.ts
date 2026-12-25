@@ -9,6 +9,7 @@ import {
 
 const INQUIRY_ID = '55555555-5555-4555-8555-555555555501';
 const NICHE_ID = '33333333-3333-4333-8333-333333333301';
+const QUOTE_REV='77777777-7777-4777-8777-777777777701';
 const CUSTOMER_ID = '11111111-1111-4111-8111-111111111199';
 const SPECIALIST_A_ID = '22222222-2222-4222-8222-222222222201';
 const SPECIALIST_B_ID = '22222222-2222-4222-8222-222222222202';
@@ -42,6 +43,9 @@ interface MockState {
   detailsSaved?: boolean;
   billingMode?: 'subscription_slots' | 'hybrid_fee';
   quotedSpecialistIds?: string[];
+  acceptedSpecialistId?:string;
+  quoteRevision?:string;
+  quoteAmount?:number;
   bookedUserId?: string;
   matchedSpecialistIds?: string[];
   declinedMatchSpecialistIds?: string[];
@@ -100,9 +104,9 @@ function createStrictDb(state: MockState) {
       }
       return state.noSubscription ? [] : [{ fee_percent_default: '5.00' }];
     }
-    if (sql.startsWith('SELECT specialist_id FROM inquiry_matches')) {
+    if (sql.startsWith('SELECT specialist_id,status,quote_revision,quoted_amount_eur FROM inquiry_matches')) {
       const id = String(params[1]);
-      return state.quotedSpecialistIds?.includes(id) ? [{ specialist_id: id }] : [];
+      return state.quotedSpecialistIds?.includes(id)||state.acceptedSpecialistId===id ? [{ specialist_id:id,status:state.acceptedSpecialistId===id?'ACCEPTED':'QUOTED',quote_revision:state.quoteRevision??QUOTE_REV,quoted_amount_eur:state.quoteAmount??1200 }] : [];
     }
     if (sql.startsWith('SELECT im.specialist_id FROM inquiry_matches im')) {
       return state.bookedUserId === params[1] ? [{ specialist_id: SPECIALIST_A_ID }] : [];
@@ -146,6 +150,7 @@ const bookInput = (specialistId: string) => ({
   inquiryId: INQUIRY_ID,
   targetStatus: 'BOOKED' as const,
   specialistId,
+  quoteRevision:QUOTE_REV,acceptedAmountEur:1200,
 });
 
 const completeInput = { inquiryId: INQUIRY_ID, targetStatus: 'COMPLETED' as const };
@@ -296,7 +301,7 @@ describe('Buchung (BOOKED)', () => {
     });
     expect(writes()).toHaveLength(1);
     const { sql, params } = writes()[0]!;
-    expect(params).toEqual([INQUIRY_ID, SPECIALIST_A_ID]);
+    expect(params).toEqual([INQUIRY_ID, SPECIALIST_A_ID,QUOTE_REV,1200]);expect(sql).toContain('im.quote_revision=$3::uuid');
     expect(sql).toContain("UPDATE inquiries SET status = 'BOOKED'");
     expect(sql).toMatch(/SET status = 'ACCEPTED' FROM booked WHERE [^)]*specialist_id = \$2/);
     expect(sql).toMatch(/SET status = 'DECLINED' FROM booked WHERE [^)]*specialist_id <> \$2/);
@@ -324,6 +329,21 @@ describe('Buchung (BOOKED)', () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it('verweigert ADMIN eine fremde Angebotsannahme',async()=>{
+    const {service,writes}=setup({status:'QUOTED',quotedSpecialistIds:[SPECIALIST_A_ID]});
+    await expect(service.transitionStatus(bookInput(SPECIALIST_A_ID),ADMIN)).rejects.toMatchObject({code:'FORBIDDEN'});
+    expect(writes()).toHaveLength(0);
+  });
+  it.each([{quoteRevision:'77777777-7777-4777-8777-777777777702'},{acceptedAmountEur:1199.99}])('verweigert abweichende Revision oder Preis: %j',async changes=>{
+    const {service,writes}=setup({status:'QUOTED',quotedSpecialistIds:[SPECIALIST_A_ID]});
+    await expect(service.transitionStatus({...bookInput(SPECIALIST_A_ID),...changes},CUSTOMER)).rejects.toMatchObject({code:'STALE_QUOTE'});
+    expect(writes()).toHaveLength(0);
+  });
+  it('exakter Wiederholungsversuch nach BOOKED ist schreibfrei',async()=>{
+    const {service,writes}=setup({status:'BOOKED',acceptedSpecialistId:SPECIALIST_A_ID});
+    expect(await service.transitionStatus(bookInput(SPECIALIST_A_ID),CUSTOMER)).toMatchObject({status:'BOOKED'});
+    expect(writes()).toHaveLength(0);
+  });
   it('meldet einen Konflikt, wenn die Anfrage parallel geändert wurde', async () => {
     const { service } = setup({
       status: 'QUOTED',
@@ -447,7 +467,7 @@ describe('Lesen (getInquiry)', () => {
       user_id: SPECIALIST_A.userId,
       specialist_id: SPECIALIST_A_ID,
       status: 'QUOTED',
-      quoted_amount_eur: '1200.00',
+      quoted_amount_eur: '1200.00',quote_revision:QUOTE_REV,
       platform_fee_eur: '60.00',
     },
     {
@@ -463,8 +483,8 @@ describe('Lesen (getInquiry)', () => {
     const { service } = setup({ status: 'QUOTED', matchRows });
     const result = await service.getInquiry(INQUIRY_ID, CUSTOMER);
     expect(result.matches).toEqual([
-      { specialistId: SPECIALIST_A_ID, status: 'QUOTED', quotedAmountEur: 1200 },
-      { specialistId: SPECIALIST_B_ID, status: 'PENDING', quotedAmountEur: null },
+      { specialistId: SPECIALIST_A_ID, status: 'QUOTED', quotedAmountEur: 1200,quoteRevision:QUOTE_REV },
+      { specialistId: SPECIALIST_B_ID, status: 'PENDING', quotedAmountEur: null,quoteRevision:null },
     ]);
   });
 
@@ -475,7 +495,7 @@ describe('Lesen (getInquiry)', () => {
       {
         specialistId: SPECIALIST_A_ID,
         status: 'QUOTED',
-        quotedAmountEur: 1200,
+        quotedAmountEur: 1200,quoteRevision:QUOTE_REV,
         platformFeeEur: 60,
       },
     ]);
