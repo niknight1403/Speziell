@@ -1,0 +1,89 @@
+name: Speziell Android Beta
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android-preview.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: speziell-android-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: { distribution: temurin, java-version: '21' }
+      - name: Install Android SDK and emulator image
+        run: |
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64' 'emulator' 'platform-tools'
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Build and verify signed beta APK
+        run: bash android/build-preview.sh android-out
+      - name: Prepare KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Real Android guest test
+        run: |
+          echo no | avdmanager create avd --force -n SpeziellTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6'
+          emulator -avd SpeziellTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > android-out/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          bash android/emulator-smoke.sh android-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Speziell-Android-Beta
+          path: |
+            android-out/Speziell-0.1.0-beta.1.apk
+            android-out/SHA256SUMS
+            android-out/SOURCE_REVISION
+            android-out/package.txt
+            android-out/signature.txt
+            android-out/*.xml
+            android-out/*.png
+            android-out/launch.txt
+            android-out/offline.txt
+            android-out/offline-launch.txt
+            android-out/crash.txt
+            android-out/install.txt
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    # Only the owner's explicitly requested beta release from main. PR runs cannot publish.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify matching backend CI and publish immutable beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag='v0.1.0-android-beta.1'
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; never replace it.'
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[0].conclusion // "pending"')
+            if [ "$result" = success ]; then break; fi
+            if [ "$result" != pending ] && [ -n "$result" ]; then exit 1; fi
+            sleep 10
+          done
+          [ "$result" = success ]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          [ "$latest" = "$GITHUB_SHA" ]
+          mkdir evidence
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n Speziell-Android-Beta -D evidence
+          [ "$(cat evidence/SOURCE_REVISION)" = "$GITHUB_SHA" ]
+          (cd evidence && sha256sum -c SHA256SUMS)
+          test -s evidence/app-live.xml && test -s evidence/studio-live.xml && test -s evidence/offline-ui.xml
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Speziell Android 0.1.0 Beta 1' --notes 'Erste separate Android-Beta (native WebView-Hülle der live bereitgestellten Speziell-Web-App). Verifizierte Preview-Signatur, kein Play-/Produktiv-Signaturschlüssel. Android 8+; Internet für Inhalte erforderlich. CI: Backend/DB und echter Android-Emulator inkl. App, Studio und Offline-Hinweis. Das Beta-Paket kann wegen einer neuen Preview-Signatur später eine Neuinstallation benötigen; keine Produktion-Updategarantie.' evidence/Speziell-0.1.0-beta.1.apk evidence/SHA256SUMS evidence/SOURCE_REVISION evidence/signature.txt

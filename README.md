@@ -48,3 +48,19 @@ verwenden. Migrationen laufen serialisiert; `/health/ready` prüft die Datenbank
 Für einen verifizierten Reverse Proxy können dessen tatsächliche Adressen als
 `TRUST_PROXY_CIDRS` gesetzt werden. Standardmäßig werden Forwarded-Header nicht
 als Client-IP vertraut. Keine Wildcard oder pauschale Proxy-Freigabe verwenden.
+
+## Android 0.1.0 Beta 1
+
+Die Android-Beta ist eine kleine native WebView-Hülle für die bereitgestellte
+Speziell-Web-App mit Anfragen- und Studio-Navigation, sicherem HTTPS-Origin,
+opt-in Standort, Systemdateiauswahl und Offline-Hinweis. Internet ist für
+Anmeldung, Daten und Anfragen erforderlich. Kein eingebetteter API-Schlüssel,
+kein alternatives Backend und kein behaupteter Offline-Marktplatz.
+
+`android/build-preview.sh` benötigt JDK 21 und Android SDK 36.0.0; es prüft die
+Origin-Regeln und erzeugt eine getrennte, nicht debuggable Preview-APK mit einer
+lokal erzeugten Beta-Signatur. Diese ist **keine dauerhafte Produktions- oder
+Play-Signatur**. Jede neue Build-Signatur kann eine Neuinstallation der Beta
+notwendig machen; eine spätere Produktions-App benötigt einen eigenen sicher
+verwalteten Signaturschlüssel. CI installiert genau die gebaute APK im Android-
+Emulator und prüft öffentlich erreichbare Loginseiten und Offline-Hinweis.
