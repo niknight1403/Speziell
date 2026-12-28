@@ -65,7 +65,7 @@ export async function testCraftGallery({db,base,accounts}){
       // Actual disconnected transfer fails, then retry retains the same draft.
       await b.offline(true);await b.evaluate("document.querySelector('#craft-submit button[type=submit]').click()");
       await waitFor(()=>phase('error'),'S33_OFFLINE_ERROR_MISSING');
-      check(await draftPreserved()&&await b.evaluate("document.querySelector('#craft-submit input[type=file]').files.length===1"),'S33_OFFLINE_LOST_DRAFT');
+      check(await draftPreserved()&&await b.evaluate("document.querySelector('#craft-submit input[type=file]').files.length===1&&!document.querySelector('.craft-draft-preview video')"),'S33_OFFLINE_LOST_DRAFT_OR_DECODER_NOT_RELEASED');
       await b.offline(false);await b.evaluate("document.querySelector('#craft-submit button[type=submit]').click()");
       await waitFor(()=>b.evaluate("document.getElementById('message').textContent.includes('Meisterstück eingereicht')"),'S31_VIDEO_UPLOAD_UI_FAILED',30000);
       await b.logout('studio-token');

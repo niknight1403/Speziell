@@ -89,13 +89,45 @@ jobs:
           bash android/emulator-smoke.sh android-out/cycle2 "$apk"
           (cd android-out && sha256sum -c SHA256SUMS)
           echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
-          # Separate, disposable package with exact localhost origin, actual
-          # picker and WebView; never add this APK to encrypted delivery.
+      - name: Real isolated Android media picker and playback (fresh guest)
+        run: |
+          set -euo pipefail
+          # Run a NEW emulator process and AVD, without the prior guest's
+          # renderer/codec state. Use an alternate software ANGLE backend if
+          # the installed emulator advertises it. Never alter product APK.
+          sdk="$ANDROID_HOME"; emu="$sdk/emulator/emulator"
+          for i in $(seq 1 20); do
+            if ! adb devices | grep -Eq '^emulator-[0-9]+'; then break; fi
+            sleep 1
+          done
+          ! adb devices | grep -Eq '^emulator-[0-9]+'
+          export ANDROID_USER_HOME="$RUNNER_TEMP/speziell-media-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --force -n SpeziellMediaTest -k 'system-images;android-35;google_apis;x86_64' --device 'pixel_6' --path "$ANDROID_AVD_HOME/SpeziellMediaTest.avd"
+          "$emu" -help-gpu > android-out/media-gpu-help.txt 2>&1 || true
+          gpu=swiftshader
+          if grep -Eq '(^|[[:space:]])swangle([[:space:]]|:|$)' android-out/media-gpu-help.txt; then gpu=swangle; fi
+          printf '%s\n' "$gpu" > android-out/media-gpu-mode.txt
           export SPEZIELL_INTERNAL_TEST=1
           bash android/build-media-fixture.sh
           fixture="$RUNNER_TEMP/speziell-media-fixture.apk"
           fixtureLog="$RUNNER_TEMP/speziell-media-fixture.log"
-          trap 'rc=$?; rm -f "$fixture" "$fixtureLog"; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true; wait "$emu_pid" 2>/dev/null || true' EXIT
+          "$emu" -avd SpeziellMediaTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu "$gpu" -feature -Vulkan -verbose > android-out/media-emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'rc=$?; rm -f "$fixture" "$fixtureLog"; if [ "$rc" -ne 0 ]; then tail -n 100 android-out/media-emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true; wait "$emu_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid" || { echo 'Media emulator exited before boot'; exit 1; }
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+          adb shell svc power stayon true
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 320
           SPEZIELL_ANDROID_MEDIA_FIXTURE_APK="$fixture" npm run test:internal:docker | tee "$fixtureLog"
           grep -F 'PASS S33 real Android system picker' "$fixtureLog" > android-out/media-fixture.txt
           rm -f "$fixture" "$fixtureLog"

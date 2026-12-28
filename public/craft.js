@@ -9,9 +9,16 @@
     ['eigene-innovation','Eigene Innovation','Erfindungen und ungewöhnliche Handwerkstechniken'],
   ]);
   const urls=new Map();
-  const observer=new MutationObserver(()=>{for(const [node,url] of urls){if(!node.isConnected){URL.revokeObjectURL(url);urls.delete(node);}}});
+  // Release media decoders explicitly before removing a preview or changing
+  // views. This also bounds resource use on mobile WebViews.
+  function release(host){
+    const url=urls.get(host);if(!url)return;urls.delete(host);
+    for(const video of host.querySelectorAll('video')){video.pause();video.removeAttribute('src');video.load();}
+    URL.revokeObjectURL(url);host.replaceChildren();
+  }
+  const observer=new MutationObserver(()=>{for(const node of urls.keys()){if(!node.isConnected)release(node);}});
   observer.observe(document.documentElement,{childList:true,subtree:true});
-  function clear(){for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}
+  function clear(){for(const host of urls.keys())release(host);}
   // Local draft preview: only an explicit submit can upload a file. Reject
   // oversize/overlength clips before any network call. Old selections cannot
   // overwrite a newer draft, and every preview URL is revoked when removed.
@@ -24,7 +31,7 @@
     const panel=el('div',{className:'craft-draft'},status,host,cancel);
     let generation=0,checked=null,verification=Promise.resolve(null),locked=false;
     function say(text,phase='idle'){status.textContent=text;status.dataset.phase=phase;}
-    function discard(){const old=urls.get(host);if(old){URL.revokeObjectURL(old);urls.delete(host);}host.replaceChildren();checked=null;}
+    function discard(){release(host);host.replaceChildren();checked=null;}
     function remove(){if(locked)return;generation++;discard();input.value='';input.setCustomValidity('');input.dispatchEvent(new Event('change',{bubbles:true}));cancel.hidden=true;verification=Promise.resolve(null);say('Keine Datei gewählt. Deine übrigen Angaben bleiben erhalten.');}
     cancel.addEventListener('click',remove);
     function verify(){
@@ -56,7 +63,7 @@
     }
     input.addEventListener('change',()=>{verification=verify();});
     return {panel,async prepare(){const item=await verification;if(!item||item!==checked||item.file!==input.files[0])throw new Error('Bitte wähle eine gültige Datei. Deine Angaben bleiben erhalten.');return item;},
-      lock(value){locked=value;input.disabled=value;cancel.disabled=value;},say};
+      lock(value){locked=value;input.disabled=value;cancel.disabled=value;if(value&&checked?.kind==='video')release(host);},say};
   }
   function card(row,{el,button,load,review,remove,showStatus=false}){
     const host=el('div',{className:'craft-preview'});
@@ -65,7 +72,7 @@
       const blob=await load(row.id);
       if(!host.isConnected)return;
       if(blob.type!==row.mime)throw new Error('Das Medium entspricht nicht der Vorschau.');
-      const old=urls.get(host);if(old)URL.revokeObjectURL(old);
+      release(host);
       const url=URL.createObjectURL(blob);urls.set(host,url);
       const media=row.mime==='video/mp4'?el('video',{src:url,controls:true,playsInline:true,muted:true,preload:'metadata'}):el('img',{src:url,alt:row.title});
       if(row.mime==='video/mp4')media.setAttribute('aria-label','Stummes Video: '+row.title);

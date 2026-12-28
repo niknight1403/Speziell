@@ -101,7 +101,10 @@ export async function testAndroidMediaFixture({db,base,accounts}){
       // Synthetic diagnostics only: never print messages, URLs, credentials,
       // file content, request bodies or tokens; only status and known flags.
       const flags=await evaluate("(()=>{const f=document.querySelector('#craft-submit'),s=document.querySelector('#craft-media-status'),m=document.getElementById('message')?.textContent||'';return {phase:['idle','checking','ready','preparing','sending','complete','error'].find(x=>x===s?.dataset.phase)||null,duplicate:m.includes('bereits eingereicht'),quota:m.includes('Galerie-Limit'),media:m.includes('Foto oder kurzes MP4'),network:m.includes('Keine Verbindung'),invalid:!!f?.querySelector(':invalid'),busy:!!f?.querySelector('button[type=submit]:disabled'),visible:!!f?.isConnected}})()").catch(()=>null);
-      console.log('S33 Android fixture safe upload diagnostic '+JSON.stringify({networkPosts,postStatus,flags}));throw error;
+      console.log('S33 Android fixture safe upload diagnostic '+JSON.stringify({networkPosts,postStatus,flags}));
+      // Do not turn a host process crash into an apparent UI success.
+      try{console.log('S33 fixture adb state '+adb('get-state'));}catch{console.log('S33 fixture adb unavailable');}
+      throw error;
     }
     const row=(await db.query('SELECT id,status,mime FROM craft_cards WHERE title=$1',[title])).rows[0];check(row?.status==='pending'&&row?.mime==='video/mp4'&&networkPosts===1,'S33_ANDROID_UPLOAD_ROW');cardId=row.id;
     adminToken=(await call('/auth/login','POST',null,{email:admin.email,password:admin.password})).token;
