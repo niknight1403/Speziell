@@ -5,6 +5,7 @@ const logout = document.getElementById('logout');
 const a11y=window.SpeziellA11y;
 const notice=(text,error=false,moveFocus=error)=>a11y.announce(msg,text,error,moveFocus);
 let token = localStorage.getItem('token');
+let preferredNiche='',preferredPiece='';
 let sessionEpoch=0, destination='home';
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 
@@ -105,6 +106,9 @@ function customerHome(niches,me) {
     const rank=x=>nicheOrder.includes(x.slug)?nicheOrder.indexOf(x.slug):nicheOrder.length;
     return rank(a)-rank(b)||a.name_de.localeCompare(b.name_de,'de');
   });
+  const chosen=ordered.findIndex(n=>n.id===preferredNiche);
+  if(chosen>0)ordered.unshift(...ordered.splice(chosen,1));
+  preferredNiche='';
   const control=el('form',{className:'project-start'});
   const submit=el('button',{type:'submit',className:'hero-action',disabled:ordered.length===0},
     'Neue Anfrage',svgIcon('arrow'));
@@ -277,7 +281,7 @@ function showLogin(moveFocus=false) {
   };
   updateSignup();
   if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
-  destination='home';
+  destination='home';preferredPiece='';preferredNiche='';
   const heading=el('h2',null,'Anmelden');
   const login=el('section',{id:'entry'},heading,form([['email','E-Mail','email'],['password','Passwort','password']],'Anmelden',d=>enter('/auth/login',d)));
   function choose(kind){
@@ -286,12 +290,55 @@ function showLogin(moveFocus=false) {
     login.querySelector('input').focus();
     login.scrollIntoView({block:'center'});
   }
+  const finder=el('section',{className:'finder',hidden:true});
+  async function explore(kind){
+    if(kind==='pieces'&&!window.speziellPublicSignupAllowed)return choose(kind);
+    finder.hidden=false;
+    finder.replaceChildren(el('h2',null,kind==='home'?'Was möchtest du verändern?':'Aus den Werkstätten'));
+    a11y.focusHeading(finder);
+    if(kind==='home'){
+      const ideas={
+        sonderanfertigung:['Möbel nach Maß','Esstisch, Einbauschrank oder Lampe nach deiner Skizze'],
+        akustikbau:['Weniger Hall','Akustikpaneele für Büro, Wohnzimmer oder Musikraum'],
+        mikrozement:['Fugenlose Flächen','Bad, Küchenwand oder Boden in Betonoptik'],
+        'historische-fliesen':['Alte Fliesen retten','Fehlende Stücke nachfertigen und Muster ergänzen'],
+        denkmalschutz:['Altbau erhalten','Stuck, Türen und historische Details restaurieren']
+      };
+      const {niches}=await api('GET','/niches');
+      if(!finder.isConnected||finder.firstChild.textContent!=='Was möchtest du verändern?')return;
+      const options=el('div',{className:'ideas'});
+      for(const n of niches){
+        const [title,copy]=ideas[n.slug]||[n.name_de,'Projekt mit einem Fachbetrieb besprechen'];
+        const option=button('',()=>{preferredNiche=n.id;choose('home');heading.textContent=n.name_de+' · Anmelden';});
+        option.append(svgIcon(nicheIcons[n.slug]),el('strong',null,title),el('span',null,copy));
+        options.append(option);
+      }
+      finder.append(niches.length?options:el('p',null,'Zurzeit sind keine Fachbereiche aktiv.'));
+    }else{
+      const cards=el('div',{className:'piece-grid'});
+      const more=button('Weitere Stücke laden',load);
+      const headingNode=finder.firstChild;
+      finder.append(button('Zum Konto',()=>choose('pieces')),cards,more);
+      async function load(){
+        const data=await api('GET','/discover?offset='+cards.children.length);
+        if(!finder.isConnected||finder.firstChild!==headingNode)return;
+        for(const item of data.items){
+          const card=pieceCard(item,'GUEST',null);
+          card.lastChild.append(button('Zum Anfragen anmelden',()=>{preferredPiece=item.id;choose('pieces');}));
+          cards.append(card);
+        }
+        more.hidden=!data.more;
+        if(!cards.children.length)cards.append(el('p',null,'Noch keine öffentlichen Einzelstücke. Du kannst dein Wunschstück auch anfertigen lassen.'),button('Projekt starten',()=>explore('home')));
+      }
+      await load();
+    }
+  }
   const welcome=el('section',{className:'welcome-panel'},
     el('p',{className:'eyebrow'},'Speziell  /  Handwerk & Design'),
     el('h1',null,'Von Hand.',el('br'),el('em',null,'Für dich.')),
     el('p',null,'Finde den passenden Betrieb für deine Idee oder entdecke handgefertigte Einzelstücke.'),
-    button('Handwerk finden',()=>choose('home')),button('Unikate entdecken',()=>choose('pieces')));
-  view.replaceChildren(welcome,login,box('Neu registrieren',el('p',null,'Suche als Kunde oder biete als Betrieb deine Fähigkeiten und Einzelstücke an.'),registrationNotice,registration));
+    button('Handwerk finden',()=>explore('home')),button('Unikate entdecken',()=>explore('pieces')));
+  view.replaceChildren(welcome,finder,login,box('Neu registrieren',el('p',null,'Suche als Kunde oder biete als Betrieb deine Fähigkeiten und Einzelstücke an.'),registrationNotice,registration));
   a11y.prepare(view);
   if(moveFocus)a11y.focusHeading(view);
 }
@@ -602,12 +649,26 @@ function pieceCard(p,role,observer){
   const path='/pieces/'+p.id;
   const image=el('img',{alt:p.title});
   image.dataset.path=path+'/photo';
-  observer.observe(image);
+  if(observer)observer.observe(image);
+  else {image.loading='lazy';image.src='/discover/'+p.id+'/photo';}
   const price=new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(p.cents/100);
   const body=el('div',{className:'piece-body'},el('small',null,p.category+' · '+p.city),
     el('h2',null,p.title),el('strong',null,price),el('p',null,p.company_name),
     el('p',{className:'description'},p.details));
+  const visibility=async action=>{
+    await api('POST',path+'/visibility',{action});await showPieces();
+  };
+  if(role==='ADMIN'&&['pending','approved'].includes(p.visibility)){
+    if(p.visibility==='pending')body.append(button('Öffentlich freigeben',()=>visibility('approve')));
+    body.append(button('Öffentliche Anzeige sperren',()=>visibility('reject')));
+  }
   if(p.mine){
+    const labels={internal:'Nur für Mitglieder',pending:'In Prüfung',approved:'Für öffentliche Anzeige freigegeben',rejected:'Öffentliche Anzeige abgelehnt'};
+    body.append(el('p',null,labels[p.visibility]));
+    if(p.visibility==='internal')body.append(button('Für öffentliche Galerie einreichen',async()=>{
+      if(confirm('Ich habe die Bildrechte und stimme zu, dass Foto, Inserat, Betriebsname und Ort nach Prüfung öffentlich im Internet erscheinen.'))await visibility('submit');
+    }));
+    else if(p.visibility!=='rejected')body.append(button('Öffentliche Anzeige zurückziehen',()=>visibility('withdraw')));
     body.append(el('h3',null,'Kaufanfragen ('+p.requests.length+')'));
     for(const r of p.requests)body.append(el('p',null,r.message,el('br'),r.email));
     body.append(button('Inserat entfernen',async()=>{
@@ -615,7 +676,10 @@ function pieceCard(p,role,observer){
       await api('POST',path+'/close');await showPieces();
     }));
   }else if(role==='CUSTOMER'){
-    if(p.requests.length)body.append(el('strong',null,'Angefragt · Antwort per E-Mail'));
+    if(p.requests.length)body.append(el('strong',null,'Angefragt · Antwort per E-Mail'),button('Anfrage zurückziehen',async()=>{
+      if(!confirm('Nachricht und E-Mail aus dieser Anfrage löschen? Bereits gelesene Daten können beim Betrieb verbleiben.'))return;
+      await api('POST',path+'/withdraw');await showPieces();
+    }));
     else{
       const consent=el('input',{type:'checkbox',required:true});
       const ask=form([['message','Deine Nachricht (3–600 Zeichen)','textarea']],'Kaufanfrage senden',async d=>{
@@ -633,7 +697,12 @@ async function showPieces(){
   const {role}=await api('GET','/me');
   nav.querySelector('[data-nav=messages]').hidden=role==='ADMIN';
   const {items}=await api('GET','/pieces');
-  const categories=['Möbel','Licht','Keramik','Schmuck','Sonstiges'];
+  const categories=['Möbel','Licht','Keramik','Schmuck','Textilien','Kunst','Garten','Sonstiges'];
+  const priority=preferredPiece;
+  preferredPiece='';
+  const budget=el('input',{type:'number',min:'0',step:'0.01',placeholder:'Beliebig'});
+  const order=el('select',null,...['Neueste zuerst','Preis aufsteigend','Preis absteigend'].map(t=>el('option',null,t)));
+  const mine=el('input',{type:'checkbox'});
   const grid=el('div',{className:'piece-grid'});
   const search=el('input',{type:'search',placeholder:'Titel, Material oder Ort'});
   const category=el('select',null,...['Alle Kategorien',...categories].map(c=>el('option',null,c)));
@@ -657,17 +726,25 @@ async function showPieces(){
   const cleanup=new MutationObserver(()=>{if(!grid.isConnected){observer.disconnect();cleanup.disconnect();}});
   function render(){
     observer.disconnect();
-    const results=items.filter(p=>(!category.selectedIndex||category.value===p.category)&&
+    const results=items.filter(p=>(!mine.checked||(role==='ADMIN'?p.visibility==='pending':role==='SPECIALIST'?p.mine:p.requests.length))&&
+      (!budget.value||p.cents<=Math.round(Number(budget.value)*100))&&(!category.selectedIndex||category.value===p.category)&&
       [p.title,p.details,p.city,p.company_name].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
-    count.textContent=results.length?results.length+' Treffer':items.length?'Keine Treffer. Ändere Ort oder Kategorie.':'Noch keine Unikate eingestellt.';
+    if(order.selectedIndex)results.sort((a,b)=>(a.cents-b.cents)*(order.selectedIndex===1?1:-1));
+    else if(priority)results.sort((a,b)=>Number(b.id===priority)-Number(a.id===priority));
+    count.textContent=results.length?results.length+' Treffer':items.length?'Keine Treffer. Passe die Filter an.':'Noch keine Unikate eingestellt.';
     grid.replaceChildren(...results.map(p=>pieceCard(p,role,observer)));
   }
-  search.oninput=category.onchange=render;
+  search.oninput=category.onchange=budget.oninput=order.onchange=mine.onchange=render;
+  const reset=button('Filter löschen',()=>{
+    search.value=budget.value='';category.selectedIndex=order.selectedIndex=0;mine.checked=false;render();
+  });
   view.className='gallery';
   view.replaceChildren(el('div',{className:'gallery-head'},el('p',{className:'eyebrow'},'Handgemacht'),el('h1',null,'Unikate'),
     el('p',null,'Einzelstücke direkt aus der Werkstatt. Kauf und Übergabe vereinbart ihr persönlich.')),
     ...(role==='SPECIALIST'?[pieceEditor(categories)]:[]),
-    el('div',{className:'filters'},el('label',null,'Suche',search),el('label',null,'Kategorie',category),button('Aktualisieren',showPieces)),count,grid);
+    el('div',{className:'filters'},el('label',null,'Suche',search),el('label',null,'Kategorie',category),button('Aktualisieren',showPieces)),
+    el('div',{className:'filters'},el('label',null,'Maximalpreis (€)',budget),el('label',null,'Sortierung',order),reset),
+    el('label',{className:'consent'},mine,role==='SPECIALIST'?' Meine Inserate':role==='ADMIN'?' Zur Prüfung':' Meine Kaufanfragen'),count,grid);
   cleanup.observe(view,{childList:true});
   render();nav.hidden=false;logout.hidden=false;markNav('pieces');a11y.prepare(view);a11y.focusHeading(view);
 }

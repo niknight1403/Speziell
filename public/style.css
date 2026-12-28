@@ -143,3 +143,15 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
  .filters{grid-template-columns:1fr;gap:.45rem}
  .section-nav .nav-action{flex-basis:0}
 }
+.finder{grid-column:1/-1}
+.ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.8rem}
+.ideas button{display:grid;grid-template-columns:auto 1fr;align-content:start;gap:.45rem .7rem;text-align:left;background:var(--paper);color:var(--ink);border-color:var(--line);margin:0;padding:1.1rem}
+.ideas button:hover{border-color:var(--green)}
+.ideas span{grid-column:2;font-weight:400;font-size:.92rem;color:var(--muted)}
+.ideas .ui-icon{color:var(--green);width:1.45rem;height:1.45rem}
+.filters button,.piece-body button+button{background:var(--surface);color:var(--green)}
+@media(max-width:620px){
+ .gallery .filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .gallery .filters button{grid-column:1/-1;margin:0}
+ .gallery .filters select{padding-inline:.4rem}
+}

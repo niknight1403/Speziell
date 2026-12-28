@@ -22,3 +22,41 @@ it('rejects anonymous access, role violations, invalid images and missing consen
  expect((await post('/pieces',{category:'Licht',title:'Lampe',details:'Gedrechselt aus Holz',cents:10000,photo:'AAAA'})).statusCode).toBe(400);
  await app.close();
 });
+
+it('keeps publication review separate from submissions and buyer data',async()=>{
+ const app=Fastify();
+ let role:'SPECIALIST'|'CUSTOMER'|'ADMIN'='CUSTOMER';
+ await app.register(piecesRoutes,{
+   db:{query:async()=>{throw new Error('forbidden operation reached storage');}},
+   getAuthUser:async()=>({role,userId:id})
+ });
+ const action=(action:string)=>app.inject({method:'POST',url:'/pieces/'+id+'/visibility',payload:{action}});
+ expect((await action('submit')).statusCode).toBe(403);
+ role='SPECIALIST';
+ expect((await action('approve')).statusCode).toBe(403);
+ expect((await action('approved')).statusCode).toBe(400);
+ expect((await app.inject({method:'POST',url:'/pieces/'+id+'/withdraw'})).statusCode).toBe(403);
+ role='ADMIN';
+ expect((await action('submit')).statusCode).toBe(403);
+ await app.close();
+});
+
+it('does not expose the gallery or its photos when the launch gate is closed',async()=>{
+ const original=process.env.PUBLIC_SIGNUP_APPROVED;
+ try{
+  delete process.env.PUBLIC_SIGNUP_APPROVED;
+  const app=Fastify();
+  await app.register(piecesRoutes,{
+   db:{query:async()=>{throw new Error('closed gallery reached storage');}},
+   getAuthUser:async()=>null
+  });
+  for(const path of ['/discover','/discover/'+id+'/photo']){
+   const response=await app.inject(path);
+   expect(response.statusCode).toBe(404);
+   expect(response.headers['cache-control']).toContain('no-store');
+  }
+  await app.close();
+ }finally{
+  if(original!==undefined)process.env.PUBLIC_SIGNUP_APPROVED=original;
+ }
+});
