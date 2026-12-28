@@ -63,6 +63,7 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
+  ownCraftCards:'SELECT c.id,c.category,c.title,c.description,c.mime,octet_length(c.data) AS bytes,c.status,c.rights_confirmed_at,c.submitted_at,c.reviewed_at FROM craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id WHERE sp.user_id=$1',
   ownShowcaseProjects:'SELECT p.id,p.inquiry_id,p.tag,p.region,p.title,p.room_type,p.budget_min_eur,p.budget_max_eur,p.duration_days,p.before_key,p.after_key,p.consent_at,p.created_at FROM showcase_projects p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   customerProjectConsent:'SELECT p.id,p.inquiry_id,p.title,p.consent_at,p.created_at FROM showcase_projects p JOIN inquiries i ON i.id=p.inquiry_id WHERE i.customer_id=$1',
   ownCredits:'SELECT l.id::text,l.delta,l.reason,l.ref_key,l.created_at FROM credit_ledger l JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1',

@@ -114,7 +114,7 @@ function customerHome(niches,me) {
     el('div',{className:'hero-content'},
       el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),
       el('h1',{className:'hero-title'},'Dein Wunsch.',el('br'),'Dein Spezialist.'),
-      el('p',{className:'hero-copy',textContent:'Besondere Projekte brauchen besonderes Handwerk.'})),
+      el('p',{className:'hero-copy',textContent:'Entdecke Handwerk, das nicht jeder kann.'})),
     atelierArt(),submit);
   const fields=el('fieldset',{className:'niche-fieldset'},
     el('legend',{className:'section-title'},'Fachbereiche'),
@@ -232,7 +232,7 @@ function form(fields, label, submit) {
   return a11y.bindForm(node,label);
 }
 
-function clearLocalSession(){sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
+function clearLocalSession(){window.SpeziellCraft.clear();sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
 async function signOut(){
   const previous=token;
   const epoch=clearLocalSession();msg.dataset.logoutStatus='pending';notice('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
@@ -302,9 +302,11 @@ async function showHome(moveFocus=true) {
   list.classList.add('inquiry-list');
   const parts=[];
   if(me.role==='CUSTOMER')parts.push(...customerHome(activeNiches,me));
+  parts.splice(me.role==='CUSTOMER'?1:0,0,box('Einzigartiges Handwerk entdecken',el('p',{textContent:'Meisterstücke, außergewöhnliche Materialien und innovative Techniken. Echte Arbeiten von Betrieben, keine erfundenen Beispiele.'}),button('Meisterstücke ansehen',()=>showCraftGallery(me))));
   if (me.role === 'SPECIALIST') {
     const readiness=await api('GET','/specialist/readiness');
     const p=readiness.profile||{}, selected=readiness.niches[0];
+    parts.push(box('Zeige, was dich besonders macht',el('p',{textContent:'Stelle deine eigene Technik als Foto oder Kurzvideo im Studio vor.'}),el('a',{href:'/studio',textContent:'Mein Handwerks-Atelier öffnen'})));
     const statusBox=box('Bereit für passende Anfragen?',el('p',{id:'specialist-readiness',textContent:readiness.ready?'Mindestens ein Fachbereich ist bereit. Treffer hängen zusätzlich von Anfrage, Stichworten und Entfernung ab.':'Noch nicht bereit. Ergänze dein Profil, Spezialgebiete und echte Referenzfotos im Studio.'}));
     for(const n of readiness.niches)statusBox.append(el('p',{textContent:n.name_de+': '+n.reference_count+' / '+n.required_references+' geprüfte Referenzen · '+(n.ready?'Bereit':!n.enabled?'Fachbereich nicht aktiv':!n.profile_valid?'Profildaten prüfen':!n.has_tags?'Spezialgebiete im Studio ergänzen':'Referenzfoto im Studio ergänzen')}));
     statusBox.append(el('a',{href:'/studio',textContent:'Referenzen im Studio verwalten'}));
@@ -335,6 +337,25 @@ async function showHome(moveFocus=true) {
   nav.hidden=false;
   markNav('home');
   if(moveFocus)a11y.focusHeading(view);
+}
+
+async function showCraftGallery(me,category='') {
+  const epoch=sessionEpoch;
+  const data=await api('GET','/craft/cards?scope=feed'+(category?'&category='+encodeURIComponent(category):''));
+  assertSession(epoch);
+  const filter=el('select',{value:category},el('option',{value:'',textContent:'Alle Ideen'}),...window.SpeziellCraft.categories.map(([value,text])=>el('option',{value,textContent:text})));
+  filter.value=category;
+  const load=async id=>{
+    const e=sessionEpoch,res=await fetch('/craft/cards/'+encodeURIComponent(id)+'/media',{headers:{authorization:'Bearer '+token},cache:'no-store'});
+    assertSession(e);if(!res.ok)throw new Error('Medium nicht mehr verfügbar.');const blob=await res.blob();assertSession(e);return blob;
+  };
+  const content=box('Meisterstücke · Handwerksideen',el('p',{textContent:'Interne Galerie. Nur freigegebene, von Betrieben eingereichte Arbeiten. Keine bestätigte Einzigartigkeits- oder Qualitätsgarantie.'}),
+    button('Zurück zur Startseite',()=>showHome()),el('label',{},'Ideen filtern',filter),button('Filter anwenden',()=>showCraftGallery(me,filter.value)));
+  const cards=el('div',{className:'craft-grid'},...data.cards.map(r=>window.SpeziellCraft.card(r,{el,button,load})));
+  if(!data.cards.length)cards.append(el('p',{textContent:'Hier ist Platz für neue Ideen. Noch keine intern freigegebenen Meisterstücke in dieser Kategorie.'}));
+  content.append(cards);
+  if(me.role==='SPECIALIST')content.append(el('a',{href:'/studio',textContent:'Eigene Arbeit einreichen'}));
+  view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
 
 const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>

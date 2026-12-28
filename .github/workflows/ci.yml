@@ -38,10 +38,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Verify local video codec
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; }
       - run: npm ci --legacy-peer-deps
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Verify container runtime and codec
+        run: |
+          docker build --tag speziell-ci-showcase .
+          docker run --rm --entrypoint ffprobe speziell-ci-showcase -version
       - name: Concurrent migration and idempotence
         run: |
           npm run migrate & first=$!

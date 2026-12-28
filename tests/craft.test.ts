@@ -1,0 +1,45 @@
+import {describe,it,expect,vi} from 'vitest';
+import Fastify from 'fastify';
+import {decodeMedia,cleanCraftMedia} from '../src/craft/media.js';
+import {craftRoutes} from '../src/routes/craft.js';
+import {execFileSync} from 'node:child_process';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const user='11111111-1111-4111-8111-111111111111';
+const card='22222222-2222-4222-8222-222222222222';
+describe('Meisterstücke',()=>{
+  it('rejects invalid and noncanonical binary uploads',async()=>{
+    expect(decodeMedia('YQ==')).toEqual(Buffer.from('a'));
+    for(const text of ['YQ','YQ=','YR==','data:foo','Y Q==','', 'A'.repeat(5_600_000)])expect(()=>decodeMedia(text)).toThrow('CRAFT_INVALID_MEDIA');
+    await expect(cleanCraftMedia(Buffer.from('fake mp4'),'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
+  });
+  it('uses a genuine ffmpeg decode, removes audio and metadata, rejects overlong clips',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'craft-test-'));
+    try{
+      const source=join(dir,'source.mp4'),over=join(dir,'long.mp4'),output=join(dir,'output.mp4');
+      // Entirely synthetic moving color bars and silent PCM; no external media.
+      execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=128x96:rate=12','-f','lavfi','-i','anullsrc=r=8000:cl=mono','-t','1','-c:v','libx264','-threads','1','-c:a','aac','-metadata','comment=PRIVATE_FIXTURE_GPS',source],{timeout:10000});
+      const clean=await cleanCraftMedia(await readFile(source),'video/mp4');
+      await writeFile(output,clean);
+      const details=JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-show_format','-of','json',output],{encoding:'utf8'}));
+      expect(details.streams).toHaveLength(1);expect(details.streams[0].codec_name).toBe('h264');expect(Number(details.format.duration)).toBeGreaterThan(0);
+      expect(clean.includes('PRIVATE_FIXTURE_GPS')).toBe(false);
+      execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=size=64x64:rate=12','-t','13','-c:v','libx264','-threads','1',over],{timeout:10000});
+      await expect(cleanCraftMedia(await readFile(over),'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
+    }finally{await rm(dir,{recursive:true,force:true});}
+  },40000);
+  it('authenticates before accepting uploads and protects reviews',async()=>{
+    const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
+    let role: 'CUSTOMER'|'SPECIALIST'|'ADMIN'|null=null;
+    const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>role?{userId:user,role}:null});
+    const missing=await app.inject({url:'/craft/cards'});expect(missing.statusCode).toBe(401);expect(missing.headers['cache-control']).toBe('private, no-store');
+    expect((await app.inject({method:'POST',url:'/craft/cards',payload:{}})).statusCode).toBe(401);
+    role='CUSTOMER';expect((await app.inject({url:'/craft/cards?scope=review'})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true}})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/craft/cards',payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',mime:'image/jpeg',base64:'YQ==',rights:true}})).statusCode).toBe(403);
+    expect((await app.inject({url:'/craft/cards/'+card+'/media'})).statusCode).toBe(404);
+    expect((await app.inject({url:'/craft/cards?scope=feed'})).statusCode).toBe(200);
+    await app.close();
+  });
+});

@@ -1,0 +1,68 @@
+import {createHash} from 'node:crypto';
+import {inTransaction, type DbExecutor} from '../billing/entitlementService.js';
+import type {Actor} from '../marketplace/marketplaceService.js';
+import {ShowcaseError} from '../showcase/showcaseService.js';
+import {maskContacts} from '../monetization/rules.js';
+import {cleanCraftMedia,decodeMedia} from './media.js';
+
+export const categories = ['besondere-boeden','fugenlos-stein-marmor','led-licht','wasser-glas','bewegliche-boeden','eigene-innovation'] as const;
+export type Category = typeof categories[number];
+interface Input { category:Category; title:string; description:string; mime:'image/jpeg'|'video/mp4'; base64:string; rights:true }
+const OWN = 'sp.user_id=$1';
+const COLS = 'c.id,c.category,c.title,c.description,c.mime,c.status,c.submitted_at,sp.company_name';
+const SOURCE = 'craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id';
+export const GLOBAL_BYTES = 24 * 1024 * 1024;
+export const USER_BYTES = 8 * 1024 * 1024;
+export class CraftService {
+  constructor(private readonly db:DbExecutor){}
+  async list(actor:Actor,scope:'feed'|'own'|'review',category?:Category) {
+    if(scope==='review' && actor.role!=='ADMIN' || scope==='own' && actor.role!=='SPECIALIST') throw new ShowcaseError(403,'FORBIDDEN');
+    // No anonymous or public feed. Admin can review, owner sees own cards, all
+    // existing signed-in internal accounts see only approved cards via feed.
+    const where = scope==='own'?OWN:scope==='review'?'TRUE':"c.status='approved'";
+    const {rows}=await this.db.query(`SELECT ${COLS} FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,category??null]);
+    return {cards:rows};
+  }
+  async create(actor:Actor,input:Input) {
+    if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
+    const owner=await this.db.query<{id:string}>('SELECT id FROM specialist_profiles WHERE user_id=$1',[actor.userId]);
+    const id=owner.rows[0]?.id;
+    if(!id)throw new ShowcaseError(409,'PROFILE_MISSING');
+    if(!input.rights)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    const title=maskContacts(input.title),description=maskContacts(input.description);
+    if(title.length<3||description.length<15)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    const usageSql=`SELECT COALESCE(sum(octet_length(data)) FILTER(WHERE specialist_id=$1),0)::int AS own, COALESCE(sum(octet_length(data)),0)::int AS total,count(*) FILTER(WHERE specialist_id=$1)::int AS count,count(*)::int AS all_count FROM craft_cards`;
+    type Usage={own:number;total:number;count:number;all_count:number};
+    const checkUsage=(u:Usage,bytes:number)=>{if(u.count>=8||u.all_count>=60||u.own+bytes>USER_BYTES||u.total+bytes>GLOBAL_BYTES)throw new ShowcaseError(409,'CRAFT_LIMIT');};
+    checkUsage((await this.db.query<Usage>(usageSql,[id])).rows[0]!,1);
+    const data=await cleanCraftMedia(decodeMedia(input.base64),input.mime);
+    const digest=createHash('sha256').update(data).digest('hex');
+    return inTransaction(this.db,async tx=>{
+      // Single global transaction lock bounds storage even across concurrent processes.
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const same=await tx.query<{id:string}>('SELECT id FROM craft_cards WHERE specialist_id=$1 AND digest=$2',[id,digest]);
+      if(same.rows[0])throw new ShowcaseError(409,'CRAFT_DUPLICATE');
+      checkUsage((await tx.query<Usage>(usageSql,[id])).rows[0]!,data.length);
+      const saved=await tx.query<{id:string}>(`INSERT INTO craft_cards(specialist_id,category,title,description,mime,data,digest) SELECT id,$3,$4,$5,$6,$7,$8 FROM specialist_profiles WHERE id=$1 AND user_id=$2 RETURNING id`,[id,actor.userId,input.category,title,description,input.mime,data,digest]);
+      if(!saved.rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+      return {id:saved.rows[0].id,status:'pending'};
+    });
+  }
+  async media(actor:Actor,id:string) {
+    const {rows}=await this.db.query<{mime:string;data:Buffer}>(`SELECT c.mime,c.data FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved')`,[actor.userId,id,actor.role==='ADMIN']);
+    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+    return rows[0];
+  }
+  async review(actor:Actor,id:string,approved:boolean) {
+    if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');
+    const {rows}=await this.db.query('UPDATE craft_cards SET status=$2,reviewed_at=now() WHERE id=$1 AND status<>$2 RETURNING id',[id,approved?'approved':'hidden']);
+    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+    return {reviewed:true};
+  }
+  async remove(actor:Actor,id:string) {
+    if(actor.role!=='SPECIALIST' && actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');
+    const {rows}=await this.db.query(`DELETE FROM craft_cards c USING specialist_profiles sp WHERE c.specialist_id=sp.id AND c.id=$2 AND (${OWN} OR $3::boolean) RETURNING c.id`,[actor.userId,id,actor.role==='ADMIN']);
+    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+    return {deleted:true};
+  }
+}

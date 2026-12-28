@@ -14,6 +14,7 @@ import {testPilotEvidence} from './internal-pilot-evidence.mjs';
 import {testMessageInbox} from './internal-message-inbox.mjs';
 import {testQuoteIntegrity} from './internal-quote-integrity.mjs';
 import {testSpecialistReadiness} from './internal-specialist-readiness.mjs';
+import {testCraftGallery} from './internal-craft-gallery.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -219,6 +220,8 @@ try{
   const sessionProof=await runIsolatedStage(stageBase=>testSessionHardening({db,base:stageBase,accounts,authSecret,startSibling}));
   stage='S28-accessibility';
   await runIsolatedStage(stageBase=>testAccessibility({db,base:stageBase,accounts,profile,fakeAccount}));
+  stage='S31-craft-gallery';
+  await runIsolatedStage(stageBase=>testCraftGallery({db,base:stageBase,accounts}));
   stage='S29-backup-restore';
   // Quiesce *only* the owned local source server. No source writes during archive and checks.
   await stopChild(server);server=null;

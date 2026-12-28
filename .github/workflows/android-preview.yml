@@ -26,6 +26,9 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Verify local video codec
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; }
       - name: Two independent actual isolated backend and restore E2Es
         env:
           SPEZIELL_INTERNAL_TEST: '1'
