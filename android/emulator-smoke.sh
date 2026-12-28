@@ -91,8 +91,29 @@ PY
   adb shell input tap "$x" "$y"
 }
 if ! wait_ui 'Neu registrieren' app-live down; then
-  # The existing free service can sleep: use actual native reload once.
-  tap_text 'Neu laden' "$OUT/app-live.xml"
+  # One bounded recovery for a real guest when the independent, read-only host
+  # preflight already passed. Diagnose only known unauthenticated UI flags.
+  # Never accept a missing login or substitute host health for a WebView pass.
+  python3 - "$OUT/app-live.xml" <<'PY'
+import os,sys,xml.etree.ElementTree as ET
+known=('Neu laden','Erneut versuchen','Verbindung nicht verfügbar','Neu registrieren','Konto anlegen','Anmelden','Anfragen')
+try:
+    texts={n.get('text') for n in ET.parse(sys.argv[1]).iter('node')}
+    print('Guest UI diagnostic: '+', '.join(k+'='+str(k in texts) for k in known))
+except (OSError,ET.ParseError):
+    print('Guest UI diagnostic: no readable XML')
+PY
+  if grep -Fq 'text="Erneut versuchen"' "$OUT/app-live.xml"; then
+    tap_text 'Erneut versuchen' "$OUT/app-live.xml"
+  elif grep -Fq 'text="Neu laden"' "$OUT/app-live.xml"; then
+    tap_text 'Neu laden' "$OUT/app-live.xml"
+  else
+    # The previously hard-coded reload control need not be visible on a
+    # stalled guest. Restart this exact test Activity once, no data change.
+    adb shell am force-stop "$PACKAGE"
+    adb shell am start -W -n "$ACTIVITY" | tee "$OUT/launch-recovery.txt"
+    grep -F 'Status: ok' "$OUT/launch-recovery.txt"
+  fi
   wait_ui 'Neu registrieren' app-live down
 fi
 grep -Fq 'Interner Test · 0.1.0-beta.3' "$OUT/app-live.xml"
