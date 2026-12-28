@@ -136,7 +136,7 @@ public final class MainActivity extends Activity {
         if(uri!=null&&"content".equals(uri.getScheme())&&OriginPolicy.allowed(web.getUrl())){
             try{
                 mime=getContentResolver().getType(uri);
-                if(pickerKinds!=null&&pickerKinds.contains(FileSelectionPolicy.Kind.JSON)){
+                if(pickerKinds!=null&&(pickerKinds.contains(FileSelectionPolicy.Kind.JSON)||pickerKinds.contains(FileSelectionPolicy.Kind.MP4))){
                     try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
                         if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);
                     }

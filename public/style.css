@@ -115,3 +115,11 @@ select{white-space:normal}
 .craft-collection h3{margin:.5rem 0;font:700 1.25rem/1.3 var(--serif)}
 .craft-collection-detail summary{font-weight:700;cursor:pointer;min-height:44px;padding:.65rem .15rem;color:var(--green)}
 .craft-picks{border:1px solid var(--line);border-radius:12px;padding:.7rem;min-width:0;margin:.7rem 0}
+
+/* S33 Local-only draft preview and explicit transfer states. */
+.craft-draft{min-width:0;padding:.65rem;background:var(--paper);border:1px solid var(--line);border-radius:12px;margin:.45rem 0}
+.craft-draft-status{font-size:.875rem;overflow-wrap:anywhere;margin:.1rem 0;color:var(--muted)}
+.craft-draft-status[data-phase=error]{color:var(--danger);font-weight:650}
+.craft-draft-status[data-phase=ready],.craft-draft-status[data-phase=complete]{color:var(--green);font-weight:650}
+.craft-draft-status[data-phase=sending],.craft-draft-status[data-phase=preparing]{font-weight:650;color:var(--ink)}
+.craft-draft-preview img,.craft-draft-preview video{max-height:260px}

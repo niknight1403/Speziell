@@ -18,4 +18,17 @@ Owner requested 10 autonomous sequential new sprints on 28 Dec 2026. S31 establi
 ## Evidence checkpoint
 
 - S31 draft head `fbca7b7e4f5b4eb8a07326d076091c7960ae04d1`: push CI 52399420412 and PR CI 52399428519 successful, actual web/PG and candidate gallery. Android job 52399428510 failed the native live guest UI despite host legal gate and install OK; native source is unchanged from earlier exact 5349bdf with two successful emulator cycles. No current Android pass, no merge. This is a separate final release blocker, not a reason to stop the reversible web development plan.
-- S32 candidate implements collection ownership, exact-member gating and browser workflows. Exact checks pending until CI verifies the new head; no success claim yet.
+- S32 exact `fce90bf879e7885775b64d6edbcca3e9d3a8c797` passed push CI 52401780553, PR CI 52401787816 and Android 52401787734, including isolated DB/browser/restore twice, signed APK and two real guest cycles. No merge or live update. The successful guest test used the awake/keyguard fix.
+- S33 candidate: portrait local preview with file/duration checks, explicit transfer and retained draft, retry after actual offline failure, browser motion/pixel proof, explicit Android MP4 provider fallback and a disposable localhost-only Android picker-to-customer-playback fixture. Exact S33 CI still required; no physical handset claim.
+
+## Additional private Unikate marketplace (owner request 28 Dec 2026)
+
+Preserve the visual identity, existing capabilities, and internal €0 test only. The final delivery gate is after S41 and M05. No public registration, live trade, real payment or external communication. Unikate is a separate catalogue for genuine hand-made pieces, not a second generic service directory.
+
+| Stage | Function and evidence |
+|---|---|
+| M01 | Clear mobile Unikate entry, owner-scoped draft listing for internal test users (including non-specialists); actual PG category/material/dimensions, EUR-cents price, small series/single pieces, availability, collection/shipping and ownership/rights constraints. |
+| M02 | Real own photo/video with local bounded media, admin review, revoke and availability/removed states; do not display unreviewed content or sensitive personal data. |
+| M03 | Authentic catalogue search/filter, detail, safe seller profile, private favorites and nonbinding inquiry with explicit contact release only; no binding order or payment. |
+| M04 | Seller management, listing revisions and audit/moderation, abuse reports, ID isolation, price change review; legal/safety/private vs commercial product gates before any future live trade. |
+| M05 | Real PG + mobile browser and native checks including unauthorized access, media and withdrawn records, backup/restore; exact dual E2E and real emulator cycles, verified zero-cost capacity before private delivery. |

@@ -31,7 +31,7 @@ public final class FileSelectionPolicy {
     public static String[] mimeTypes(EnumSet<Kind> kinds) {
         List<String> types=new ArrayList<>();
         if(kinds.contains(Kind.IMAGE)) types.add("image/*");
-        if(kinds.contains(Kind.MP4)) types.add("video/mp4");
+        if(kinds.contains(Kind.MP4)) { types.add("video/mp4"); if(!kinds.contains(Kind.JSON)) types.add("application/octet-stream"); }
         if(kinds.contains(Kind.PDF)) types.add("application/pdf");
         if(kinds.contains(Kind.JSON)) {
             types.add("application/json");
@@ -47,11 +47,11 @@ public final class FileSelectionPolicy {
         if(kinds==null || kinds.isEmpty()) return false;
         String t=mime==null?"":mime.toLowerCase(Locale.ROOT);
         if(kinds.contains(Kind.IMAGE) && t.startsWith("image/")) return true;
-        if(kinds.contains(Kind.MP4) && t.equals("video/mp4")) return true;
+        String name=displayName==null?"":displayName.trim().toLowerCase(Locale.ROOT);
+        if(kinds.contains(Kind.MP4) && (t.equals("video/mp4") || ((t.isEmpty()||t.equals("application/octet-stream"))&&name.endsWith(".mp4")&&name.length()>4))) return true;
         if(kinds.contains(Kind.PDF) && t.equals("application/pdf")) return true;
         if(!kinds.contains(Kind.JSON)) return false;
         if(t.equals("application/json")||t.equals("text/json")) return true;
-        String name=displayName==null?"":displayName.trim().toLowerCase(Locale.ROOT);
         return (t.isEmpty()||t.equals("text/plain")||t.equals("application/octet-stream")) && name.endsWith(".json") && name.length()>5;
     }
 }

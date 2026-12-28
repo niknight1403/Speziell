@@ -12,6 +12,52 @@
   const observer=new MutationObserver(()=>{for(const [node,url] of urls){if(!node.isConnected){URL.revokeObjectURL(url);urls.delete(node);}}});
   observer.observe(document.documentElement,{childList:true,subtree:true});
   function clear(){for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}
+  // Local draft preview: only an explicit submit can upload a file. Reject
+  // oversize/overlength clips before any network call. Old selections cannot
+  // overwrite a newer draft, and every preview URL is revoked when removed.
+  function draftMedia(input,el){
+    const host=el('div',{className:'craft-preview craft-draft-preview'});
+    const status=el('p',{className:'craft-draft-status',textContent:'Noch keine Datei gewählt.'});
+    status.id='craft-media-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    input.setAttribute('aria-describedby',status.id);
+    const cancel=el('button',{type:'button',className:'quiet',textContent:'Dateiauswahl entfernen',hidden:true});
+    const panel=el('div',{className:'craft-draft'},status,host,cancel);
+    let generation=0,checked=null,verification=Promise.resolve(null),locked=false;
+    function say(text,phase='idle'){status.textContent=text;status.dataset.phase=phase;}
+    function discard(){const old=urls.get(host);if(old){URL.revokeObjectURL(old);urls.delete(host);}host.replaceChildren();checked=null;}
+    function remove(){if(locked)return;generation++;discard();input.value='';input.setCustomValidity('');input.dispatchEvent(new Event('change',{bubbles:true}));cancel.hidden=true;verification=Promise.resolve(null);say('Keine Datei gewählt. Deine übrigen Angaben bleiben erhalten.');}
+    cancel.addEventListener('click',remove);
+    function verify(){
+      const current=++generation,file=input.files[0];discard();input.setCustomValidity('');cancel.hidden=!file;
+      if(!file){say('Noch keine Datei gewählt.');return Promise.resolve(null);}
+      const invalid=text=>{if(generation===current&&panel.isConnected){input.setCustomValidity(text);say(text,'error');}return null;};
+      if(file.size===0)return Promise.resolve(invalid('Diese Datei ist leer. Bitte eine andere wählen.'));
+      if(file.size>4*1024*1024)return Promise.resolve(invalid('Datei ist größer als 4 MB. Bitte in deiner Galerie exportieren oder kürzen und erneut auswählen. Es wurde nichts hochgeladen.'));
+      const kind=file.type.startsWith('image/')?'image':file.type==='video/mp4'||((!file.type||file.type==='application/octet-stream')&&file.name.toLowerCase().endsWith('.mp4'))?'video':null;
+      if(!kind)return Promise.resolve(invalid('Bitte ein Foto oder MP4 wählen. Es wurde nichts hochgeladen.'));
+      const media=kind==='video'?el('video',{controls:true,playsInline:true,muted:true,preload:'metadata'}):el('img',{alt:'Lokale Vorschau deiner Arbeitsprobe'});
+      if(kind==='video')media.setAttribute('aria-label','Lokale stumme Clipvorschau');
+      const url=URL.createObjectURL(kind==='video'?new Blob([file],{type:'video/mp4'}):file);urls.set(host,url);
+      say('Datei wird lokal geprüft …','checking');host.replaceChildren(media);
+      return new Promise(resolve=>{
+        let done=false;const event=kind==='video'?'loadedmetadata':'load';
+        const finish=error=>{
+          if(done)return;done=true;clearTimeout(timer);media.removeEventListener(event,onload);media.removeEventListener('error',onerror);
+          if(generation!==current||!panel.isConnected){resolve(null);return;}
+          if(error){discard();resolve(invalid(error));return;}
+          const bytes=(file.size/1048576).toFixed(2).replace('.',',');
+          checked={file,kind};say(kind==='video'?`Bereit: ${bytes} MB · ${media.duration.toFixed(1).replace('.',',')} s · stumm. Noch nicht hochgeladen.`:`Bereit: ${bytes} MB · Foto. Noch nicht hochgeladen.`,'ready');resolve(checked);
+        };
+        const onload=()=>finish(kind==='video'&&(!Number.isFinite(media.duration)||media.duration<=0||media.duration>12||!media.videoWidth||!media.videoHeight)?'Clip höchstens 12 Sekunden. Bitte kürzen und erneut auswählen. Es wurde nichts hochgeladen.':null);
+        const onerror=()=>finish('Datei kann nicht angezeigt werden. Bitte ein anderes Foto oder ein abspielbares MP4 wählen.');
+        const timer=setTimeout(()=>finish('Lokale Vorschau nicht lesbar. Bitte Datei erneut auswählen.'),15000);
+        media.addEventListener(event,onload);media.addEventListener('error',onerror);media.src=url;
+      });
+    }
+    input.addEventListener('change',()=>{verification=verify();});
+    return {panel,async prepare(){const item=await verification;if(!item||item!==checked||item.file!==input.files[0])throw new Error('Bitte wähle eine gültige Datei. Deine Angaben bleiben erhalten.');return item;},
+      lock(value){locked=value;input.disabled=value;cancel.disabled=value;},say};
+  }
   function card(row,{el,button,load,review,remove,showStatus=false}){
     const host=el('div',{className:'craft-preview'});
     const open=button(row.mime==='video/mp4'?'Video ansehen (stumm)':'Foto ansehen',async()=>{
@@ -48,5 +94,5 @@
       detail,approve,review&&row.status!=='hidden'?button('Galerie ausblenden',()=>review(row.id,false)):null,
       remove?button('Nur Galerie löschen',()=>remove(row.id)):null);
   }
-  window.SpeziellCraft=Object.freeze({categories,card,collection,clear});
+  window.SpeziellCraft=Object.freeze({categories,card,collection,clear,draftMedia});
 })();

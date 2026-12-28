@@ -53,6 +53,8 @@ for number in (1, 2):
         "/studio/pilot 401 private, no-store", "/studio/pilot/evidence 401 private, no-store"]
     android.append({"cycle": number, "apk_sha256": apk_hash, "evidence_sha256": proof})
 assert backend[0]["synthetic_archive_sha256"] != backend[1]["synthetic_archive_sha256"]
+fixture = out / "media-fixture.txt"
+assert fixture.read_text().startswith("PASS S33 real Android system picker,")
 manifest = {
     "schema": 1, "source_revision": expected, "source_tree": tree,
     "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test",
@@ -62,6 +64,7 @@ manifest = {
     "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
     "transport_certificate_sha256": transport,
     "backend_acceptance": backend, "android_emulator_acceptance": android,
+    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "production_apk": False},
     "public_signup": False, "imprint_configured": False, "privacy_configured": False,
     "production_data_mutated": False, "physical_device_tested": False
 }

@@ -89,6 +89,17 @@ jobs:
           bash android/emulator-smoke.sh android-out/cycle2 "$apk"
           (cd android-out && sha256sum -c SHA256SUMS)
           echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
+          # Separate, disposable package with exact localhost origin, actual
+          # picker and WebView; never add this APK to encrypted delivery.
+          export SPEZIELL_INTERNAL_TEST=1
+          bash android/build-media-fixture.sh
+          fixture="$RUNNER_TEMP/speziell-media-fixture.apk"
+          fixtureLog="$RUNNER_TEMP/speziell-media-fixture.log"
+          trap 'rc=$?; rm -f "$fixture" "$fixtureLog"; if [ "$rc" -ne 0 ]; then tail -n 150 android-out/emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true; wait "$emu_pid" 2>/dev/null || true' EXIT
+          SPEZIELL_ANDROID_MEDIA_FIXTURE_APK="$fixture" npm run test:internal:docker | tee "$fixtureLog"
+          grep -F 'PASS S33 real Android system picker' "$fixtureLog" > android-out/media-fixture.txt
+          rm -f "$fixture" "$fixtureLog"
+          (cd android-out && sha256sum -c SHA256SUMS)
       - name: Verify source revision and encrypt internal delivery
         run: |
           set -euo pipefail

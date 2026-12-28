@@ -1,0 +1,120 @@
+// Real Android WebView + system document picker + actual isolated PG/API.
+// This helper may only run on the dedicated GitHub CI emulator with a
+// throwaway package pinned to the adb-reversed localhost fixture origin.
+import {execFileSync} from 'node:child_process';
+import {mkdtemp,stat,rm} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {check,waitFor} from './internal-browser.mjs';
+const origin='http://127.0.0.1:18765',pkg='de.niknight1403.speziell.fixture.s33';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function exec(cmd,args,timeout=20000){return execFileSync(cmd,args,{encoding:'utf8',timeout,stdio:['ignore','pipe','pipe']}).trim();}
+export async function testAndroidMediaFixture({db,base,accounts}){
+  const apk=process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK,runner=process.env.RUNNER_TEMP;
+  const u=new URL(base);
+  check(process.env.SPEZIELL_INTERNAL_TEST==='1'&&process.env.CI==='true'&&!!runner&&apk===join(runner,'speziell-media-fixture.apk')&&u.hostname==='127.0.0.1'&&u.protocol==='http:'&&!!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash,'S33_ANDROID_FIXTURE_GUARD');
+  const devices=exec('adb',['devices']).split('\n').slice(1).filter(Boolean);
+  check(devices.length===1&&/^emulator-\d+\s+device$/.test(devices[0]),'S33_ANDROID_NOT_DEDICATED_EMULATOR');
+  const serial=devices[0].split(/\s/)[0];const adb=(...args)=>exec('adb',['-s',serial,...args]);
+  const folder=await mkdtemp(join(tmpdir(),'speziell-s33-android-'));
+  const key=randomBytes(6).toString('hex'),good=`S33-${key}-portrait.mp4`,large=`S33-${key}-large.mp4`;
+  const paths=[good,large].map(n=>`/sdcard/Download/${n}`);
+  let ws,port,reverse=false,installed=false,cardId=null,adminToken=null,specialistToken=null,networkPosts=0;
+  const specialist=accounts.find(a=>a.role==='SPECIALIST'),customer=accounts.find(a=>a.role==='CUSTOMER'),admin=accounts.find(a=>a.role==='ADMIN');
+  const title='S33 Android Portrait '+key;
+  async function call(path,method='GET',token,body){
+    const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+    check(r.ok,'S33_ANDROID_FIXTURE_HTTP_'+r.status);return r.json();
+  }
+  const ui=()=>{adb('shell','uiautomator','dump','/sdcard/speziell-s33-ui.xml');return adb('shell','cat','/sdcard/speziell-s33-ui.xml');};
+  const locate=(xml,text)=>{
+    const nodes=xml.match(/<node\b[^>]*>/g)||[];
+    for(const n of nodes){if(!n.includes(`text="${text}"`)&&!n.includes(`content-desc="${text}"`))continue;
+      const b=n.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);if(!b)continue;const [,x1,y1,x2,y2]=b.map(Number);if(x2>x1&&y2>y1)return [Math.round((x1+x2)/2),Math.round((y1+y2)/2)];}
+    return null;
+  };
+  const tap=point=>adb('shell','input','tap',String(point[0]),String(point[1]));
+  let seq=0;const pending=new Map();
+  const cdp=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('S33_ANDROID_CDP_TIMEOUT'));},15000);
+    pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+  });
+  const evaluate=async(expression,userGesture=false)=>{
+    const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture});check(!r.exceptionDetails,'S33_ANDROID_SCRIPT_FAILED');return r.result.value;
+  };
+  const login=async account=>{
+    await waitFor(()=>evaluate("!!document.querySelector('input[type=email]')&&!!document.querySelector('input[type=password]')"),'S33_ANDROID_LOGIN_FORM',25000);
+    await evaluate("(()=>{const f=document.querySelector('input[type=email]').closest('form');f.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";f.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";f.querySelector('button[type=submit]').click();return true})()",true);
+    await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'S33_ANDROID_LOGIN_FAILED',25000);
+  };
+  async function selectFile(name){
+    await evaluate("(()=>{const i=document.querySelector('#craft-submit input[type=file]');i.scrollIntoView({block:'center'});i.click();return true})()",true);
+    await waitFor(()=>{const v=ui();return v.includes('com.google.android.documentsui')||v.includes('com.android.documentsui');},'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',25000);
+    let point=locate(ui(),name);
+    if(!point){
+      const nav=locate(ui(),'Show roots')||locate(ui(),'Open from')||locate(ui(),'Show navigation drawer');
+      if(nav)tap(nav);
+      let downloads;try{downloads=await waitFor(()=>locate(ui(),'Downloads'),'S33_ANDROID_DOWNLOADS_NOT_FOUND',8000);}catch{}
+      if(downloads)tap(downloads);
+      point=await waitFor(()=>locate(ui(),name),'S33_ANDROID_FIXTURE_FILE_NOT_VISIBLE',18000);
+    }
+    tap(point);
+    await waitFor(()=>evaluate("document.querySelector('#craft-submit input[type=file]')?.files[0]?.name==="+JSON.stringify(name)),'S33_ANDROID_REAL_PICKER_RESULT_MISSING',25000);
+  }
+  try{
+    // Fixed synthetic sources only. A truly oversized portrait file, not padding.
+    const encode=(name,size,t,crf)=>exec('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size='+size+':rate=30','-t',t,'-c:v','libx264','-preset','ultrafast','-crf',crf,'-threads','1',join(folder,name)],30000);
+    encode(good,'360x640','2.5','25');encode(large,'720x1280','5','0');
+    check((await stat(join(folder,large))).size>4*1024*1024&&(await stat(join(folder,good))).size<4*1024*1024,'S33_ANDROID_FIXTURE_SIZES');
+    adb('shell','mkdir','-p','/sdcard/Download');for(const name of [good,large]){adb('push',join(folder,name),'/sdcard/Download/'+name);try{adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/'+name);}catch{/* Some API levels disallow the deprecated scanner broadcast; actual DocumentsUI must still show the file. */}}
+    check(!adb('shell','pm','list','packages',pkg).includes(pkg),'S33_ANDROID_FIXTURE_PACKAGE_EXISTS');
+    check(adb('install',apk).includes('Success'),'S33_ANDROID_FIXTURE_INSTALL');installed=true;
+    check(!adb('reverse','--list').includes('tcp:18765'),'S33_ANDROID_REVERSE_PORT_BUSY');adb('reverse','tcp:18765','tcp:'+u.port);reverse=true;
+    adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','am','start','-W','-n',pkg+'/de.niknight1403.speziell.MainActivity');
+    const pid=await waitFor(()=>adb('shell','pidof',pkg),'S33_ANDROID_FIXTURE_PROCESS');check(/^\d+$/.test(pid),'S33_ANDROID_FIXTURE_PID');
+    port=Number(adb('forward','tcp:0','localabstract:webview_devtools_remote_'+pid));check(port>0&&port<65536,'S33_ANDROID_DEBUG_PORT');
+    const target=await waitFor(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page'&&x.url.startsWith(origin+'/')&&x.webSocketDebuggerUrl),'S33_ANDROID_FIXTURE_WEBVIEW',25000);
+    const endpoint=new URL(target.webSocketDebuggerUrl);check(endpoint.protocol==='ws:'&&/^\/devtools\/page\/[A-Za-z0-9._-]+$/.test(endpoint.pathname),'S33_ANDROID_DEBUG_TARGET');
+    ws=new WebSocket('ws://127.0.0.1:'+port+endpoint.pathname);
+    await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('S33_ANDROID_SOCKET_TIMEOUT')),10000);ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('S33_ANDROID_SOCKET_ERROR'));},{once:true});});
+    ws.addEventListener('message',ev=>{const m=JSON.parse(ev.data);if(m.method==='Network.requestWillBeSent'&&m.params.request.url===origin+'/craft/cards'&&m.params.request.method==='POST')networkPosts++;const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.error?p.reject(new Error('S33_ANDROID_CDP_ERROR')):p.resolve(m.result);}});
+    await cdp('Network.enable');await cdp('Page.navigate',{url:origin+'/studio'});
+    await login(specialist);await waitFor(()=>evaluate("!!document.querySelector('#craft-submit')"),'S33_ANDROID_STUDIO_MISSING',25000);
+    await evaluate("(()=>{const f=document.querySelector('#craft-submit');f.querySelector('select').value='bewegliche-boeden';f.querySelector('input:not([type=file]):not([type=checkbox])').value="+JSON.stringify(title)+";f.querySelector('textarea').value='Rein synthetische Android-Prüfaufnahme ohne Kunden oder Aufträge.';f.querySelector('input[type=checkbox]').checked=true;return true})()");
+    await selectFile(large);await waitFor(()=>evaluate("document.querySelector('#craft-media-status').dataset.phase==='error'&&document.querySelector('#craft-media-status').textContent.includes('4 MB')"),'S33_ANDROID_SIZE_GUIDANCE');
+    await evaluate("document.querySelector('#craft-submit button[type=submit]').click()",true);await sleep(300);
+    check(networkPosts===0&&await evaluate("document.querySelector('#craft-submit input:not([type=file]):not([type=checkbox])').value==="+JSON.stringify(title)),'S33_ANDROID_OVERSIZE_UPLOADED_OR_DRAFT_LOST');
+    await selectFile(good);await waitFor(()=>evaluate("document.querySelector('#craft-media-status').dataset.phase==='ready'&&document.querySelector('.craft-draft-preview video').videoHeight>document.querySelector('.craft-draft-preview video').videoWidth"),'S33_ANDROID_PORTRAIT_PREVIEW',25000);
+    check(networkPosts===0,'S33_ANDROID_PREVIEW_UPLOADED');
+    await evaluate("document.querySelector('#craft-submit button[type=submit]').click()",true);await waitFor(()=>evaluate("document.getElementById('message').textContent.includes('Meisterstück eingereicht')"),'S33_ANDROID_UPLOAD_FAILED',35000);
+    const row=(await db.query('SELECT id,status,mime FROM craft_cards WHERE title=$1',[title])).rows[0];check(row?.status==='pending'&&row?.mime==='video/mp4'&&networkPosts===1,'S33_ANDROID_UPLOAD_ROW');cardId=row.id;
+    adminToken=(await call('/auth/login','POST',null,{email:admin.email,password:admin.password})).token;
+    specialistToken=(await call('/auth/login','POST',null,{email:specialist.email,password:specialist.password})).token;
+    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:true});
+    await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('message').dataset.logoutStatus==='confirmed'"),'S33_ANDROID_STUDIO_LOGOUT');
+    await cdp('Page.navigate',{url:origin+'/'});await login(customer);
+    await waitFor(()=>evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Meisterstücke ansehen')"),'S33_ANDROID_FEED_ENTRY');
+    await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Meisterstücke ansehen').click()",true);
+    const selector="Array.from(document.querySelectorAll('.craft-card')).find(c=>c.querySelector('h3')?.textContent==="+JSON.stringify(title)+")";
+    await waitFor(()=>evaluate('!!('+selector+')'),'S33_ANDROID_APPROVED_CARD_MISSING');
+    await evaluate('('+selector+").querySelector('button').click()",true);
+    await waitFor(()=>evaluate('('+selector+").querySelector('video')?.videoWidth>0"),'S33_ANDROID_VIDEO_DECODE',25000);
+    const video='('+selector+").querySelector('video')";
+    check(await evaluate('(()=>{const v='+video+';return v.muted&&v.playsInline&&v.videoHeight>v.videoWidth})()'),'S33_ANDROID_PORTRAIT_MUTED');
+    const sample='(()=>{const v='+video+";const c=document.createElement('canvas');c.width=32;c.height=32;const x=c.getContext('2d');x.drawImage(v,0,0,32,32);return Array.from(x.getImageData(0,0,32,32).data)})()";
+    await evaluate(video+'.play()',true);const first=await evaluate(sample);
+    await waitFor(()=>evaluate(video+'.currentTime>0.6'),'S33_ANDROID_PLAYBACK_NOT_ADVANCING');const second=await evaluate(sample);await evaluate(video+'.pause()');
+    check(first.some((v,i)=>Math.abs(v-second[i])>20),'S33_ANDROID_PIXELS_NOT_MOVING');
+    await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'S33_ANDROID_CUSTOMER_LOGOUT');
+    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:false});await call('/craft/cards/'+cardId,'DELETE',specialistToken);cardId=null;
+    console.log('PASS S33 real Android system picker, large portrait rejection without upload, real valid portrait upload and admin approval, muted customer playback with changed decoded pixels.');
+  } finally {
+    try{ws?.close();}catch{};for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('S33_ANDROID_CLOSED'));}
+    // DB and devices are checked synthetic fixtures; cleanup affects only known owned objects.
+    if(cardId&&specialistToken)await call('/craft/cards/'+cardId,'DELETE',specialistToken).catch(()=>{});
+    if(port)adb('forward','--remove','tcp:'+port);if(reverse)adb('reverse','--remove','tcp:18765');
+    if(installed){check(adb('uninstall',pkg).includes('Success'),'S33_ANDROID_FIXTURE_UNINSTALL');}
+    adb('shell','rm','-f',...paths,'/sdcard/speziell-s33-ui.xml');await rm(folder,{recursive:true,force:true});
+  }
+}

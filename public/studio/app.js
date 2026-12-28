@@ -205,17 +205,28 @@ async function craftOwnSection(reload){
   const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));
   const title=field('Name deiner Idee',{minLength:3,maxLength:100,placeholder:'z. B. leuchtende Kristallwand'});
   const description=el('textarea',{required:true,minLength:15,maxLength:1200,rows:4,placeholder:'Was ist daran besonders? Materialien, Technik und möglicher Einsatz.'});
-  const media=field('Foto oder MP4',{type:'file',accept:'image/*,video/mp4'});
+  const media=field('Foto oder MP4',{type:'file',accept:'image/*,video/mp4,.mp4'});
+  const draft=window.SpeziellCraft.draftMedia(media.input,el);
   const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
-  const submit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},media,{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese eigene Arbeitsprobe intern zeigen. Keine Kunden-, Kontakt- oder sonstigen personenbezogenen Daten; alle nötigen Rechte liegen vor.')}], 'Meisterstück zur internen Prüfung einreichen',async()=>{
-    const epoch=sessionEpoch,file=media.input.files[0];if(!file||!rights.checked)throw new Error('Bitte Datei und Einwilligung prüfen.');
-    if(file.size>4*1024*1024)throw new Error('Datei höchstens 4 MB. Bitte vorher kürzen oder verkleinern.');
-    let blob;
-    if(file.type.startsWith('image/'))blob=await toJpeg(file);
-    else if(file.type==='video/mp4'||file.name.toLowerCase().endsWith('.mp4'))blob=new Blob([file],{type:'video/mp4'});
-    else throw new Error('Bitte Foto oder MP4 auswählen.');
-    const base64=await mediaBase64(blob);assertSession(epoch);
-    await api('POST','/craft/cards',{category:category.input.value,title:title.input.value,description:description.value,mime:blob.type,base64,rights:true});
+  const submit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},media,{node:draft.panel},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese eigene Arbeitsprobe intern zeigen. Keine Kunden-, Kontakt- oder sonstigen personenbezogenen Daten; alle nötigen Rechte liegen vor.')}], 'Meisterstück zur internen Prüfung einreichen',async()=>{
+    const epoch=sessionEpoch;
+    if(!rights.checked)throw new Error('Bitte Rechte bestätigen.');
+    const {file,kind}=await draft.prepare();assertSession(epoch);
+    const values={category:category.input.value,title:title.input.value,description:description.value,rights:true};
+    const fields=[category.input,title.input,description,rights];
+    draft.lock(true);fields.forEach(f=>{f.disabled=true;});
+    try{
+      draft.say('Datei wird vorbereitet …','preparing');
+      const blob=kind==='image'?await toJpeg(file):new Blob([file],{type:'video/mp4'});
+      if(blob.size>4*1024*1024)throw new Error('Das vorbereitete Medium überschreitet 4 MB. Bitte verkleinern.');
+      const base64=await mediaBase64(blob);assertSession(epoch);
+      draft.say('Wird übertragen und auf dem Server geprüft. Bitte warte auf die Bestätigung.','sending');
+      await api('POST','/craft/cards',{...values,mime:blob.type,base64});
+      draft.say('Eingereicht, interne Prüfung ausstehend.','complete');
+    }catch(error){
+      if(epoch===sessionEpoch)draft.say(error.message+' Deine Angaben bleiben erhalten. Prüfe bei unklarer Übertragung zuerst deine Beiträge.','error');
+      throw error;
+    }finally{draft.lock(false);fields.forEach(f=>{f.disabled=false;});}
     return reload('Meisterstück eingereicht. Erst nach Admin-Freigabe im internen Test sichtbar.');
   });
   submit.id='craft-submit';

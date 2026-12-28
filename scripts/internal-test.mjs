@@ -16,6 +16,7 @@ import {testQuoteIntegrity} from './internal-quote-integrity.mjs';
 import {testSpecialistReadiness} from './internal-specialist-readiness.mjs';
 import {testCraftCollections} from './internal-craft-collections.mjs';
 import {testCraftGallery} from './internal-craft-gallery.mjs';
+import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -225,6 +226,10 @@ try{
   await runIsolatedStage(stageBase=>testCraftGallery({db,base:stageBase,accounts}));
   stage='S32-craft-collections';
   await runIsolatedStage(stageBase=>testCraftCollections({db,base:stageBase,accounts,fakeAccount}));
+  if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
+    stage='S33-android-media-fixture';
+    await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));
+  }
   stage='S29-backup-restore';
   // Quiesce *only* the owned local source server. No source writes during archive and checks.
   await stopChild(server);server=null;
