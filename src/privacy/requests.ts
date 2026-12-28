@@ -110,6 +110,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_messages WHERE created_at<$1) AS \"oldMessages\", "+
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
+    "(SELECT count(*)::int FROM craft_cards WHERE submitted_at<$1) AS \"oldCraftCards\", "+
     "(SELECT count(*)::int FROM media_files f WHERE f.created_at<$1 AND NOT EXISTS (SELECT 1 FROM portfolio_items p WHERE p.image_key=f.key) AND NOT EXISTS (SELECT 1 FROM showcase_projects p WHERE f.key IN(p.before_key,p.after_key)) AND NOT EXISTS (SELECT 1 FROM specialist_proofs p WHERE p.file_key=f.key)) AS \"oldUnreferencedMedia\", "+
     "(SELECT count(*)::int FROM credit_ledger WHERE created_at<$1) AS \"oldCreditRecords\", "+
     "(SELECT count(*)::int FROM billing_events WHERE received_at<$1) AS \"oldBillingEvents\", "+

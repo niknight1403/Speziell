@@ -113,8 +113,8 @@ function customerHome(niches,me) {
   const hero=el('section',{className:'atelier-hero'},
     el('div',{className:'hero-content'},
       el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),
-      el('h1',{className:'hero-title'},'Dein Wunsch.',el('br'),'Dein Spezialist.'),
-      el('p',{className:'hero-copy',textContent:'Entdecke Handwerk, das nicht jeder kann.'})),
+      el('h1',{className:'hero-title'},'Handwerk, das nicht jeder kann.'),
+      el('p',{className:'hero-copy',textContent:'Entdecke Meisterstücke und besondere Fähigkeiten.'})),
     atelierArt(),submit);
   const fields=el('fieldset',{className:'niche-fieldset'},
     el('legend',{className:'section-title'},'Fachbereiche'),
@@ -274,7 +274,7 @@ function showLogin(moveFocus=false) {
   };
   updateSignup();
   if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
-  const welcome=el('section',{className:'welcome-panel'},el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),el('h1',{textContent:'Besondere Wünsche. Besonderes Handwerk.'}),el('p',{textContent:'Speziell verbindet Projekte mit passenden Fachbetrieben.'}));
+  const welcome=el('section',{className:'welcome-panel'},el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),el('h1',{textContent:'Handwerk, das nicht jeder kann.'}),el('p',{textContent:'Speziell verbindet Projekte mit passenden Fachbetrieben.'}));
   view.replaceChildren(
     welcome,
     box('Anmelden', form([['email', 'E-Mail', 'email'], ['password', 'Passwort', 'password']], 'Anmelden',

@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {collectReviewExport,retentionInventory} from '../dist/privacy/requests.js';
 import {syntheticJpeg,attachFixtureMetadata} from './synthetic-jpeg.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 export async function testCraftGallery({db,base,accounts}){
@@ -72,6 +73,10 @@ export async function testCraftGallery({db,base,accounts}){
     await call('DELETE','/craft/cards/'+photo.id,st);
     await call('GET','/craft/cards/'+photo.id+'/media',ct,undefined,404);
     check((await db.query('SELECT count(*)::int AS n FROM craft_cards WHERE id=$1',[photo.id])).rows[0].n===0,'S31_DELETE_NOT_PERSISTED');
+    const old=await retentionInventory(db,new Date(Date.now()+60_000));
+    check(old.readOnly&&old.counts.oldCraftCards===1,'S31_RETENTION_INVENTORY_MISSING');
+    const own=(await collectReviewExport(db,specialist.id)).records.ownCraftCards;
+    check(own.length===1&&own[0].id===video.id&&own[0].mime==='video/mp4'&&!('data' in own[0]),'S31_PRIVATE_EXPORT_NOT_METADATA_ONLY');
     // Leave the hidden synthetic clip in the isolated DB for actual backup/restore.
     console.log('PASS S31 real PostgreSQL photo and MP4, browser Studio upload & customer decode, internal admin approval and withdrawal, filters, privacy, dedupe, deletion and responsive viewport.');
   }finally{await rm(folder,{recursive:true,force:true});}

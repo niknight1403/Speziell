@@ -1,5 +1,7 @@
 # S31: Meisterstücke – Handwerk, das nicht jeder kann
 
+Brand motto (login, home and page title): **Speziell – Handwerk, das nicht jeder kann.**
+
 Speziell is a place for specialists to present their particular abilities, not a generic trades directory. Existing matching, quote, reference-readiness, contact consent and closed public launch gates remain unchanged.
 
 ## Internal workflow
