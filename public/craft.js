@@ -34,5 +34,19 @@
       review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false)):null,
       remove?button('Beitrag löschen',()=>remove(row.id)):null);
   }
-  window.SpeziellCraft=Object.freeze({categories,card,clear});
+  function collection(row,options){
+    const {el,button,load,review,remove,showStatus=false}=options;
+    const members=el('div',{className:'craft-grid'},...row.members.map(member=>card(member,{el,button,load,showStatus})));
+    const detail=el('details',{className:'craft-collection-detail'},el('summary',{textContent:'Arbeitsproben ansehen ('+row.members.length+')'}),members);
+    const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
+    const approve=review&&row.status!=='approved'?button('Galerie intern freigeben',()=>review(row.id,true)):null;
+    if(approve&&!row.members_ready)approve.disabled=true;
+    return el('article',{className:'craft-collection'},el('span',{className:'craft-category',textContent:'Projektgalerie'}),
+      el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),el('p',{textContent:row.description}),
+      showStatus?el('p',{className:'craft-byline',textContent:status+' · '+row.members.length+' von '+row.expected_count+' Arbeitsproben'}):null,
+      showStatus&&!row.members_ready?el('p',{textContent:'Alle ursprünglichen Arbeitsproben müssen einzeln freigegeben sein. Fehlende oder widerrufene Inhalte sperren die Galerie.'}):null,
+      detail,approve,review&&row.status!=='hidden'?button('Galerie ausblenden',()=>review(row.id,false)):null,
+      remove?button('Nur Galerie löschen',()=>remove(row.id)):null);
+  }
+  window.SpeziellCraft=Object.freeze({categories,card,collection,clear});
 })();

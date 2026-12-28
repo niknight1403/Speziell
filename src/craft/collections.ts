@@ -1,0 +1,61 @@
+import {inTransaction,type DbExecutor} from '../billing/entitlementService.js';
+import type {Actor} from '../marketplace/marketplaceService.js';
+import {maskContacts} from '../monetization/rules.js';
+import {ShowcaseError} from '../showcase/showcaseService.js';
+const canModerate=(actor:Actor)=>{if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');};
+const complete='count(c.id)=g.expected_count AND COALESCE(bool_and(c.status=\'approved\'),false)';
+const source=`craft_collections g JOIN specialist_profiles sp ON sp.id=g.specialist_id
+ LEFT JOIN craft_collection_items i ON i.collection_id=g.id AND i.specialist_id=g.specialist_id
+ LEFT JOIN craft_cards c ON c.id=i.card_id AND c.specialist_id=g.specialist_id`;
+export class CraftCollectionService{
+  constructor(private readonly db:DbExecutor){}
+  async list(actor:Actor,scope:'feed'|'own'|'review'){
+    if(scope==='review')canModerate(actor);
+    if(scope==='own'&&actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
+    const where=scope==='own'?'sp.user_id=$1':scope==='feed'?"g.status='approved'":'TRUE';
+    const having=scope==='feed'?'HAVING '+complete:'';
+    const {rows}=await this.db.query(`SELECT g.id,g.title,g.description,g.expected_count,g.status,g.submitted_at,sp.company_name,
+       (${complete}) AS members_ready,
+       COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'description',c.description,'category',c.category,'mime',c.mime,'status',c.status,'company_name',sp.company_name) ORDER BY i.position) FILTER(WHERE c.id IS NOT NULL),'[]'::jsonb) AS members
+       FROM ${source} WHERE ($1::uuid IS NOT NULL) AND ${where} GROUP BY g.id,sp.company_name ${having} ORDER BY g.submitted_at DESC,g.id LIMIT 60`,[actor.userId]);
+    return {collections:rows};
+  }
+  async create(actor:Actor,input:{title:string;description:string;cardIds:string[];rights:true}){
+    if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
+    if(!input.rights||input.cardIds.length<2||input.cardIds.length>6||new Set(input.cardIds).size!==input.cardIds.length)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    const title=maskContacts(input.title),description=maskContacts(input.description);
+    if(title.length<3||title.length>100||description.length<15||description.length>1200)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const p=await tx.query<{id:string}>('SELECT id FROM specialist_profiles WHERE user_id=$1',[actor.userId]);
+      const owner=p.rows[0]?.id;if(!owner)throw new ShowcaseError(409,'PROFILE_MISSING');
+      const cards=await tx.query<{id:string}>('SELECT id FROM craft_cards WHERE specialist_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[owner,input.cardIds]);
+      if(cards.rows.length!==input.cardIds.length)throw new ShowcaseError(404,'NOT_FOUND');
+      const q=await tx.query<{total:number;own:number}>('SELECT count(*)::int AS total,count(*) FILTER(WHERE specialist_id=$1)::int AS own FROM craft_collections',[owner]);
+      if(q.rows[0]!.own>=4||q.rows[0]!.total>=60)throw new ShowcaseError(409,'COLLECTION_LIMIT');
+      const inserted=await tx.query<{id:string}>(`INSERT INTO craft_collections(specialist_id,title,description,expected_count) VALUES($1,$2,$3,$4) RETURNING id`,[owner,title,description,input.cardIds.length]);
+      const id=inserted.rows[0]!.id;
+      await tx.query(`INSERT INTO craft_collection_items(collection_id,specialist_id,card_id,position)
+         SELECT $1,$2,u.card_id,u.position::int FROM unnest($3::uuid[]) WITH ORDINALITY AS u(card_id,position)`,[id,owner,input.cardIds]);
+      return {id,status:'pending'};
+    });
+  }
+  async review(actor:Actor,id:string,approved:boolean){
+    canModerate(actor);
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const {rows}=await tx.query<{id:string}>(`UPDATE craft_collections g SET status=$2,reviewed_at=now() WHERE g.id=$1 AND g.status<>$2
+        AND ($2='hidden' OR (SELECT ${complete} FROM craft_collection_items i JOIN craft_cards c ON c.id=i.card_id AND c.specialist_id=g.specialist_id WHERE i.collection_id=g.id)) RETURNING id`,[id,approved?'approved':'hidden']);
+      if(!rows[0])throw new ShowcaseError(409,'COLLECTION_NOT_READY');
+      return {reviewed:true};
+    });
+  }
+  async remove(actor:Actor,id:string){
+    if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const {rows}=await tx.query('DELETE FROM craft_collections g USING specialist_profiles sp WHERE g.id=$1 AND g.specialist_id=sp.id AND sp.user_id=$2 RETURNING g.id',[id,actor.userId]);
+      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');return {deleted:true};
+    });
+  }
+}

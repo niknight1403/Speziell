@@ -11,6 +11,10 @@ for attempt in $(seq 1 90); do
   sleep 3
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+# Keep the dedicated emulator awake; this is not a real user's handset.
+adb shell svc power stayon true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
 adb shell input keyevent 82
 adb shell cmd connectivity airplane-mode disable
 adb shell svc wifi enable
@@ -99,10 +103,16 @@ import os,sys,xml.etree.ElementTree as ET
 known=('Neu laden','Erneut versuchen','Verbindung nicht verfügbar','Neu registrieren','Konto anlegen','Anmelden','Anfragen')
 try:
     texts={n.get('text') for n in ET.parse(sys.argv[1]).iter('node')}
+    nodes=list(ET.parse(sys.argv[1]).iter('node'))
     print('Guest UI diagnostic: '+', '.join(k+'='+str(k in texts) for k in known))
+    print('Guest package diagnostic: '+','.join(sorted({n.get('package','') for n in nodes if n.get('package')})[:12]))
 except (OSError,ET.ParseError):
     print('Guest UI diagnostic: no readable XML')
 PY
+  adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' | head -2 || true
+  adb shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -2 || true
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard || true
   if grep -Fq 'text="Erneut versuchen"' "$OUT/app-live.xml"; then
     tap_text 'Erneut versuchen' "$OUT/app-live.xml"
   elif grep -Fq 'text="Neu laden"' "$OUT/app-live.xml"; then

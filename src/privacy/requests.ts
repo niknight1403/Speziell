@@ -63,6 +63,7 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
+  ownCraftCollections:'SELECT g.id,g.title,g.description,g.expected_count,g.status,g.submitted_at,g.reviewed_at,ARRAY(SELECT i.card_id FROM craft_collection_items i WHERE i.collection_id=g.id ORDER BY i.position) AS card_ids FROM craft_collections g JOIN specialist_profiles sp ON sp.id=g.specialist_id WHERE sp.user_id=$1',
   ownCraftCards:'SELECT c.id,c.category,c.title,c.description,c.mime,octet_length(c.data) AS bytes,c.status,c.rights_confirmed_at,c.submitted_at,c.reviewed_at FROM craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id WHERE sp.user_id=$1',
   ownShowcaseProjects:'SELECT p.id,p.inquiry_id,p.tag,p.region,p.title,p.room_type,p.budget_min_eur,p.budget_max_eur,p.duration_days,p.before_key,p.after_key,p.consent_at,p.created_at FROM showcase_projects p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   customerProjectConsent:'SELECT p.id,p.inquiry_id,p.title,p.consent_at,p.created_at FROM showcase_projects p JOIN inquiries i ON i.id=p.inquiry_id WHERE i.customer_id=$1',
@@ -111,6 +112,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
     "(SELECT count(*)::int FROM craft_cards WHERE submitted_at<$1) AS \"oldCraftCards\", "+
+    "(SELECT count(*)::int FROM craft_collections WHERE submitted_at<$1) AS \"oldCraftCollections\", "+
     "(SELECT count(*)::int FROM media_files f WHERE f.created_at<$1 AND NOT EXISTS (SELECT 1 FROM portfolio_items p WHERE p.image_key=f.key) AND NOT EXISTS (SELECT 1 FROM showcase_projects p WHERE f.key IN(p.before_key,p.after_key)) AND NOT EXISTS (SELECT 1 FROM specialist_proofs p WHERE p.file_key=f.key)) AS \"oldUnreferencedMedia\", "+
     "(SELECT count(*)::int FROM credit_ledger WHERE created_at<$1) AS \"oldCreditRecords\", "+
     "(SELECT count(*)::int FROM billing_events WHERE received_at<$1) AS \"oldBillingEvents\", "+

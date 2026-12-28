@@ -2,6 +2,7 @@ const ERRORS = {
   INVALID_CREDENTIALS: 'E-Mail oder Passwort stimmt nicht.', UNAUTHORIZED: 'Bitte neu anmelden.',
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
+  COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
   CRAFT_INVALID_MEDIA:'Bitte ein echtes Foto oder kurzes MP4 (max. 4 MB, 12 Sekunden) wählen.', CRAFT_LIMIT:'Das kostenlose Galerie-Limit ist erreicht. Lösche einen eigenen Beitrag.', CRAFT_DUPLICATE:'Dieses Medium ist bereits eingereicht.', CRAFT_VIDEO_UNAVAILABLE:'Videoprüfung ist auf diesem Server noch nicht verfügbar.',
   NICHE_REQUIRED:'Wähle einen aktiven Fachbereich.', FILE_BUSY:'Bildprüfung ausgelastet. Bitte versuche es gleich erneut.', BAD_REQUEST: 'Die Datei ist zu groß oder ungültig (höchstens 5 MB).', FILE_LIMIT: 'Du hast die Höchstzahl von 100 Dateien erreicht.',
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
@@ -172,6 +173,33 @@ async function craftMedia(id){
   const blob=await (await request('GET','/craft/cards/'+encodeURIComponent(id)+'/media')).blob();assertSession(epoch);return blob;
 }
 function mediaBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Datei ist nicht lesbar.'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(blob);});}
+async function craftOwnCollections(cards,reload){
+  const {collections}=await api('GET','/craft/collections?scope=own');
+  const title=field('Galerietitel',{minLength:3,maxLength:100,placeholder:'z. B. Vom Rohboden zum Unikat'});
+  const description=el('textarea',{required:true,minLength:15,maxLength:1200,rows:4});
+  const picks=cards.map(c=>({id:c.id,input:el('input',{type:'checkbox',className:'craft-checkbox',value:c.id}),title:c.title}));
+  const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+  const fieldset=el('fieldset',{className:'craft-picks'},el('legend',{textContent:'Zwei bis sechs Arbeitsproben auswählen'}),...picks.map(p=>el('label',{className:'craft-rights'},p.input,p.title)));
+  const submit=form([title,{input:description,node:el('label',{},'Projekt und Besonderheiten beschreiben',description)},{node:fieldset},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese Arbeitsproben gemeinsam im internen Test zeigen.')}], 'Projektgalerie anlegen',async()=>{
+    const cardIds=picks.filter(p=>p.input.checked).map(p=>p.id);
+    if(cardIds.length<2||cardIds.length>6||!rights.checked)throw new Error('Zwei bis sechs eigene Arbeitsproben und die Rechtebestätigung sind erforderlich.');
+    await api('POST','/craft/collections',{title:title.input.value,description:description.value,cardIds,rights:true});
+    return reload('Projektgalerie angelegt. Separate Admin-Prüfung erforderlich.');
+  });
+  submit.id='craft-collection-form';submit.querySelector('button').disabled=cards.length<2;
+  return section('Projektgalerien',hint('Kombiniere zwei bis sechs vorhandene Foto- und Videobeiträge zu einem Projekt. Dateien werden nicht kopiert und bleiben beim Löschen einer Galerie erhalten. Fehlende oder widerrufene Beiträge blenden die Galerie aus.'),submit,
+    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,remove:async id=>{
+      if(!confirm('Nur die Galerie löschen, einzelne Arbeitsproben behalten?'))return '';await api('DELETE','/craft/collections/'+id);return reload('Galerie gelöscht, Arbeitsproben bleiben erhalten.');
+    }})),'Noch keine Projektgalerien.'));
+}
+async function craftReviewCollections(){
+  const {collections}=await api('GET','/craft/collections?scope=review');
+  return section('Projektgalerien intern prüfen',hint('Eine Galerie wird erst nach individueller Freigabe sämtlicher ursprünglicher Arbeitsproben sichtbar.'),
+    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,review:async(id,approved)=>{
+      if(!confirm(approved?'Diese zusammengehörige Projektgalerie im internen Test freigeben?':'Diese Projektgalerie ausblenden?'))return '';
+      await api('POST','/craft/collections/'+id+'/review',{approved});await showAdmin();return 'Galerieprüfung gespeichert.';
+    }})),'Keine Projektgalerien.'));
+}
 async function craftOwnSection(reload){
   const {cards}=await api('GET','/craft/cards?scope=own');
   const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));
@@ -191,10 +219,12 @@ async function craftOwnSection(reload){
     return reload('Meisterstück eingereicht. Erst nach Admin-Freigabe im internen Test sichtbar.');
   });
   submit.id='craft-submit';
-  return section('Mein Handwerks-Atelier',hint('Zeige eigene Ideen als Foto oder kurzen stummen MP4-Clip (höchstens 12 Sekunden, 4 MB). Jeder Beitrag wird separat geprüft; keine öffentliche Veröffentlichung. Maximal 8 Beiträge und 8 MB gespeicherte Medien pro Betrieb.'),submit,
+  const projectCollections=await craftOwnCollections(cards,reload);
+  const own=section('Mein Handwerks-Atelier',hint('Zeige eigene Ideen als Foto oder kurzen stummen MP4-Clip (höchstens 12 Sekunden, 4 MB). Jeder Beitrag wird separat geprüft; keine öffentliche Veröffentlichung. Maximal 8 Beiträge und 8 MB gespeicherte Medien pro Betrieb.'),submit,
     ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,remove:async id=>{
       if(!confirm('Diesen Beitrag und seine Datei endgültig löschen?'))return '';await api('DELETE','/craft/cards/'+id);return reload('Beitrag gelöscht.');
     }})),'Noch keine Meisterstücke.'));
+  return [own,projectCollections];
 }
 async function craftAdminSection(){
   const {cards}=await api('GET','/craft/cards?scope=review');
@@ -283,7 +313,7 @@ async function showSpecialist() {
 
   const craft=await craftOwnSection(reload);
   show(
-    craft,
+    ...craft,
     section(data.profile.company_name, hint(`Credits: ${data.credits}`), profileForm),
     section('Vorstellungsfoto und Referenzen', hint('Nur eigene, technisch geprüfte Fotos verwenden. Ein Foto ist im internen Test privat; öffentlich erst bei rechtlicher und öffentlicher Freigabe. Alte Platzhalter zählen nicht.'),...readyItems,coverForm),
     section('Projekte', ...listOr(projects, 'Noch keine Projekte.')),
@@ -444,9 +474,9 @@ async function showPilot() {
 
 async function showAdmin() {
   const data = await api('GET', '/studio/admin');
-  const craft=await craftAdminSection();
+  const [craft,collections]=await Promise.all([craftAdminSection(),craftReviewCollections()]);
   show(
-    craft,
+    craft,collections,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),

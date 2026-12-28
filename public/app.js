@@ -341,7 +341,7 @@ async function showHome(moveFocus=true) {
 
 async function showCraftGallery(me,category='') {
   const epoch=sessionEpoch;
-  const data=await api('GET','/craft/cards?scope=feed'+(category?'&category='+encodeURIComponent(category):''));
+  const [data,groups]=await Promise.all([api('GET','/craft/cards?scope=feed'+(category?'&category='+encodeURIComponent(category):'')),api('GET','/craft/collections?scope=feed')]);
   assertSession(epoch);
   const filter=el('select',{value:category},el('option',{value:'',textContent:'Alle Ideen'}),...window.SpeziellCraft.categories.map(([value,text])=>el('option',{value,textContent:text})));
   filter.value=category;
@@ -353,7 +353,9 @@ async function showCraftGallery(me,category='') {
     button('Zurück zur Startseite',()=>showHome()),el('label',{},'Ideen filtern',filter),button('Filter anwenden',()=>showCraftGallery(me,filter.value)));
   const cards=el('div',{className:'craft-grid'},...data.cards.map(r=>window.SpeziellCraft.card(r,{el,button,load})));
   if(!data.cards.length)cards.append(el('p',{textContent:'Hier ist Platz für neue Ideen. Noch keine intern freigegebenen Meisterstücke in dieser Kategorie.'}));
-  content.append(cards);
+  const collections=groups.collections.filter(g=>!category||g.members.some(m=>m.category===category));
+  if(collections.length)content.append(el('h3',{textContent:'Projektgalerien'}),el('div',{className:'craft-collections'},...collections.map(g=>window.SpeziellCraft.collection(g,{el,button,load}))));
+  content.append(el('h3',{textContent:'Einzelne Meisterstücke'}),cards);
   if(me.role==='SPECIALIST')content.append(el('a',{href:'/studio',textContent:'Eigene Arbeit einreichen'}));
   view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }

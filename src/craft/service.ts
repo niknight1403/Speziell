@@ -30,7 +30,7 @@ export class CraftService {
     if(!id)throw new ShowcaseError(409,'PROFILE_MISSING');
     if(!input.rights)throw new ShowcaseError(400,'VALIDATION_FAILED');
     const title=maskContacts(input.title),description=maskContacts(input.description);
-    if(title.length<3||description.length<15)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    if(title.length<3||title.length>100||description.length<15||description.length>1200)throw new ShowcaseError(400,'VALIDATION_FAILED');
     const usageSql=`SELECT COALESCE(sum(octet_length(data)) FILTER(WHERE specialist_id=$1),0)::int AS own, COALESCE(sum(octet_length(data)),0)::int AS total,count(*) FILTER(WHERE specialist_id=$1)::int AS count,count(*)::int AS all_count FROM craft_cards`;
     type Usage={own:number;total:number;count:number;all_count:number};
     const checkUsage=(u:Usage,bytes:number)=>{if(u.count>=8||u.all_count>=60||u.own+bytes>USER_BYTES||u.total+bytes>GLOBAL_BYTES)throw new ShowcaseError(409,'CRAFT_LIMIT');};
@@ -55,14 +55,18 @@ export class CraftService {
   }
   async review(actor:Actor,id:string,approved:boolean) {
     if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');
-    const {rows}=await this.db.query('UPDATE craft_cards SET status=$2,reviewed_at=now() WHERE id=$1 AND status<>$2 RETURNING id',[id,approved?'approved':'hidden']);
-    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
-    return {reviewed:true};
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const {rows}=await tx.query('UPDATE craft_cards SET status=$2,reviewed_at=now() WHERE id=$1 AND status<>$2 RETURNING id',[id,approved?'approved':'hidden']);
+      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');return {reviewed:true};
+    });
   }
   async remove(actor:Actor,id:string) {
     if(actor.role!=='SPECIALIST' && actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');
-    const {rows}=await this.db.query(`DELETE FROM craft_cards c USING specialist_profiles sp WHERE c.specialist_id=sp.id AND c.id=$2 AND (${OWN} OR $3::boolean) RETURNING c.id`,[actor.userId,id,actor.role==='ADMIN']);
-    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
-    return {deleted:true};
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const {rows}=await tx.query(`DELETE FROM craft_cards c USING specialist_profiles sp WHERE c.specialist_id=sp.id AND c.id=$2 AND (${OWN} OR $3::boolean) RETURNING c.id`,[actor.userId,id,actor.role==='ADMIN']);
+      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');return {deleted:true};
+    });
   }
 }
