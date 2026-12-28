@@ -99,3 +99,47 @@ a{color:var(--green)}
 button,select{overflow-wrap:anywhere}
 select{white-space:normal}
 @media (max-width:42rem){.section-nav .nav-action{flex-basis:min(100%,4rem)}}
+
+/* Werkstatt */
+:root{--ink:#172e29;--green:#164b40;--paper:#f8f6f1;--surface:#fffefa;--line:#deded4;--gold:#ffcf8d;--pale:#dcece4}
+.brand{font-size:2rem}
+.brand-mark{width:34px;height:34px;background:var(--ink);color:var(--gold);padding:6px;border-radius:11px}
+section,.editor{padding:clamp(1rem,3vw,1.65rem);box-shadow:0 6px 24px #172e2907}
+.auth-layout .welcome-panel,.atelier-hero,.gallery-head{
+ background:linear-gradient(95deg,#071d19f7,#0b211bbb 40%,#09171211 90%),url('/atelier.webp') center 53%/cover;
+ color:white;border-radius:22px;padding:clamp(1.3rem,5vw,3rem)
+}
+.welcome-panel h1,.gallery-head h1{font:500 clamp(3.2rem,7vw,5rem)/.97 var(--serif);letter-spacing:-.055em;margin:1.2rem 0}
+.welcome-panel em,.eyebrow{color:var(--gold)}
+.welcome-panel p:not(.eyebrow),.gallery-head p:last-child{max-width:23rem;line-height:1.55;text-wrap:pretty;margin-bottom:1rem}
+.welcome-panel button{background:var(--gold);border-color:transparent;color:var(--ink);padding:.8rem 1rem}
+.welcome-panel button+button{background:#10241fa3;color:white;border-color:#ffffff92}
+.auth-layout h2,.account-layout h2,.piece h2{font:600 1.55rem/1.16 var(--serif)}
+.auth-layout button[type=submit]{width:100%}
+.auth-layout section:not(.welcome-panel) p,.piece small,.gallery>p{font-size:.92rem;color:var(--muted)}
+.atelier-hero .atelier-art{display:none}
+.atelier-hero .hero-content{grid-column:1/-1;max-width:21rem}
+.section-nav{position:sticky;bottom:0;z-index:3;background:var(--surface);padding-bottom:max(.45rem,env(safe-area-inset-bottom));box-shadow:0 -8px 26px #13291e09}
+.section-nav .nav-action{flex:1 1 0;padding:.1rem;font-size:clamp(.65rem,2.7vw,.8rem)}
+main{scroll-padding-bottom:6rem}
+input,textarea,select,button,summary{scroll-margin-bottom:7rem}
+.gallery{display:block}
+.gallery-head,.filters,.piece-grid,.piece{min-width:0;overflow-wrap:anywhere}
+.filters,.piece-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}
+.filters{grid-template-columns:2fr 1fr auto;align-items:end;margin-top:1rem}
+.filters>*{margin:0;min-width:0}
+.piece{overflow:hidden;padding:0}
+.piece img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#ebe6da}
+.piece-body{padding:1.25rem}
+.piece h2{margin:.5rem 0}
+.piece strong{color:var(--green)}
+.description{white-space:pre-line}
+.editor{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin-top:1rem}
+summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;padding:.65rem 0}
+.consent input{display:inline;width:20px;height:20px;min-height:0;vertical-align:middle;accent-color:var(--green)}
+@media(max-width:620px){
+ .auth-layout .welcome-panel,.atelier-hero,.gallery-head{background-image:linear-gradient(15deg,#061915 2%,#091c18ba 49%,#08161233),url('/atelier.webp');background-position:66% center}
+ .welcome-panel button{width:100%;margin-right:0}
+ .filters{grid-template-columns:1fr;gap:.45rem}
+ .section-nav .nav-action{flex-basis:0}
+}

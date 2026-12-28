@@ -5,10 +5,11 @@ const logout = document.getElementById('logout');
 const a11y=window.SpeziellA11y;
 const notice=(text,error=false,moveFocus=error)=>a11y.announce(msg,text,error,moveFocus);
 let token = localStorage.getItem('token');
-let sessionEpoch=0;
+let sessionEpoch=0, destination='home';
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 
 const ERRORS = {
+  PROFILE_REQUIRED:'Bitte speichere zuerst dein Betriebsprofil.', PIECE_CHANGED:'Schon angefragt oder nicht mehr verfügbar. Bitte aktualisieren.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_CREDENTIALS: 'E-Mail oder Passwort ist falsch.',
   EMAIL_TAKEN: 'Diese E-Mail ist bereits registriert.', LEGAL_NOTICES_REQUIRED:'Neue Registrierungen sind bis zur vollständigen Freigabe der Rechtshinweise gesperrt.', PUBLIC_SIGNUP_CLOSED:'Neue Registrierungen sind noch nicht öffentlich freigegeben.', RATE_LIMITED: 'Zu viele Versuche. Bitte kurz warten.',
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
@@ -44,6 +45,7 @@ function el(tag, props, ...children) {
 const box = (title, ...children) => el('section', null, el('h2', { textContent: title }), ...children);
 const SVG_NS='http://www.w3.org/2000/svg';
 const iconPaths={
+  gem:'M3 9 8 3h8l5 6-9 12Z M3 9h18 M8 3l4 18 4-18',
   mark:'M3 16 12 3 21 16 M7 16h10 M4 20h16 M9 10h6',
   arrow:'M4 12h15m-6-6 6 6-6 6',
   home:'M3 11 12 4 21 11 M5 10v10h14V10 M10 20v-6h4v6',
@@ -163,6 +165,7 @@ function initNav(){
     const b=el('button',{type:'button',className:'nav-action'},svgIcon(icon),el('span',{textContent:label}));
     b.dataset.nav=kind;
     b.addEventListener('click',()=>runControl(b,async()=>{
+      if(kind==='pieces'){await showPieces();return;}
       if(kind==='messages'){await showMessageInbox();return;}
       await showHome(kind!=='inquiries');
       if(kind==='inquiries'){
@@ -172,7 +175,7 @@ function initNav(){
     }));
     return b;
   };
-  nav.replaceChildren(target('home','Start','home'),target('inquiries','Anfragen','inbox'),target('messages','Nachrichten','inbox'),
+  nav.replaceChildren(target('home','Start','home'),target('pieces','Unikate','gem'),target('inquiries','Anfragen','inbox'),target('messages','Post','inbox'),
     el('a',{href:'/studio',className:'nav-action'},svgIcon('studio'),el('span',{textContent:'Studio'})));
 }
 
@@ -258,7 +261,7 @@ function showLogin(moveFocus=false) {
     token = (await api('POST', path, data)).token;
     sessionEpoch++;delete msg.dataset.logoutStatus;notice('');
     localStorage.setItem('token', token);
-    const epoch=sessionEpoch;try{await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){showRecovery();notice(err.message,true);}}
+    const epoch=sessionEpoch;try{if(destination==='pieces')await showPieces();else await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){showRecovery();notice(err.message,true);}}
   };
   const registration = form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],
     ['role', 'Ich bin', 'select', 'CUSTOMER', [['CUSTOMER', 'Kunde / Kundin'], ['SPECIALIST', 'Handwerksbetrieb']]]],
@@ -274,13 +277,21 @@ function showLogin(moveFocus=false) {
   };
   updateSignup();
   if (window.speziellPublicSignupAllowed===undefined) document.addEventListener('speziell-legal-status',updateSignup,{once:true});
-  const welcome=el('section',{className:'welcome-panel'},el('p',{className:'eyebrow',textContent:'Nicht von der Stange'}),el('h1',{textContent:'Besondere Wünsche. Besonderes Handwerk.'}),el('p',{textContent:'Speziell verbindet Projekte mit passenden Fachbetrieben.'}));
-  view.replaceChildren(
-    welcome,
-    box('Anmelden', form([['email', 'E-Mail', 'email'], ['password', 'Passwort', 'password']], 'Anmelden',
-      (d) => enter('/auth/login', d))),
-    box('Neu registrieren',registrationNotice,registration),
-  );
+  destination='home';
+  const heading=el('h2',null,'Anmelden');
+  const login=el('section',{id:'entry'},heading,form([['email','E-Mail','email'],['password','Passwort','password']],'Anmelden',d=>enter('/auth/login',d)));
+  function choose(kind){
+    destination=kind;
+    heading.textContent=kind==='pieces'?'Für Unikate anmelden':'Für Handwerk anmelden';
+    login.querySelector('input').focus();
+    login.scrollIntoView({block:'center'});
+  }
+  const welcome=el('section',{className:'welcome-panel'},
+    el('p',{className:'eyebrow'},'Speziell  /  Handwerk & Design'),
+    el('h1',null,'Von Hand.',el('br'),el('em',null,'Für dich.')),
+    el('p',null,'Finde den passenden Betrieb für deine Idee oder entdecke handgefertigte Einzelstücke.'),
+    button('Handwerk finden',()=>choose('home')),button('Unikate entdecken',()=>choose('pieces')));
+  view.replaceChildren(welcome,login,box('Neu registrieren',el('p',null,'Suche als Kunde oder biete als Betrieb deine Fähigkeiten und Einzelstücke an.'),registrationNotice,registration));
   a11y.prepare(view);
   if(moveFocus)a11y.focusHeading(view);
 }
@@ -552,4 +563,111 @@ async function showInquiry(id, me, openThreadId=null) {
 initNav();
 logout.onclick=signOut;
 document.getElementById('home').onclick = (event) => { event.preventDefault(); run(()=>showHome(true)); };
-run(showHome);
+run(()=>showHome(false));
+
+async function scaledPhoto(file){
+  const bitmap=await createImageBitmap(file);
+  const canvas=el('canvas');
+  const scale=Math.min(1,1400/Math.max(bitmap.width,bitmap.height));
+  canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+  canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  bitmap.close();
+  for(const quality of [.86,.72,.55]){
+    const photo=canvas.toDataURL('image/jpeg',quality).split(',')[1];
+    if(photo.length<=950000)return photo;
+  }
+  throw new Error('Das Foto ist zu groß. Bitte wähle einen kleineren Ausschnitt.');
+}
+
+function pieceEditor(categories){
+  const editor=form([['title','Titel (3–90 Zeichen)','text'],['category','Kategorie','select',null,categories.map(c=>[c,c])],
+    ['details','Material, Maße und Übergabe (10–1200 Zeichen)','textarea'],
+    ['price','Preis in Euro','number'],['photo','Eigenes Foto','file']],
+    'Unikat einstellen',async d=>{
+      const photo=await scaledPhoto(editor.elements.photo.files[0]);
+      await api('POST','/pieces',{title:d.title,category:d.category,details:d.details,cents:Math.round(Number(d.price)*100),photo});
+      await showPieces();notice('Dein Unikat ist eingestellt.');
+    });
+  Object.assign(editor.elements.price,{min:'0.01',max:'999999.99',step:'0.01'});
+  editor.elements.photo.accept='image/jpeg,image/png,image/webp';
+  return el('details',{className:'editor'},el('summary',null,'＋ Unikat anbieten'),
+    el('p',null,'Für angemeldete Mitglieder sichtbar. Verwende nur eigene Bilder und keine privaten Kontaktdaten.'),editor);
+}
+
+function pieceCard(p,role,observer){
+  const path='/pieces/'+p.id;
+  const image=el('img',{alt:p.title});
+  image.dataset.path=path+'/photo';
+  observer.observe(image);
+  const price=new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(p.cents/100);
+  const body=el('div',{className:'piece-body'},el('small',null,p.category+' · '+p.city),
+    el('h2',null,p.title),el('strong',null,price),el('p',null,p.company_name),
+    el('p',{className:'description'},p.details));
+  if(p.mine){
+    body.append(el('h3',null,'Kaufanfragen ('+p.requests.length+')'));
+    for(const r of p.requests)body.append(el('p',null,r.message,el('br'),r.email));
+    body.append(button('Inserat entfernen',async()=>{
+      if(!confirm('Inserat mit Foto und allen Kaufanfragen endgültig löschen?'))return;
+      await api('POST',path+'/close');await showPieces();
+    }));
+  }else if(role==='CUSTOMER'){
+    if(p.requests.length)body.append(el('strong',null,'Angefragt · Antwort per E-Mail'));
+    else{
+      const consent=el('input',{type:'checkbox',required:true});
+      const ask=form([['message','Deine Nachricht (3–600 Zeichen)','textarea']],'Kaufanfrage senden',async d=>{
+        await api('POST',path+'/request',{...d,consent:consent.checked});
+        await showPieces();notice('Kaufanfrage gesendet. Der Betrieb kann per E-Mail antworten.');
+      });
+      ask.lastElementChild.before(el('label',{className:'consent'},consent,' Meine Konto-E-Mail für diesen Betrieb freigeben.'));
+      body.append(el('details',null,el('summary',null,'Unverbindlich anfragen'),ask));
+    }
+  }
+  return el('section',{className:'piece'},image,body);
+}
+
+async function showPieces(){
+  const {role}=await api('GET','/me');
+  nav.querySelector('[data-nav=messages]').hidden=role==='ADMIN';
+  const {items}=await api('GET','/pieces');
+  const categories=['Möbel','Licht','Keramik','Schmuck','Sonstiges'];
+  const grid=el('div',{className:'piece-grid'});
+  const search=el('input',{type:'search',placeholder:'Titel, Material oder Ort'});
+  const category=el('select',null,...['Alle Kategorien',...categories].map(c=>el('option',null,c)));
+  const count=el('p',{role:'status'});
+  const observer=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting)continue;
+      observer.unobserve(target);
+      const epoch=sessionEpoch;
+      fetch(target.dataset.path,{headers:{authorization:'Bearer '+token}}).then(async response=>{
+        if(!response.ok)throw new Error();
+        const blob=await response.blob();
+        if(!target.isConnected||epoch!==sessionEpoch)return;
+        const url=URL.createObjectURL(blob);
+        target.onload=target.onerror=()=>URL.revokeObjectURL(url);
+        target.src=url;
+      }).catch(()=>{target.alt='Foto nicht verfügbar';});
+    }
+  },{rootMargin:'500px'});
+
+  const cleanup=new MutationObserver(()=>{if(!grid.isConnected){observer.disconnect();cleanup.disconnect();}});
+  function render(){
+    observer.disconnect();
+    const results=items.filter(p=>(!category.selectedIndex||category.value===p.category)&&
+      [p.title,p.details,p.city,p.company_name].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+    count.textContent=results.length?results.length+' Treffer':items.length?'Keine Treffer. Ändere Ort oder Kategorie.':'Noch keine Unikate eingestellt.';
+    grid.replaceChildren(...results.map(p=>pieceCard(p,role,observer)));
+  }
+  search.oninput=category.onchange=render;
+  view.className='gallery';
+  view.replaceChildren(el('div',{className:'gallery-head'},el('p',{className:'eyebrow'},'Handgemacht'),el('h1',null,'Unikate'),
+    el('p',null,'Einzelstücke direkt aus der Werkstatt. Kauf und Übergabe vereinbart ihr persönlich.')),
+    ...(role==='SPECIALIST'?[pieceEditor(categories)]:[]),
+    el('div',{className:'filters'},el('label',null,'Suche',search),el('label',null,'Kategorie',category),button('Aktualisieren',showPieces)),count,grid);
+  cleanup.observe(view,{childList:true});
+  render();nav.hidden=false;logout.hidden=false;markNav('pieces');a11y.prepare(view);a11y.focusHeading(view);
+}

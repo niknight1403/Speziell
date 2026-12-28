@@ -1,3 +1,4 @@
+import { piecesRoutes } from "./routes/pieces.js";
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
 import { purgeExpiredRevocations } from './auth/revocations.js';
@@ -35,6 +36,7 @@ await app.register(webRoutes, { db, getAuthUser, publicDir: fileURLToPath(new UR
 await app.register(coreRoutes, { db, secret });
 await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
 await app.register(marketplaceRoutes, { db, getAuthUser });
+await app.register(piecesRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
 await app.register(pilotRoutes, { db, getAuthUser });
 await app.register(speziellRoutes, {
