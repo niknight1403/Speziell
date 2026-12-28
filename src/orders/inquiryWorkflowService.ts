@@ -489,10 +489,12 @@ export class InquiryWorkflowService {
       quoted_amount_eur: string | number | null;
       platform_fee_eur: string | number | null;
       quote_revision:string|null;
+      rating:number|null;
     }>(
       `
-      SELECT sp.user_id, im.specialist_id, im.status, im.quoted_amount_eur, im.platform_fee_eur, im.quote_revision
+      SELECT sp.user_id, im.specialist_id, im.status, im.quoted_amount_eur, im.platform_fee_eur, im.quote_revision, nr.rating
       FROM inquiry_matches im
+      LEFT JOIN niche_reviews nr ON nr.inquiry_id=im.inquiry_id AND nr.specialist_id=im.specialist_id
       JOIN specialist_profiles sp ON sp.id = im.specialist_id
       WHERE im.inquiry_id = $1
       ORDER BY im.specialist_id
@@ -516,6 +518,7 @@ export class InquiryWorkflowService {
         status: row.status,
         quotedAmountEur: row.quoted_amount_eur === null ? null : Number(row.quoted_amount_eur),
         quoteRevision:row.quote_revision??null,
+        ...(actor.userId===inquiry.customer_id && row.rating ? {rating:row.rating}:{}),
         ...(isAdmin || own(row.user_id)
           ? { platformFeeEur: Number(row.platform_fee_eur ?? 0) }
           : {}),

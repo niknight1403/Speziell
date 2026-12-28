@@ -60,3 +60,24 @@ it('does not expose the gallery or its photos when the launch gate is closed',as
   if(original!==undefined)process.env.PUBLIC_SIGNUP_APPROVED=original;
  }
 });
+
+it('rejects invented ownership, coordinates out of range and invalid ratings',async()=>{
+ const app=Fastify();
+ let role:'SPECIALIST'|'CUSTOMER'|null=null;
+ await app.register(piecesRoutes,{
+  db:{query:async()=>{throw new Error('unexpected database access');}},
+  getAuthUser:async()=>role?{role,userId:id}:null
+ });
+ const favorite=(payload:object)=>app.inject({method:'PUT',url:'/pieces/'+id+'/favorite',payload});
+ const review=(payload:object)=>app.inject({method:'POST',url:'/inquiries/'+id+'/review',payload});
+ expect((await favorite({saved:true})).statusCode).toBe(401);
+ role='SPECIALIST';
+ expect((await review({rating:4})).statusCode).toBe(403);
+ role='CUSTOMER';
+ expect((await favorite({saved:true,account:id})).statusCode).toBe(400);
+ for(const payload of [{rating:0},{rating:6},{rating:2.5},{rating:5,specialistId:id}]){
+   expect((await review(payload)).statusCode).toBe(400);
+ }
+ expect((await app.inject({method:'POST',url:'/pieces/nearby',payload:{lat:91,lon:13}})).statusCode).toBe(400);
+ await app.close();
+});

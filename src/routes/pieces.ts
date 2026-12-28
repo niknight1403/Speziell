@@ -64,14 +64,65 @@ export const piecesRoutes:FastifyPluginAsync<MarketplaceRouteOptions>=async(app,
   await opts.db.query('DELETE FROM piece_requests WHERE piece=$1 AND buyer=$2',[k.data.id,u.userId]);
   return {ok:true};
  });
+ app.put('/pieces/:id/favorite',async(req,reply)=>{
+  const u=await opts.getAuthUser(req);
+  if(!u)return reply.code(401).send({error:'UNAUTHORIZED'});
+  const k=key.safeParse(req.params);
+  const input=z.object({saved:z.boolean()}).strict().safeParse(req.body);
+  if(!k.success||!input.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
+  if(!allow(u.userId))return reply.code(429).send({error:'RATE_LIMITED'});
+  const args=[u.userId,k.data.id];
+  if(input.data.saved){
+    const result=await opts.db.query(`INSERT INTO piece_favorites(account,piece)
+      SELECT $1,id FROM pieces WHERE id=$2 ON CONFLICT(account,piece)
+      DO UPDATE SET piece=excluded.piece RETURNING piece`,args);
+    if(!result.rows.length)return reply.code(404).send({error:'NOT_FOUND'});
+  }else await opts.db.query('DELETE FROM piece_favorites WHERE account=$1 AND piece=$2',args);
+  return {saved:input.data.saved};
+ });
+ app.post('/pieces/nearby',async(req,reply)=>{
+  const u=await opts.getAuthUser(req);
+  if(!u)return reply.code(401).send({error:'UNAUTHORIZED'});
+  if(!allow('geo:'+u.userId))return reply.code(429).send({error:'RATE_LIMITED'});
+  const input=z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180)}).strict().safeParse(req.body);
+  if(!input.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
+  // Round both endpoints to a coarse grid. Never return the business coordinates.
+  const {rows}=await opts.db.query(`SELECT p.id,ceil(6371*acos(least(1.0,greatest(-1.0,
+    sin(radians($1))*sin(radians(round(s.latitude*50)/50))+
+    cos(radians($1))*cos(radians(round(s.latitude*50)/50))*
+    cos(radians(round(s.longitude*50)/50-$2))))))::integer AS km
+    FROM pieces p JOIN specialist_profiles s ON s.id=p.maker
+    WHERE s.latitude BETWEEN -90 AND 90 AND s.longitude BETWEEN -180 AND 180`,
+    [input.data.lat,input.data.lon].map(n=>Math.round(n*50)/50));
+  return {items:rows};
+ });
+ app.post('/inquiries/:id/review',async(req,reply)=>{
+  const u=await opts.getAuthUser(req);
+  if(u?.role!=='CUSTOMER')return reply.code(403).send({error:'FORBIDDEN'});
+  const k=key.safeParse(req.params);
+  const input=z.object({rating:z.number().int().min(1).max(5)}).strict().safeParse(req.body);
+  if(!k.success||!input.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
+  if(!allow(u.userId))return reply.code(429).send({error:'RATE_LIMITED'});
+  const result=await opts.db.query(`INSERT INTO niche_reviews(inquiry_id,specialist_id,niche_id,rating)
+    SELECT i.id,m.specialist_id,i.niche_id,$3 FROM inquiries i
+    JOIN inquiry_matches m ON m.inquiry_id=i.id AND m.status='ACCEPTED'
+    WHERE i.id=$1 AND i.customer_id=$2 AND i.status='COMPLETED'
+    ON CONFLICT(inquiry_id) DO NOTHING RETURNING rating`,[k.data.id,u.userId,input.data.rating]);
+  if(!result.rows.length)return reply.code(409).send({error:'NOT_ALLOWED_NOW'});
+  return result.rows[0];
+ });
  app.get('/pieces',async(req,reply)=>{
   const u=await opts.getAuthUser(req);
   if(!u)return reply.code(401).send({error:'UNAUTHORIZED'});
   const {rows}=await opts.db.query(`
     SELECT p.id,visibility,title,details,category,cents,s.city,s.company_name,s.user_id=$1 AS mine,
+      EXISTS(SELECT 1 FROM piece_favorites f WHERE f.account=$1 AND f.piece=p.id) AS saved,
+      ratings.stars,ratings.total,
       coalesce((SELECT json_agg(json_build_object('message',r.message,'email',r.email))
         FROM piece_requests r WHERE r.piece=p.id AND (s.user_id=$1 OR r.buyer=$1)), '[]') AS requests
     FROM pieces p JOIN specialist_profiles s ON s.id=p.maker
+    LEFT JOIN (SELECT specialist_id,round(avg(rating),1)::float AS stars,count(*)::int AS total
+      FROM niche_reviews WHERE inquiry_id IS NOT NULL GROUP BY specialist_id) ratings ON ratings.specialist_id=s.id
     ORDER BY p.created_at DESC`,[u.userId]);
   return {items:rows};
  });
