@@ -247,10 +247,44 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     await evaluate(uvideo+'.play()',true);const ufirst=await evaluate(usample);
     await waitFor(()=>evaluate(uvideo+'.currentTime>0.6'),'M02_ANDROID_CATALOG_PLAYBACK');const usecond=await evaluate(usample);await evaluate(uvideo+'.pause()');
     check(ufirst.some((v,i)=>Math.abs(v-usecond[i])>20),'M02_ANDROID_PIXELS_NOT_MOVING');
+    console.log('PASS M02 real Android Unikate system picker, oversized rejection without upload, valid owner upload HTTP 201, owner submission, admin approval, customer muted playback with changing pixels.');
+    // M05: the same physically selected and approved clip now goes through
+    // real WebView bookmarking, buyer inquiry, voluntary contact, and report.
+    const clickLabel=(selector,label)=>evaluate('Array.from(document.querySelector('+JSON.stringify(selector)+').querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(label)+').click()',true);
+    await clickLabel(catalog,'Merken');
+    await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(catalog+' [data-unikate-favorite]')+')?.getAttribute("aria-pressed")==="true"'),'M05_ANDROID_FAVORITE');
+    await clickLabel(catalog,'Unikat ansehen');await waitFor(()=>evaluate('!!document.querySelector("#unikate-inquiry-form")'),'M05_ANDROID_DETAIL');
+    await evaluate("(()=>{const f=document.querySelector('#unikate-inquiry-form');f.elements.message.value='Rein synthetische Android-Anfrage ohne echten Verkauf.';f.elements.confirmed.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+    const getRequest=async()=>(await db.query('SELECT id FROM unikate_inquiries WHERE original_listing_id=$1 AND buyer_user_id=$2',[unikateId,customer.id])).rows[0];
+    const stored=await waitFor(getRequest,'M05_ANDROID_REAL_INQUIRY');const iq='[data-unikate-inquiry="'+stored.id+'"]';
+    await waitFor(()=>evaluate('!!document.querySelector('+JSON.stringify(iq+' details')+')'),'M05_ANDROID_CONTACT_FORM');
+    const path='/unikate/inquiries/'+stored.id;
+    check((await call(path,'GET',specialistToken)).inquiry.contact===null,'M05_ANDROID_NO_IMPLICIT_CONTACT');
+    const grant=async()=>{
+      await evaluate('document.querySelector('+JSON.stringify(iq+' details')+').open=true');
+      await evaluate("(()=>{const f=document.querySelector("+JSON.stringify(iq+' .unikate-contact-form')+");f.elements.email.value='m05-android@example.invalid';f.elements.confirmed.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+      await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(iq+' .unikate-contact-state')+')?.textContent.includes("erteilt")'),'M05_ANDROID_EXPLICIT_CONTACT');
+    };
+    await grant();check((await call(path,'GET',specialistToken)).inquiry.contact.email==='m05-android@example.invalid','M05_ANDROID_REAL_CONTACT');
+    await clickLabel(iq,'Kontaktfreigabe widerrufen');await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(iq+' .unikate-contact-state')+')?.textContent.includes("Keine Kontaktfreigabe")'),'M05_ANDROID_REVOKE');
+    check((await call(path,'GET',specialistToken)).inquiry.contact===null,'M05_ANDROID_CONTACT_CLEARED');
+    await grant();
+    await waitFor(()=>evaluate('!!document.querySelector('+JSON.stringify(catalog)+')'),'M05_ANDROID_RETURN_CATALOG');
+    await clickLabel(catalog,'Unikat ansehen');await waitFor(()=>evaluate('!!document.querySelector("#unikate-report-form")'),'M05_ANDROID_REPORT_FORM');
+    await evaluate("(()=>{const f=document.querySelector('#unikate-report-form');f.elements.reason.value='safety';f.elements.confirmed.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+    const report=await waitFor(async()=>(await db.query('SELECT id FROM unikate_reports WHERE listing_id=$1 AND reporter_user_id=$2',[unikateId,customer.id])).rows[0],'M05_ANDROID_REPORT_PERSISTED');
+    await waitFor(()=>evaluate('!!document.querySelector('+JSON.stringify('[data-unikate-report="'+report.id+'"]')+')'),'M05_ANDROID_REPORT_UI');
+    await call('/unikate/reports/'+report.id+'/resolve','POST',adminToken,{action:'hide'});
+    await evaluate('document.querySelector("[data-nav=unikate]").click()',true);
+    await waitFor(()=>evaluate('!document.querySelector('+JSON.stringify(catalog)+')&&document.querySelector('+JSON.stringify(iq+' .unikate-contact-state')+')?.textContent.includes("Keine Kontaktfreigabe")'),'M05_ANDROID_HIDE_REVOKE_UI');
+    check((await call(path,'GET',specialistToken)).inquiry.contact===null,'M05_ANDROID_HIDE_CONTACT_CLEARED');
+    const current=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
+    check(current.state==='hidden'&&current.reviewReason==='safety','M05_ANDROID_ACTUAL_ADMIN_HIDE');
+    const fav=(await db.query('SELECT count(*)::int AS n FROM unikate_favorites WHERE listing_id=$1 AND user_id=$2',[unikateId,customer.id])).rows[0];check(fav.n===0,'M05_ANDROID_HIDE_FAVORITE_CLEARED');
     await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'M02_ANDROID_VIEWER_LOGOUT');
     urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
     await call('/unikate/listings/'+unikateId+'?revision='+urow.revision,'DELETE',specialistToken);unikateId=null;
-    console.log('PASS M02 real Android Unikate system picker, oversized rejection without upload, valid owner upload HTTP 201, owner submission, admin approval, customer muted playback with changing pixels.');
+    console.log('PASS M05 real Android Unikate picker-to-inquiry, favorite, explicit grant/revoke, actual report/admin hide, no hidden contact or favorite resurrection.');
 
   } finally {
     try{ws?.close();}catch{};for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('S33_ANDROID_CLOSED'));}

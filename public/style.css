@@ -224,3 +224,9 @@ select{white-space:normal}
 #unikate-history{overflow-wrap:anywhere}
 .unikate-report-status{font-weight:750;color:var(--green)}
 .unikate-submit-review select,#unikate-report-form select{min-width:0;max-width:100%;width:100%}
+
+/* M05: private owner status summary, never fabricated sales totals. */
+.unikate-status-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.5rem;margin:.75rem 0}
+.unikate-status-cell{display:flex;flex-direction:column;min-width:0;padding:.65rem;background:var(--pale);border:1px solid var(--line);border-radius:.7rem;overflow-wrap:anywhere}
+.unikate-status-cell strong{color:var(--green);font:700 1.35rem/1.1 var(--serif)}
+.unikate-status-cell span{font-size:.84rem;color:var(--muted);font-weight:650}

@@ -53,6 +53,7 @@ for number in (1, 2):
     assert "PASS M02 actual PostgreSQL owner media and internal revision-bound review" in report_text
     assert "PASS M03 actual PostgreSQL exact keyset filters" in report_text
     assert "PASS M04 actual PostgreSQL exact safety declarations" in report_text
+    assert "PASS M05 actual integrated owner-admin-buyer Unikate lifecycle" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})
@@ -75,6 +76,8 @@ assert guest.read_text().startswith("PASS S40 dedicated fresh Android guest boot
 assert fixture.read_text().startswith("PASS S33 real Android system picker,")
 unikate_fixture=out / "unikate-media-fixture.txt"
 assert unikate_fixture.read_text().startswith("PASS M02 real Android Unikate system picker,")
+unikate_integrated = out / "unikate-integrated-fixture.txt"
+assert unikate_integrated.read_text().startswith("PASS M05 real Android Unikate picker-to-inquiry,")
 manifest = {
     "schema": 1, "source_revision": expected, "source_tree": tree,
     "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test", "candidate_only": True,
@@ -86,7 +89,7 @@ manifest = {
     "backend_acceptance": backend, "android_emulator_acceptance": android,
     "prior_preview_coexistence": {"source_proof": prior.name, "source_sha256": digest(prior), "baseline_sha256": digest(prior_baseline), "checks": prior_checks, "actual_user_device_or_signer_verified": False},
     "candidate_backend_scope": "actual isolated loopback E2E; signed guest uses unchanged read-only live service",
-    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False, "unikate_media_proof": unikate_fixture.name, "unikate_media_sha256": digest(unikate_fixture)},
+    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False, "unikate_media_proof": unikate_fixture.name, "unikate_media_sha256": digest(unikate_fixture), "unikate_integrated_proof": unikate_integrated.name, "unikate_integrated_sha256": digest(unikate_integrated)},
     "public_signup": False, "imprint_configured": False, "privacy_configured": False,
     "production_data_mutated": False, "physical_device_tested": False
 }

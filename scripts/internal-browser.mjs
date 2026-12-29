@@ -125,7 +125,7 @@ export async function withInternalBrowser(base,work) {
       const photo=selector==='#reference-form input[type=file]'&&path.startsWith(tmpdir()+'/speziell-s23-')&&path.endsWith('/synthetic.jpg');
       const craft=selector==='#craft-submit input[type=file]'&&path.startsWith(tmpdir()+'/speziell-s31-')&&/\/(synthetic|oversize|overlength)\.mp4$|\/preview\.jpg$/.test(path);
       const techniques=selector==='#craft-submit input[type=file]'&&path.startsWith(tmpdir()+'/speziell-s34-')&&path.endsWith('/synthetic.jpg');
-      const unikate=/^form\[data-unikate-upload="[0-9a-f-]{36}"\] input\[type=file\]$/.test(selector)&&path.startsWith(tmpdir()+'/speziell-m02-')&&/\/(photo\.jpg|clip\.mp4|large\.mp4)$/.test(path);
+      const unikate=/^form\[data-unikate-upload="[0-9a-f-]{36}"\] input\[type=file\]$/.test(selector)&&(path.startsWith(tmpdir()+'/speziell-m02-')&&/\/(photo\.jpg|clip\.mp4|large\.mp4)$/.test(path)||path.startsWith(tmpdir()+'/speziell-m05-')&&path.endsWith('/photo.jpg'));
       if(!photo&&!craft&&!techniques&&!unikate)throw new Error('BROWSER_FILE_FIXTURE_NOT_APPROVED');
       const doc=await cdp('DOM.getDocument');
       const target=await cdp('DOM.querySelector',{nodeId:doc.root.nodeId,selector});

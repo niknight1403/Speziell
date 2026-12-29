@@ -132,7 +132,7 @@
     });
     return el('details',{className:'unikate-edit unikate-upload-details'},el('summary',{textContent:'Foto oder Video hinzufügen'}),form);
   }
-  function listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,review,openDetail,openSeller,setFavorite,mode='catalog'}){
+  function listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,pause,load,review,openDetail,openSeller,setFavorite,mode='catalog'}){
     const category=categories.find(([v])=>v===row.category)?.[1]??'Unikat';
     const facts=[['Material',row.materials],['Maße',row.dimensions?[row.dimensions.widthMm,row.dimensions.heightMm,row.dimensions.depthMm].join(' × ')+' mm':'Nicht angegeben'],
       ['Stückzahl',row.quantityAvailable+' von '+row.quantityTotal+' verfügbar'],['Übergabe',[row.pickup?'Abholung':null,row.shipping?'Versand':null].filter(Boolean).join(' · ')]];
@@ -160,6 +160,7 @@
           form.addEventListener('submit',event=>{event.preventDefault();return runControl(send,async()=>{if(!rights.checked||!safety.checked||!kind.value)throw new Error('Bitte Rechte, Anbieterart und Sicherheit bestätigen.');await submit(row,kind.value);});});
           card.append(form);
         }
+        if(row.state==='approved'&&row.quantityAvailable>0&&pause)card.append(button('Anfragen für dieses Stück stoppen',()=>pause(row)));
         card.append(button('Darstellungsrechte zurückziehen',()=>withdraw(row)));
       }
       card.append(button('Privaten Entwurf löschen',()=>remove(row)));
@@ -298,7 +299,7 @@
     }
     return [panel];
   }
-  function page({drafts,limit,catalog,profile,inquiries=[],reports=[],events=[],filters={}},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back,...extra}){
+  function page({drafts,limit,catalog,profile,inquiries=[],reports=[],events=[],filters={}},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,pause,load,back,...extra}){
     const hero=el('section',{className:'unikate-hero'},
       el('p',{className:'eyebrow',textContent:'Handgemacht · einzigartig'}),
       el('h1',{textContent:'Unikate'}),
@@ -308,11 +309,13 @@
       button('Zurück zur Startseite',back));
     const panel=el('section',{className:'unikate-own'},el('h2',{textContent:'Meine privaten Unikate-Entwürfe'}),
       el('p',{className:'field-hint',textContent:drafts.length+' von '+limit+' eigenen Entwürfen und Einreichungen. Entwürfe bleiben privat; nur geprüfte Stücke erscheinen im internen Katalog.'}));
+    const counts=[['draft','Entwürfe'],['pending','In Prüfung'],['approved','Intern sichtbar'],['hidden','Ausgeblendet']];
+    panel.append(el('div',{className:'unikate-status-summary',id:'unikate-owner-summary'},...counts.map(([state,label])=>el('div',{className:'unikate-status-cell'},el('strong',{textContent:String(drafts.filter(r=>r.state===state).length)}),el('span',{textContent:label})))));
     panel.append(sellerEditor(profile,{el,runControl,a11y,saveSeller:extra.saveSeller}));
     panel.append(el('details',{className:'unikate-edit',id:'unikate-new',open:drafts.length===0},
       el('summary',{textContent:'Neues selbstgemachtes Stück anlegen'}),editor(null,{el,runControl,save,a11y})));
     if(!drafts.length)panel.append(el('div',{className:'empty-state',textContent:'Du hast noch keine Entwürfe. Lege dein erstes eigenes Stück an.'}));
-    const grid=el('div',{className:'unikate-grid',id:'unikate-drafts'},...drafts.map(row=>listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,mode:'own'})));
+    const grid=el('div',{className:'unikate-grid',id:'unikate-drafts'},...drafts.map(row=>listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,pause,load,mode:'own'})));
     panel.append(grid,historyPanel(events,drafts,{el}));
     const preview=catalogPanel(catalog??{listings:[]},filters,{el,button,runControl,a11y,load,...extra});
     return [hero,preview,panel,inquiryPanel(inquiries,{el,button,runControl,a11y,...extra}),reportSection(reports,{el,button})];

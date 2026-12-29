@@ -388,13 +388,14 @@ async function showUnikate(knownMe=null,filters={}){
   const removeMedia=(row,asset)=>{if(!confirm('Dieses Medium entfernen? Die interne Freigabe wird dadurch zurückgesetzt.'))return;return mutate('DELETE','/unikate/listings/'+encodeURIComponent(row.id)+'/media/'+encodeURIComponent(asset.id)+'?revision='+row.revision,undefined,'Medium entfernt.');};
   const submit=(row,sellerKind)=>mutate('POST','/unikate/listings/'+encodeURIComponent(row.id)+'/submit',{revision:row.revision,rights:true,safety:true,sellerKind},'Zur internen Prüfung eingereicht.');
   const withdraw=row=>{if(!confirm('Darstellungsrechte für dieses Unikat zurückziehen?'))return;return mutate('POST','/unikate/listings/'+encodeURIComponent(row.id)+'/withdraw',{revision:row.revision},'Darstellungsrechte zurückgezogen.');};
+  const pause=row=>{if(!confirm('Weitere unverbindliche Anfragen stoppen und das Stück aus dem internen Katalog nehmen? Bestehende Kontaktfreigaben werden widerrufen. Kein Verkauf wird ausgelöst.'))return;const {category,title,description,materials,dimensions,priceCents,pieceKind,quantityTotal,pickup,shipping,revision}=row;return mutate('PUT','/unikate/listings/'+encodeURIComponent(row.id),{category,title,description,materials,dimensions,priceCents,pieceKind,quantityTotal,quantityAvailable:0,pickup,shipping,revision,rights:true},'Anfragen gestoppt. Das Stück ist wieder ein privater Entwurf.');};
   const load=(row,signal)=>craftGalleryMedia(row,signal,'unikate');
   const setFavorite=(row,saved)=>mutate('PUT','/unikate/favorites/'+encodeURIComponent(row.id),{saved},saved?'Unikat gemerkt.':'Aus Merkliste entfernt.');
   const saveSeller=data=>mutate('PUT','/unikate/sellers/me',data,'Anbieterprofil gespeichert.');
   const grant=(row,data)=>mutate('PUT','/unikate/inquiries/'+encodeURIComponent(row.id)+'/contact',data,'Kontakt nur diesem Anbieter freigegeben.');
   const revoke=row=>mutate('DELETE','/unikate/inquiries/'+encodeURIComponent(row.id)+'/contact',undefined,'Kontaktfreigabe widerrufen.');
   const withdrawInquiry=row=>{if(!confirm('Diese unverbindliche Anfrage zurückziehen?'))return;return mutate('POST','/unikate/inquiries/'+encodeURIComponent(row.id)+'/withdraw',{},'Anfrage zurückgezogen.');};
-  const nodes=window.SpeziellUnikate.page({...result,catalog,filters,profile:sellerData.profile,inquiries:inbox.inquiries,reports:reportData.reports,events:history.events},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,
+  const nodes=window.SpeziellUnikate.page({...result,catalog,filters,profile:sellerData.profile,inquiries:inbox.inquiries,reports:reportData.reports,events:history.events},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,pause,load,
     saveSeller,grant,revoke,withdrawInquiry,setFavorite,search:f=>showUnikate(me,f),showFavorites:()=>showUnikate(me,{favorite:true}),
     openSeller:id=>showUnikate(me,{seller:id}),openDetail:row=>showUnikateDetail(me,row.id,filters),
     loadMore:async cursor=>{const next=await api('GET',catalogPath(cursor));assertSession(epoch);return requestId===craftGalleryRequest?next:null;},back:()=>showHome()});
