@@ -230,7 +230,7 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     check(unikatePosts===1&&unikatePostStatus===201,'M02_ANDROID_REAL_UPLOAD_STATUS');
     let urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
     check(urow.media.length===1&&urow.media[0].mime==='video/mp4'&&urow.state==='draft','M02_ANDROID_DB_MEDIA');
-    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify(item+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.querySelector('button').click();return true})()",true);
+    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify(item+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.elements.safety.checked=true;f.elements.sellerKind.value='private';f.querySelector('button').click();return true})()",true);
     await waitFor(()=>evaluate("document.querySelector("+JSON.stringify(item)+")?.innerText.includes('Interne Prüfung ausstehend')"),'M02_ANDROID_SUBMIT');
     urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
     await call('/unikate/listings/'+unikateId+'/review','POST',adminToken,{revision:urow.revision,approved:true,reason:'reviewed'});

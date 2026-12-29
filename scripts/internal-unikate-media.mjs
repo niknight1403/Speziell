@@ -26,7 +26,7 @@ export async function testUnikateMedia({db,base,accounts,fakeAccount}){
     await writeFile(photo,attachFixtureMetadata(syntheticJpeg(170)),{mode:0o600});
     const encode=(file,size,time,crf)=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size='+size+':rate=30','-t',time,'-c:v','libx264','-preset','ultrafast','-crf',crf,'-threads','1',file],{timeout:30000});
     encode(clip,'360x640','2.5','22');encode(large,'720x1280','5','0');check((await stat(large)).size>4*1024*1024,'M02_OVERSIZE_FIXTURE');
-    await call('POST',path+'/submit',st,{revision:1,rights:true},409);
+    await call('POST',path+'/submit',st,{revision:1,rights:true,safety:true,sellerKind:'private'},409);
     await call('POST',path+'/media',vt,{revision:1,rights:true,mime:'image/jpeg',base64:(await readFile(photo)).toString('base64')},404);
     await call('POST',path+'/media',st,{revision:1,rights:true,mime:'image/jpeg',base64:'YQ=='},400);
     check((await call('GET','/unikate/catalog',vt)).listings.every(x=>x.id!==draft.id),'M02_DRAFT_CATALOG_LEAK');
@@ -57,7 +57,7 @@ export async function testUnikateMedia({db,base,accounts,fakeAccount}){
       await waitFor(()=>browser.evaluate("document.getElementById("+JSON.stringify('unikate-media-status-'+draft.id)+").dataset.phase==='ready'&&document.querySelector("+JSON.stringify(card+' .craft-draft-preview video')+")?.videoHeight>0"),'M02_REAL_CLIP_PREVIEW');
       await upload();await waitFor(()=>browser.evaluate("document.querySelectorAll("+JSON.stringify(card+' [data-unikate-media]')+").length===2"),'M02_REAL_CLIP_UPLOAD',35000);
       check(browser.craftTraffic().unikateMediaPosts===2&&browser.craftTraffic().unikateMediaStatuses.every(x=>x===201),'M02_CLIP_ACTUAL_HTTP');
-      await browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify(card+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.querySelector('button').click();return true})()");
+      await browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify(card+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.elements.safety.checked=true;f.elements.sellerKind.value='private';f.querySelector('button').click();return true})()");
       await waitFor(()=>browser.evaluate("document.querySelector("+JSON.stringify(card)+").innerText.includes('Interne Prüfung ausstehend')"),'M02_OWNER_SUBMIT_UI');
       for(const size of [[320,844],[390,844],[844,390]]){await browser.reflow(...size,true);check(await browser.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'M02_OWNER_REFLOW');}
       await browser.logout('token');
@@ -106,7 +106,7 @@ export async function testUnikateMedia({db,base,accounts,fakeAccount}){
     await call('HEAD',mediaPath(video,old),vt,undefined,404);
     row=await get();check(row.state==='draft'&&row.revision===old+1,'M02_EDIT_DID_NOT_INVALIDATE');
     await call('POST',path+'/review',at,{approved:true,reason:'reviewed',revision:old},404);
-    await call('POST',path+'/submit',st,{revision:row.revision,rights:true});row=await get();
+    await call('POST',path+'/submit',st,{revision:row.revision,rights:true,safety:true,sellerKind:'private'});row=await get();
     let pending,finished=false;
     await db.query('BEGIN');try{
       await db.query('SELECT pg_advisory_xact_lock($1)',[1851716090]);
@@ -120,7 +120,7 @@ export async function testUnikateMedia({db,base,accounts,fakeAccount}){
     await call('HEAD',mediaPath(video,row.revision),at,undefined,404);
     await call('HEAD',mediaPath(video,row.revision),st,undefined,204);
     await call('PUT',path,st,{...details,revision:row.revision});row=await get();
-    await call('POST',path+'/submit',st,{revision:row.revision,rights:true});row=await get();
+    await call('POST',path+'/submit',st,{revision:row.revision,rights:true,safety:true,sellerKind:'private'});row=await get();
     await call('POST',path+'/review',at,{approved:true,reason:'reviewed',revision:row.revision});row=await get();
     // Owner withdraws the approved listing through actual UI/API semantics.
     await call('POST',path+'/withdraw',st,{revision:row.revision});row=await get();

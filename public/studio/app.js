@@ -3,6 +3,7 @@ const ERRORS = {
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
   COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  UNIKATE_SAFETY_REQUIRED:'Für diese Fassung fehlt die Sicherheitserklärung.', UNIKATE_REPORT_RESOLVED:'Die Meldung wurde bereits geprüft.',
   UNIKATE_REVISION_CONFLICT:'Das Unikat wurde geändert. Bitte Studio neu laden.', UNIKATE_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen.', UNIKATE_NOT_READY:'Das Unikat ist nicht prüfbereit.',
   CRAFT_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen. Eine neue Rechtebestätigung ist erforderlich.',
   CRAFT_REVISION_CONFLICT:'Dieser Beitrag wurde geändert. Lade die aktuelle Fassung neu, bevor du prüfst oder speicherst.',
@@ -527,13 +528,14 @@ async function showPilot() {
 
 async function showAdmin() {
   const data = await api('GET', '/studio/admin');
-  const [craft,collections,unikate]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review')]);
+  const [craft,collections,unikate,reportData]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports')]);
   const unikateReview=window.SpeziellUnikate.reviewSection(unikate,{el,button,load:(row,signal)=>craftMedia(row,signal,'unikate'),review:async(row,approved,reason)=>{
     if(!confirm(approved?'Dieses Stück ausschließlich intern freigeben?':'Dieses Unikat ausblenden?'))return '';
     window.SpeziellCraft.closePreviews();await api('POST','/unikate/listings/'+row.id+'/review',{revision:row.revision,approved,reason});await showAdmin();return 'Unikat-Prüfung gespeichert.';
   }});
+  const reports=window.SpeziellUnikate.reportSection(reportData.reports,{el,button,resolve:async(row,action)=>{if(!confirm(action==='hide'?'Exakt diese gemeldete Fassung ausblenden?':'Meldung als geprüft abschließen?'))return '';window.SpeziellCraft.closePreviews();await api('POST','/unikate/reports/'+row.id+'/resolve',{action});await showAdmin();return 'Meldungsprüfung gespeichert.';}});
   show(
-    craft,collections,unikateReview,
+    craft,collections,unikateReview,reports,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),

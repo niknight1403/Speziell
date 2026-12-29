@@ -22,18 +22,18 @@ type CreateDraft=z.infer<typeof createDraftSchema>;
 type EditDraft=z.infer<typeof editDraftSchema>;
 export const UNIKATE_LOCK=1851716090;
 export const OWNER_DRAFT_LIMIT=12,GLOBAL_DRAFT_LIMIT=120,OWNER_RECEIPT_LIMIT=60,GLOBAL_RECEIPT_LIMIT=1200;
-export const COLUMNS='id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,created_at,updated_at,submitted_at,reviewed_at,review_reason,rights_withdrawn_at';
+export const COLUMNS='id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,created_at,updated_at,submitted_at,reviewed_at,review_reason,rights_withdrawn_at,seller_kind,safety_confirmed_at,safety_revision';
 export type DraftRow={
   id:string;category:DraftDetails['category'];title:string;description:string;materials:string;
   width_mm:number|null;height_mm:number|null;depth_mm:number|null;price_cents:number;
   piece_kind:DraftDetails['pieceKind'];quantity_total:number;quantity_available:number;pickup:boolean;shipping:boolean;
-  state:'draft'|'pending'|'approved'|'hidden';revision:number;rights_confirmed_at:Date;created_at:Date;updated_at:Date;submitted_at:Date|null;reviewed_at:Date|null;review_reason:string|null;rights_withdrawn_at:Date|null;media?:{id:string;mime:'image/jpeg'|'video/mp4';bytes:number;createdAt:Date}[];
+  state:'draft'|'pending'|'approved'|'hidden';revision:number;rights_confirmed_at:Date;created_at:Date;updated_at:Date;submitted_at:Date|null;reviewed_at:Date|null;review_reason:string|null;rights_withdrawn_at:Date|null;seller_kind:'private'|'business'|null;safety_confirmed_at:Date|null;safety_revision:number|null;media?:{id:string;mime:'image/jpeg'|'video/mp4';bytes:number;createdAt:Date}[];
 };
 export function safeDraft(row:DraftRow){
   return {id:row.id,category:row.category,title:row.title,description:row.description,materials:row.materials,
     dimensions:row.width_mm===null?null:{widthMm:row.width_mm,heightMm:row.height_mm!,depthMm:row.depth_mm!},priceCents:row.price_cents,
     pieceKind:row.piece_kind,quantityTotal:row.quantity_total,quantityAvailable:row.quantity_available,pickup:row.pickup,shipping:row.shipping,
-    state:row.state,revision:row.revision,rightsConfirmedAt:row.rights_confirmed_at,createdAt:row.created_at,updatedAt:row.updated_at,submittedAt:row.submitted_at,reviewedAt:row.reviewed_at,reviewReason:row.review_reason,rightsWithdrawnAt:row.rights_withdrawn_at,media:row.media??[]};
+    state:row.state,revision:row.revision,rightsConfirmedAt:row.rights_confirmed_at,createdAt:row.created_at,updatedAt:row.updated_at,submittedAt:row.submitted_at,reviewedAt:row.reviewed_at,reviewReason:row.review_reason,rightsWithdrawnAt:row.rights_withdrawn_at,sellerKind:row.seller_kind,safetyConfirmedAt:row.safety_confirmed_at,safetyRevision:row.safety_revision,media:row.media??[]};
 }
 export function requireOwner(actor:Actor){if(actor.role!=='CUSTOMER'&&actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');}
 function cleanText(text:string,min:number,max:number,multi=false){
@@ -61,6 +61,7 @@ export async function lockedUnikate<T>(db:DbExecutor,work:(tx:DbExecutor)=>Promi
   if(!db.transaction)throw new ShowcaseError(503,'UNIKATE_UNAVAILABLE');
   return db.transaction(async tx=>{await tx.query('SELECT pg_advisory_xact_lock($1)',[UNIKATE_LOCK]);return work(tx);});
 }
+export async function auditActor(tx:DbExecutor,actor:Actor,event=''){await tx.query("SELECT set_config('speziell.unikate_actor',$1,true),set_config('speziell.unikate_event',$2,true)",[actor.role,event]);}
 export class UnikateDraftService{
   constructor(private readonly db:DbExecutor){}
   private locked<T>(work:(tx:DbExecutor)=>Promise<T>){return lockedUnikate(this.db,work);}
@@ -78,6 +79,7 @@ export class UnikateDraftService{
     requireOwner(actor);
     const {clientRequestId,...details}=input,d=normalizeDraft(details);
     return this.locked(async tx=>{
+      await auditActor(tx,actor);
       const receipt=(await tx.query<{listing_id:string}>('SELECT listing_id FROM unikate_create_receipts WHERE owner_user_id=$1 AND request_id=$2',[actor.userId,clientRequestId])).rows[0];
       if(receipt){
         const row=(await tx.query<DraftRow>(`SELECT ${COLUMNS},${MEDIA_SUMMARY} FROM unikate_listings l WHERE id=$1 AND owner_user_id=$2`,[receipt.listing_id,actor.userId])).rows[0];
@@ -101,6 +103,7 @@ export class UnikateDraftService{
   async edit(actor:Actor,id:string,input:EditDraft){
     requireOwner(actor);const {revision,...details}=input,d=normalizeDraft(details);
     return this.locked(async tx=>{
+      await auditActor(tx,actor);
       const row=(await tx.query<{revision:number}>('SELECT revision FROM unikate_listings WHERE id=$1 AND owner_user_id=$2 FOR UPDATE',[id,actor.userId])).rows[0];
       if(!row)throw new ShowcaseError(404,'NOT_FOUND');
       if(row.revision!==revision)throw new ShowcaseError(409,'UNIKATE_REVISION_CONFLICT');
@@ -111,6 +114,7 @@ export class UnikateDraftService{
   async remove(actor:Actor,id:string,revision:number){
     requireOwner(actor);
     return this.locked(async tx=>{
+      await auditActor(tx,actor);
       const row=(await tx.query<{revision:number}>('SELECT revision FROM unikate_listings WHERE id=$1 AND owner_user_id=$2 FOR UPDATE',[id,actor.userId])).rows[0];
       if(!row)throw new ShowcaseError(404,'NOT_FOUND');
       if(row.revision!==revision)throw new ShowcaseError(409,'UNIKATE_REVISION_CONFLICT');

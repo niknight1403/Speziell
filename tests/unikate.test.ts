@@ -74,3 +74,20 @@ describe('M03 private discovery and inquiry scope',()=>{
     expect(db.query).not.toHaveBeenCalled();await app.close();
   });
 });
+
+describe('M04 safety and moderation',()=>{
+  it('requires an exact explicit safety declaration and private role-scoped reports',async()=>{
+    const db={query:vi.fn(async(_sql:string,_p?:unknown[])=>({rows:[],rowCount:0}))};
+    let role:'CUSTOMER'|'ADMIN'|null=null;const app=Fastify();await app.register(unikateRoutes,{db,getAuthUser:async()=>role?{userId:owner,role}:null});
+    expect((await app.inject('/unikate/reports')).statusCode).toBe(401);
+    expect((await app.inject('/unikate/history')).statusCode).toBe(401);
+    role='CUSTOMER';const path='/unikate/listings/'+reqId+'/submit';
+    for(const payload of [{revision:1,rights:true},{revision:1,rights:true,safety:false,sellerKind:'private'},{revision:1,rights:true,safety:true,sellerKind:'certified'}])expect((await app.inject({method:'POST',url:path,payload})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/unikate/reports',payload:{listingId:reqId,revision:1,reason:'safety',confirmed:false}})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/unikate/reports',payload:{listingId:reqId,revision:1,reason:'safety',confirmed:true,contact:'example.invalid'}})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/unikate/reports/'+reqId+'/resolve',payload:{action:'hide'}})).statusCode).toBe(403);
+    role='ADMIN';expect((await app.inject('/unikate/history')).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/unikate/reports',payload:{listingId:reqId,revision:1,reason:'safety',confirmed:true}})).statusCode).toBe(403);
+    expect(db.query).not.toHaveBeenCalled();await app.close();
+  });
+});

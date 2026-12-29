@@ -23,7 +23,7 @@ export async function testUnikateDiscovery({db,base,accounts,fakeAccount}){
     if(!approve)return row;
     await call('POST',root+'/'+row.id+'/media',token,{revision:row.revision,rights:true,mime:'image/jpeg',base64:syntheticJpeg(seed).toString('base64')},201);
     row=(await call('GET',root+'/'+row.id,token)).draft;
-    await call('POST',root+'/'+row.id+'/submit',token,{revision:row.revision,rights:true});row=(await call('GET',root+'/'+row.id,token)).draft;
+    await call('POST',root+'/'+row.id+'/submit',token,{revision:row.revision,rights:true,safety:true,sellerKind:'private'});row=(await call('GET',root+'/'+row.id,token)).draft;
     await call('POST',root+'/'+row.id+'/review',at,{revision:row.revision,approved:true,reason:'reviewed'});return (await call('GET',root+'/'+row.id,token)).draft;
   };
   const a=await create(st,{title:'M03 Eiche Tisch A',priceCents:12500},180);
@@ -139,7 +139,7 @@ export async function testUnikateDiscovery({db,base,accounts,fakeAccount}){
   let current=(await call('GET',root+'/'+a.id,st)).draft;
   await call('PUT',root+'/'+a.id,st,{...baseDraft,title:'M03 Eiche Tisch A erneut',revision:current.revision});
   current=(await call('GET',root+'/'+a.id,st)).draft;
-  await call('POST',root+'/'+a.id+'/submit',st,{revision:current.revision,rights:true});current=(await call('GET',root+'/'+a.id,st)).draft;
+  await call('POST',root+'/'+a.id+'/submit',st,{revision:current.revision,rights:true,safety:true,sellerKind:'private'});current=(await call('GET',root+'/'+a.id,st)).draft;
   await call('POST',root+'/'+a.id+'/review',at,{approved:true,reason:'reviewed',revision:current.revision});
   check(!(await call('GET','/unikate/favorites',ct)).listings.some(x=>x.id===a.id)&&(await call('GET',requestPath,st)).inquiry.contact===null,'M03_REAPPROVAL_RESURRECTED_INTEREST');
   await call('POST',requestPath+'/withdraw',ct,{});

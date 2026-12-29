@@ -217,3 +217,10 @@ select{white-space:normal}
 .unikate-contact{background:var(--pale);border-radius:.65rem;padding:.65rem;overflow-wrap:anywhere}
 .unikate-contact-state{font-weight:750}
 .unikate-contact-form,#unikate-inquiry-form{min-width:0;border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}
+
+/* M04: private reporting, safety and revision history. */
+#unikate-report-form{min-width:0;border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}
+#unikate-reports{min-width:0;display:grid;gap:.65rem;overflow-wrap:anywhere}
+#unikate-history{overflow-wrap:anywhere}
+.unikate-report-status{font-weight:750;color:var(--green)}
+.unikate-submit-review select,#unikate-report-form select{min-width:0;max-width:100%;width:100%}

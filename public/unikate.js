@@ -84,7 +84,7 @@
     return form;
   }
   const states={draft:'Privater Entwurf',pending:'Interne Prüfung ausstehend',approved:'Intern freigegeben',hidden:'Ausgeblendet'};
-  const reviewReasons={rights_unverified:'Rechte nicht geklärt',privacy:'Datenschutz',quality:'Darstellung unzureichend',other:'Sonstiger Prüfgrund',owner_withdrawn:'Darstellungsrechte zurückgezogen'};
+  const reviewReasons={rights_unverified:'Rechte nicht geklärt',privacy:'Datenschutz',quality:'Darstellung unzureichend',other:'Sonstiger Prüfgrund',owner_withdrawn:'Darstellungsrechte zurückgezogen',safety:'Sicherheitsbedenken',restricted:'Unzulässiger Gegenstand',misleading:'Irreführende Angaben'};
   async function jpeg(file){
     let bitmap;try{bitmap=await createImageBitmap(file);}catch{throw new Error('Dieses Foto kann nicht gelesen werden. Bitte JPG oder PNG wählen.');}
     try{
@@ -141,20 +141,23 @@
       el('dl',{className:'unikate-facts'},...facts.flatMap(([label,value])=>[el('dt',{textContent:label}),el('dd',{textContent:value})])),
       el('p',{className:'field-hint',textContent:'Fassung '+row.revision+' · '+(row.pieceKind==='unique'?'Einzelstück':'Kleinserie')}),
       row.quantityAvailable===0?el('p',{className:'field-hint',textContent:'Derzeit nicht verfügbar'}):null,
+      mode!=='catalog'&&row.safetyConfirmedAt?el('p',{className:'field-hint',textContent:'Eigenangabe: '+(row.sellerKind==='business'?'gewerblich':'privat')+' · Sicherheit für Fassung '+row.safetyRevision+' bestätigt (keine Zertifizierung)'}):null,
       mode!=='catalog'&&row.reviewReason?el('p',{className:'field-hint',textContent:reviewReasons[row.reviewReason]??'Intern geprüft'}):null,
       mediaGallery(row,{el,button,load,removeMedia:mode==='own'?removeMedia:null}));
     card.dataset.unikateId=row.id;card.dataset.unikateMode=mode;
     if(mode==='own'){
-      card.append(el('details',{className:'unikate-edit'},el('summary',{textContent:'Entwurf bearbeiten'}),editor(row,{el,runControl,save,a11y})));
+      card.append(el('details',{className:'unikate-edit'},el('summary',{textContent:'Entwurf bearbeiten'}),el('p',{className:'field-hint',textContent:'Jede Änderung, auch am Preis, macht eine neue interne Prüfung erforderlich. Alte Anfragen bleiben unverbindlich und erhalten keine neuen Kontaktdaten.'}),editor(row,{el,runControl,save,a11y})));
       if(row.rightsWithdrawnAt)card.append(el('p',{textContent:'Darstellungsrechte zurückgezogen. Erst nach einer neuen Bestätigung im Entwurf kannst du wieder einreichen.'}));
       else{
         if(row.media.length<3)card.append(uploadForm(row,{el,runControl,a11y,upload}));
         if(row.state==='draft'){
           const rights=el('input',{type:'checkbox',required:true,name:'submitRights',className:'craft-checkbox'});
+          const safety=el('input',{type:'checkbox',required:true,name:'safety',className:'craft-checkbox'});
+          const kind=el('select',{name:'sellerKind',required:true},el('option',{value:'',textContent:'Bitte auswählen'}),el('option',{value:'private',textContent:'Privat (Eigenangabe)'}),el('option',{value:'business',textContent:'Gewerblich (Eigenangabe)'}));
           const send=el('button',{type:'submit',textContent:'Zur internen Prüfung einreichen',disabled:row.media.length===0});
-          const form=el('form',{className:'unikate-submit-review'},el('label',{className:'craft-rights'},rights,'Ich bestätige diese Fassung und alle ausgewählten Medien zur internen Prüfung.'),send);
+          const form=el('form',{className:'unikate-submit-review'},el('label',{className:'craft-rights'},rights,'Ich bestätige diese Fassung und alle ausgewählten Medien zur internen Prüfung.'),el('label',{},'Anbieterart',kind),el('label',{className:'craft-rights'},safety,'Ich bestätige: selbst hergestellt, keine verbotenen, gefährlichen oder zurückgerufenen Produkte. Ich bin für die Produktsicherheit verantwortlich, insbesondere bei Leuchten. Die interne Prüfung ist keine rechtliche oder technische Zertifizierung.'),send);
           if(!row.media.length)form.append(el('p',{className:'field-hint',textContent:'Mindestens ein eigenes Medium ist erforderlich.'}));
-          form.addEventListener('submit',event=>{event.preventDefault();return runControl(send,async()=>{if(!rights.checked)throw new Error('Bitte Rechte bestätigen.');await submit(row);});});
+          form.addEventListener('submit',event=>{event.preventDefault();return runControl(send,async()=>{if(!rights.checked||!safety.checked||!kind.value)throw new Error('Bitte Rechte, Anbieterart und Sicherheit bestätigen.');await submit(row,kind.value);});});
           card.append(form);
         }
         card.append(button('Darstellungsrechte zurückziehen',()=>withdraw(row)));
@@ -178,6 +181,24 @@
     return options.el('section',{id:'unikate-review-section'},options.el('h2',{textContent:'Unikate intern prüfen'}),options.el('p',{className:'field-hint',textContent:'Nur echte zur Prüfung eingereichte Unikate. Keine öffentliche Veröffentlichung oder Kaufabwicklung.'}),
       options.el('div',{className:'unikate-grid'},...listings.map(row=>listingCard(row,{...options,mode:'review'}))),
       listings.length?null:options.el('p',{textContent:'Keine Unikate zur Prüfung.'}));
+  }
+  const reportReasons={safety:'Produktsicherheit',restricted:'Unzulässiger Gegenstand',rights_unverified:'Ungeklärte Rechte',privacy:'Datenschutz',misleading:'Irreführende Angaben',other:'Sonstiger Prüfgrund'};
+  const reportStates={open:'Offen',reviewed:'Geprüft',hidden:'Unikat ausgeblendet'};
+  function reportSection(reports,{el,button,resolve}){
+    const panel=el('section',{id:'unikate-reports'},el('h2',{textContent:resolve?'Interne Unikate-Meldungen':'Meine internen Meldungen'}));
+    if(!reports.length)panel.append(el('p',{textContent:'Keine Meldungen.'}));
+    for(const row of reports){
+      const card=el('article',{className:'unikate-card'},el('h3',{textContent:row.listingTitle??'Frühere Fassung (nicht sichtbar)'}),el('p',{textContent:reportReasons[row.reason]+' · Fassung '+row.revision}),el('p',{className:'unikate-report-status',textContent:reportStates[row.status]}));card.dataset.unikateReport=row.id;
+      if(resolve&&row.status==='open'){
+        card.append(button('Meldung als geprüft abschließen',()=>resolve(row,'reviewed')));
+        if(row.listingTitle)card.append(button('Gemeldete Fassung ausblenden',()=>resolve(row,'hide')));
+      }
+      panel.append(card);
+    }return panel;
+  }
+  function historyPanel(events,drafts,{el}){
+    const names={created:'Entwurf angelegt',edited:'Fassung geändert',price_changed:'Preis geändert – erneute Prüfung nötig',media_changed:'Medien geändert',submitted:'Eingereicht',approved:'Intern freigegeben',hidden:'Ausgeblendet',withdrawn:'Rechte zurückgezogen',deleted:'Entwurf gelöscht'};
+    return el('details',{id:'unikate-history',className:'unikate-edit'},el('summary',{textContent:'Meine Versions- und Prüfhistorie'}),el('p',{className:'field-hint',textContent:'Die letzten 100 tatsächlichen Änderungen; keine fremden Daten.'}),...events.map(event=>el('p',{className:'field-hint',textContent:(drafts.find(x=>x.id===event.listingId)?.title??'Gelöschtes Stück '+event.listingId.slice(0,8))+' · Fassung '+event.revision+' · '+names[event.event]+' · '+new Date(event.createdAt).toLocaleString('de-DE')+(event.reason?' · '+(reviewReasons[event.reason]??'Intern geprüft'):'')})));
   }
   function sellerEditor(profile,{el,runControl,a11y,saveSeller}){
     const label=el('input',{name:'label',required:true,minLength:3,maxLength:60,value:profile?.label??'Anbieter im internen Test'});
@@ -256,7 +277,7 @@
     }
     return panel;
   }
-  function detail(row,{el,button,runControl,a11y,load,openSeller,setFavorite,request,back}){
+  function detail(row,{el,button,runControl,a11y,load,openSeller,setFavorite,request,report,back}){
     const panel=el('section',{id:'unikate-detail'},el('h2',{textContent:'Unikat im Detail'}),button('Zurück zum Unikate-Katalog',back),
       listingCard(row,{el,button,load,openSeller,setFavorite,mode:'catalog'}));
     if(!row.mine&&row.quantityAvailable>0){
@@ -269,9 +290,15 @@
       f.addEventListener('submit',e=>{e.preventDefault();return runControl(send,async()=>{if(!confirm.checked)throw new Error('Bitte unverbindliche Anfrage bestätigen.');await request({listingId:row.id,revision:row.revision,clientRequestId,message:message.value,confirmed:true});});});
       panel.append(f);
     }
+    if(!row.mine){
+      const reason=el('select',{name:'reason',required:true},el('option',{value:'',textContent:'Bitte auswählen'}),...Object.entries(reportReasons).map(([value,label])=>el('option',{value,textContent:label})));
+      const confirmed=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'}),send=el('button',{type:'submit',textContent:'Intern melden'});
+      const form=el('form',{id:'unikate-report-form'},el('h3',{textContent:'Unikat intern melden'}),el('label',{},'Prüfgrund',reason),el('label',{className:'craft-rights'},confirmed,'Ich bitte um interne Prüfung dieser Fassung. Keine Nachricht an den Anbieter.'),send);
+      a11y.bindForm(form,'Interne Meldung');form.addEventListener('submit',e=>{e.preventDefault();return runControl(send,async()=>{if(!confirmed.checked||!reason.value)throw new Error('Bitte Prüfgrund und Meldung bestätigen.');await report({listingId:row.id,revision:row.revision,reason:reason.value,confirmed:true});});});panel.append(form);
+    }
     return [panel];
   }
-  function page({drafts,limit,catalog,profile,inquiries=[],filters={}},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back,...extra}){
+  function page({drafts,limit,catalog,profile,inquiries=[],reports=[],events=[],filters={}},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back,...extra}){
     const hero=el('section',{className:'unikate-hero'},
       el('p',{className:'eyebrow',textContent:'Handgemacht · einzigartig'}),
       el('h1',{textContent:'Unikate'}),
@@ -286,9 +313,9 @@
       el('summary',{textContent:'Neues selbstgemachtes Stück anlegen'}),editor(null,{el,runControl,save,a11y})));
     if(!drafts.length)panel.append(el('div',{className:'empty-state',textContent:'Du hast noch keine Entwürfe. Lege dein erstes eigenes Stück an.'}));
     const grid=el('div',{className:'unikate-grid',id:'unikate-drafts'},...drafts.map(row=>listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,mode:'own'})));
-    panel.append(grid);
+    panel.append(grid,historyPanel(events,drafts,{el}));
     const preview=catalogPanel(catalog??{listings:[]},filters,{el,button,runControl,a11y,load,...extra});
-    return [hero,preview,panel,inquiryPanel(inquiries,{el,button,runControl,a11y,...extra})];
+    return [hero,preview,panel,inquiryPanel(inquiries,{el,button,runControl,a11y,...extra}),reportSection(reports,{el,button})];
   }
-  window.SpeziellUnikate=Object.freeze({categories,page,detail,reviewSection,parsePrice});
+  window.SpeziellUnikate=Object.freeze({categories,page,detail,reviewSection,reportSection,parsePrice});
 })();
