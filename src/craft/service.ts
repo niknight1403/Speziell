@@ -7,9 +7,21 @@ import {cleanCraftMedia,decodeMedia} from './media.js';
 
 export const categories = ['besondere-boeden','fugenlos-stein-marmor','led-licht','wasser-glas','bewegliche-boeden','eigene-innovation'] as const;
 export type Category = typeof categories[number];
-interface Input { category:Category; title:string; description:string; mime:'image/jpeg'|'video/mp4'; base64:string; rights:true }
+interface Details { category:Category; title:string; description:string; materials?:string; technique?:string; applications?:string; rights:true }
+interface Input extends Details { mime:'image/jpeg'|'video/mp4'; base64:string }
+function cleanDetails(input:Details){
+  if(!input.rights)throw new ShowcaseError(400,'VALIDATION_FAILED');
+  const title=maskContacts(input.title.trim()),description=maskContacts(input.description.trim());
+  const normalize=(text:string|undefined,max:number)=>{
+    const value=(text??'').trim();
+    if(/[\u0000-\u001f\u007f]/.test(value))throw new ShowcaseError(400,'VALIDATION_FAILED');
+    const cleaned=maskContacts(value);if(cleaned.length>max)throw new ShowcaseError(400,'VALIDATION_FAILED');return cleaned;
+  };
+  if(title.length<3||title.length>100||description.length<15||description.length>1200)throw new ShowcaseError(400,'VALIDATION_FAILED');
+  return {category:input.category,title,description,materials:normalize(input.materials,200),technique:normalize(input.technique,240),applications:normalize(input.applications,320)};
+}
 const OWN = 'sp.user_id=$1';
-const COLS = 'c.id,c.category,c.title,c.description,c.mime,c.status,c.submitted_at,sp.company_name';
+const COLS = 'c.id,c.category,c.title,c.description,c.materials,c.technique,c.applications,c.revision,c.mime,c.status,c.submitted_at,sp.company_name';
 const SOURCE = 'craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id';
 export const GLOBAL_BYTES = 24 * 1024 * 1024;
 export const USER_BYTES = 8 * 1024 * 1024;
@@ -28,9 +40,7 @@ export class CraftService {
     const owner=await this.db.query<{id:string}>('SELECT id FROM specialist_profiles WHERE user_id=$1',[actor.userId]);
     const id=owner.rows[0]?.id;
     if(!id)throw new ShowcaseError(409,'PROFILE_MISSING');
-    if(!input.rights)throw new ShowcaseError(400,'VALIDATION_FAILED');
-    const title=maskContacts(input.title),description=maskContacts(input.description);
-    if(title.length<3||title.length>100||description.length<15||description.length>1200)throw new ShowcaseError(400,'VALIDATION_FAILED');
+    const {category,title,description,materials,technique,applications}=cleanDetails(input);
     const usageSql=`SELECT COALESCE(sum(octet_length(data)) FILTER(WHERE specialist_id=$1),0)::int AS own, COALESCE(sum(octet_length(data)),0)::int AS total,count(*) FILTER(WHERE specialist_id=$1)::int AS count,count(*)::int AS all_count FROM craft_cards`;
     type Usage={own:number;total:number;count:number;all_count:number};
     const checkUsage=(u:Usage,bytes:number)=>{if(u.count>=8||u.all_count>=60||u.own+bytes>USER_BYTES||u.total+bytes>GLOBAL_BYTES)throw new ShowcaseError(409,'CRAFT_LIMIT');};
@@ -43,9 +53,24 @@ export class CraftService {
       const same=await tx.query<{id:string}>('SELECT id FROM craft_cards WHERE specialist_id=$1 AND digest=$2',[id,digest]);
       if(same.rows[0])throw new ShowcaseError(409,'CRAFT_DUPLICATE');
       checkUsage((await tx.query<Usage>(usageSql,[id])).rows[0]!,data.length);
-      const saved=await tx.query<{id:string}>(`INSERT INTO craft_cards(specialist_id,category,title,description,mime,data,digest) SELECT id,$3,$4,$5,$6,$7,$8 FROM specialist_profiles WHERE id=$1 AND user_id=$2 RETURNING id`,[id,actor.userId,input.category,title,description,input.mime,data,digest]);
+      const saved=await tx.query<{id:string}>(`INSERT INTO craft_cards(specialist_id,category,title,description,mime,data,digest,materials,technique,applications) SELECT id,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM specialist_profiles WHERE id=$1 AND user_id=$2 RETURNING id`,[id,actor.userId,category,title,description,input.mime,data,digest,materials,technique,applications]);
       if(!saved.rows[0])throw new ShowcaseError(404,'NOT_FOUND');
-      return {id:saved.rows[0].id,status:'pending'};
+      return {id:saved.rows[0].id,status:'pending',revision:1};
+    });
+  }
+  async edit(actor:Actor,id:string,input:Details&{revision:number}) {
+    if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
+    const {category,title,description,materials,technique,applications}=cleanDetails(input);
+    return inTransaction(this.db,async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
+      const current=(await tx.query<{revision:number}>(`SELECT c.revision FROM ${SOURCE} WHERE c.id=$2 AND ${OWN} FOR UPDATE OF c`,[actor.userId,id])).rows[0];
+      if(!current)throw new ShowcaseError(404,'NOT_FOUND');
+      if(current.revision!==input.revision)throw new ShowcaseError(409,'CRAFT_REVISION_CONFLICT');
+      // Same media/digest and ownership. Any new description must be reviewed
+      // again; the S32 trigger infers collection withdrawal from status change.
+      const row=(await tx.query<{revision:number}>(`UPDATE craft_cards SET category=$2,title=$3,description=$4,materials=$5,technique=$6,applications=$7,
+        revision=revision+1,status='pending',reviewed_at=NULL WHERE id=$1 RETURNING revision`,[id,category,title,description,materials,technique,applications])).rows[0]!;
+      return {id,status:'pending',revision:row.revision};
     });
   }
   async media(actor:Actor,id:string) {
@@ -53,12 +78,16 @@ export class CraftService {
     if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
     return rows[0];
   }
-  async review(actor:Actor,id:string,approved:boolean) {
+  async review(actor:Actor,id:string,approved:boolean,revision:number) {
     if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');
     return inTransaction(this.db,async tx=>{
       await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716080]);
-      const {rows}=await tx.query('UPDATE craft_cards SET status=$2,reviewed_at=now() WHERE id=$1 AND status<>$2 RETURNING id',[id,approved?'approved':'hidden']);
-      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');return {reviewed:true};
+      const card=(await tx.query<{revision:number;status:string}>('SELECT revision,status FROM craft_cards WHERE id=$1 FOR UPDATE',[id])).rows[0];
+      if(!card)throw new ShowcaseError(404,'NOT_FOUND');
+      if(card.revision!==revision)throw new ShowcaseError(409,'CRAFT_REVISION_CONFLICT');
+      const status=approved?'approved':'hidden';
+      if(card.status!==status)await tx.query('UPDATE craft_cards SET status=$2,reviewed_at=now() WHERE id=$1',[id,status]);
+      return {reviewed:true,revision};
     });
   }
   async remove(actor:Actor,id:string) {

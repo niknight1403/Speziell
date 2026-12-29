@@ -36,7 +36,9 @@ describe('Meisterstücke',()=>{
     const missing=await app.inject({url:'/craft/cards'});expect(missing.statusCode).toBe(401);expect(missing.headers['cache-control']).toBe('private, no-store');
     expect((await app.inject({method:'POST',url:'/craft/cards',payload:{}})).statusCode).toBe(401);
     role='CUSTOMER';expect((await app.inject({url:'/craft/cards?scope=review'})).statusCode).toBe(403);
-    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true}})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true,revision:1}})).statusCode).toBe(403);
+    expect((await app.inject({method:'PUT',url:'/craft/cards/'+card,payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',rights:true,revision:1}})).statusCode).toBe(403);
+    role='ADMIN';expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true}})).statusCode).toBe(400);role='CUSTOMER';
     expect((await app.inject({method:'POST',url:'/craft/cards',payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',mime:'image/jpeg',base64:'YQ==',rights:true}})).statusCode).toBe(403);
     expect((await app.inject({url:'/craft/cards/'+card+'/media'})).statusCode).toBe(404);
     expect((await app.inject({url:'/craft/cards?scope=feed'})).statusCode).toBe(200);

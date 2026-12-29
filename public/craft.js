@@ -65,7 +65,7 @@
     return {panel,async prepare(){const item=await verification;if(!item||item!==checked||item.file!==input.files[0])throw new Error('Bitte wähle eine gültige Datei. Deine Angaben bleiben erhalten.');return item;},
       lock(value){locked=value;input.disabled=value;cancel.disabled=value;if(value&&checked?.kind==='video')release(host);},say};
   }
-  function card(row,{el,button,load,review,remove,showStatus=false}){
+  function card(row,{el,button,load,review,remove,edit,showStatus=false}){
     const host=el('div',{className:'craft-preview'});
     const open=button(row.mime==='video/mp4'?'Video ansehen (stumm)':'Foto ansehen',async()=>{
       if(!host.isConnected)return;
@@ -80,12 +80,14 @@
     });
     const label=categories.find(c=>c[0]===row.category)?.[1]??'Eigene Innovation';
     const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
+    const facts=[['Materialien',row.materials],['Spezialtechnik',row.technique],['Einsatzmöglichkeiten',row.applications]].filter(([,v])=>typeof v==='string'&&v.trim());
+    const details=facts.length?el('div',{className:'craft-facts'},el('p',{className:'craft-byline',textContent:'Angaben des Betriebs'}),el('dl',{},...facts.flatMap(([label,value])=>[el('dt',{textContent:label}),el('dd',{textContent:value})]))):null;
     return el('article',{className:'craft-card'},el('span',{className:'craft-category',textContent:label}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),
-      el('p',{textContent:row.description}),showStatus?el('p',{className:'craft-byline',textContent:status}):null,
-      host,open,review&&row.status!=='approved'?button('Intern freigeben',()=>review(row.id,true)):null,
-      review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false)):null,
-      remove?button('Beitrag löschen',()=>remove(row.id)):null);
+      el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision}):null,
+      host,open,review&&row.status!=='approved'?button('Intern freigeben',()=>review(row.id,true,row.revision)):null,
+      review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision)):null,
+      remove?button('Beitrag löschen',()=>remove(row.id)):null,edit?edit(row):null);
   }
   function collection(row,options){
     const {el,button,load,review,remove,showStatus=false}=options;

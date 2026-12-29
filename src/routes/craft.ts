@@ -11,7 +11,11 @@ const ById=z.object({id:z.string().uuid()}).strict();
 const Category=z.enum(categories);
 const List=z.object({scope:z.enum(['feed','own','review']).default('feed'),category:Category.optional()}).strict();
 const CollectionCreate=z.object({title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),cardIds:z.array(z.string().uuid()).min(2).max(6).refine(v=>new Set(v).size===v.length),rights:z.literal(true)}).strict();
-const Create=z.object({category:Category,title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),mime:z.enum(['image/jpeg','video/mp4']),base64:z.string().max(Math.ceil(MAX_INPUT / 3)*4),rights:z.literal(true)}).strict();
+const Revision=z.number().int().positive().max(2147483647);
+const details={category:Category,title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),materials:z.string().trim().max(200).optional(),technique:z.string().trim().max(240).optional(),applications:z.string().trim().max(320).optional(),rights:z.literal(true)};
+const Create=z.object({...details,mime:z.enum(['image/jpeg','video/mp4']),base64:z.string().max(Math.ceil(MAX_INPUT / 3)*4)}).strict();
+const Edit=z.object({...details,revision:Revision}).strict();
+const CardReview=z.object({approved:z.boolean(),revision:Revision}).strict();
 export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
   const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
@@ -33,6 +37,7 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
   app.get('/craft/cards',async(req)=>{const a=current(req),q=parse(List,req.query);return service.list(a,q.scope,q.category);});
   app.post('/craft/cards',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await service.create(current(req),parse(Create,req.body))));
   app.get('/craft/cards/:id/media',async(req,reply)=>{const file=await service.media(current(req),parse(ById,req.params).id);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
-  app.post('/craft/cards/:id/review',async(req)=>service.review(current(req),parse(ById,req.params).id,parse(z.object({approved:z.boolean()}).strict(),req.body).approved));
+  app.put('/craft/cards/:id',async(req)=>service.edit(current(req),parse(ById,req.params).id,parse(Edit,req.body)));
+  app.post('/craft/cards/:id/review',async(req)=>{const review=parse(CardReview,req.body);return service.review(current(req),parse(ById,req.params).id,review.approved,review.revision);});
   app.delete('/craft/cards/:id',async(req)=>service.remove(current(req),parse(ById,req.params).id));
 };

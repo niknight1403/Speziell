@@ -3,6 +3,7 @@ const ERRORS = {
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
   COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  CRAFT_REVISION_CONFLICT:'Dieser Beitrag wurde geändert. Lade die aktuelle Fassung neu, bevor du prüfst oder speicherst.',
   CRAFT_INVALID_MEDIA:'Bitte ein echtes Foto oder kurzes MP4 (max. 4 MB, 12 Sekunden) wählen.', CRAFT_LIMIT:'Das kostenlose Galerie-Limit ist erreicht. Lösche einen eigenen Beitrag.', CRAFT_DUPLICATE:'Dieses Medium ist bereits eingereicht.', CRAFT_VIDEO_UNAVAILABLE:'Videoprüfung ist auf diesem Server noch nicht verfügbar.',
   NICHE_REQUIRED:'Wähle einen aktiven Fachbereich.', FILE_BUSY:'Bildprüfung ausgelastet. Bitte versuche es gleich erneut.', BAD_REQUEST: 'Die Datei ist zu groß oder ungültig (höchstens 5 MB).', FILE_LIMIT: 'Du hast die Höchstzahl von 100 Dateien erreicht.',
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
@@ -200,20 +201,41 @@ async function craftReviewCollections(){
       await api('POST','/craft/collections/'+id+'/review',{approved});await showAdmin();return 'Galerieprüfung gespeichert.';
     }})),'Keine Projektgalerien.'));
 }
+function craftDetailsFields(row={}){
+  const materials=field('Materialien (optional)',{name:'materials',required:false,maxLength:200,value:row.materials??'',placeholder:'Welche Werkstoffe setzt du ein?'});
+  const technique=field('Spezialtechnik (optional)',{name:'technique',required:false,maxLength:240,value:row.technique??'',placeholder:'Welche Methode macht deine Arbeit besonders?'});
+  const applications=field('Einsatzmöglichkeiten (optional)',{name:'applications',required:false,maxLength:320,value:row.applications??'',placeholder:'Wo lässt sich deine Idee einsetzen?'});
+  const fields=[materials,technique,applications];
+  return {fields,inputs:fields.map(f=>f.input),values:()=>Object.fromEntries(fields.map(f=>[f.input.name,f.input.value]))};
+}
+function craftEdit(row,reload){
+  const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));category.input.value=row.category;
+  const title=field('Name deiner Idee',{name:'title',minLength:3,maxLength:100,value:row.title});
+  const description=el('textarea',{name:'description',required:true,minLength:15,maxLength:1200,rows:4,value:row.description});
+  const details=craftDetailsFields(row);
+  const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+  const edit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},...details.fields,{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich bestätige, dass diese Angaben keine Kunden- oder Kontaktdaten enthalten und ich die Rechte zur internen Darstellung besitze.')}], 'Änderungen speichern & erneut prüfen',async()=>{
+    await api('PUT','/craft/cards/'+row.id,{category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true,revision:row.revision});
+    return reload('Details gespeichert. Eine neue interne Freigabe ist erforderlich.');
+  });
+  edit.dataset.craftEdit=row.id;
+  return el('details',{className:'craft-edit'},el('summary',{textContent:'Details bearbeiten'}),hint('Foto oder Video bleiben erhalten. Mit dem Speichern wird die bisherige Freigabe aufgehoben. Zugehörige freigegebene Projektgalerien werden ausgeblendet.'),edit);
+}
 async function craftOwnSection(reload){
   const {cards}=await api('GET','/craft/cards?scope=own');
   const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));
   const title=field('Name deiner Idee',{minLength:3,maxLength:100,placeholder:'z. B. leuchtende Kristallwand'});
   const description=el('textarea',{required:true,minLength:15,maxLength:1200,rows:4,placeholder:'Was ist daran besonders? Materialien, Technik und möglicher Einsatz.'});
+  const details=craftDetailsFields();
   const media=field('Foto oder MP4',{type:'file',accept:'image/*,video/mp4,.mp4'});
   const draft=window.SpeziellCraft.draftMedia(media.input,el);
   const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
-  const submit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},media,{node:draft.panel},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese eigene Arbeitsprobe intern zeigen. Keine Kunden-, Kontakt- oder sonstigen personenbezogenen Daten; alle nötigen Rechte liegen vor.')}], 'Meisterstück zur internen Prüfung einreichen',async()=>{
+  const submit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},...details.fields,media,{node:draft.panel},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese eigene Arbeitsprobe intern zeigen. Keine Kunden-, Kontakt- oder sonstigen personenbezogenen Daten; alle nötigen Rechte liegen vor.')}], 'Meisterstück zur internen Prüfung einreichen',async()=>{
     const epoch=sessionEpoch;
     if(!rights.checked)throw new Error('Bitte Rechte bestätigen.');
     const {file,kind}=await draft.prepare();assertSession(epoch);
-    const values={category:category.input.value,title:title.input.value,description:description.value,rights:true};
-    const fields=[category.input,title.input,description,rights];
+    const values={category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true};
+    const fields=[category.input,title.input,description,...details.inputs,rights];
     draft.lock(true);fields.forEach(f=>{f.disabled=true;});
     try{
       draft.say('Datei wird vorbereitet …','preparing');
@@ -232,16 +254,16 @@ async function craftOwnSection(reload){
   submit.id='craft-submit';
   const projectCollections=await craftOwnCollections(cards,reload);
   const own=section('Mein Handwerks-Atelier',hint('Zeige eigene Ideen als Foto oder kurzen stummen MP4-Clip (höchstens 12 Sekunden, 4 MB). Jeder Beitrag wird separat geprüft; keine öffentliche Veröffentlichung. Maximal 8 Beiträge und 8 MB gespeicherte Medien pro Betrieb.'),submit,
-    ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,remove:async id=>{
+    ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,edit:card=>craftEdit(card,reload),remove:async id=>{
       if(!confirm('Diesen Beitrag und seine Datei endgültig löschen?'))return '';await api('DELETE','/craft/cards/'+id);return reload('Beitrag gelöscht.');
     }})),'Noch keine Meisterstücke.'));
   return [own,projectCollections];
 }
 async function craftAdminSection(){
   const {cards}=await api('GET','/craft/cards?scope=review');
-  return section('Meisterstücke intern prüfen',hint('Prüfe echte Arbeitsproben, Rechte und Datenschutz. Freigabe gilt ausschließlich im angemeldeten Testbetrieb.'),...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,review:async(id,approved)=>{
+  return section('Meisterstücke intern prüfen',hint('Prüfe echte Arbeitsproben, Rechte und Datenschutz. Freigabe gilt ausschließlich im angemeldeten Testbetrieb.'),...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,review:async(id,approved,revision)=>{
     if(!confirm(approved?'Diesen Beitrag für angemeldete interne Tester freigeben?':'Diesen Beitrag nicht freigeben?'))return '';
-    await api('POST','/craft/cards/'+id+'/review',{approved});await showAdmin();return 'Prüfung gespeichert.';
+    await api('POST','/craft/cards/'+id+'/review',{approved,revision});await showAdmin();return 'Prüfung gespeichert.';
   }})),'Noch keine Meisterstücke zur Prüfung.'));
 }
 

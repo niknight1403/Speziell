@@ -16,7 +16,7 @@ export class CraftCollectionService{
     const having=scope==='feed'?'HAVING '+complete:'';
     const {rows}=await this.db.query(`SELECT g.id,g.title,g.description,g.expected_count,g.status,g.submitted_at,sp.company_name,
        (${complete}) AS members_ready,
-       COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'description',c.description,'category',c.category,'mime',c.mime,'status',c.status,'company_name',sp.company_name) ORDER BY i.position) FILTER(WHERE c.id IS NOT NULL),'[]'::jsonb) AS members
+       COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'description',c.description,'materials',c.materials,'technique',c.technique,'applications',c.applications,'revision',c.revision,'category',c.category,'mime',c.mime,'status',c.status,'company_name',sp.company_name) ORDER BY i.position) FILTER(WHERE c.id IS NOT NULL),'[]'::jsonb) AS members
        FROM ${source} WHERE ($1::uuid IS NOT NULL) AND ${where} GROUP BY g.id,sp.company_name ${having} ORDER BY g.submitted_at DESC,g.id LIMIT 60`,[actor.userId]);
     return {collections:rows};
   }

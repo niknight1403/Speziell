@@ -106,10 +106,10 @@ export async function testAndroidMediaFixture({db,base,accounts}){
       try{console.log('S33 fixture adb state '+adb('get-state'));}catch{console.log('S33 fixture adb unavailable');}
       throw error;
     }
-    const row=(await db.query('SELECT id,status,mime FROM craft_cards WHERE title=$1',[title])).rows[0];check(row?.status==='pending'&&row?.mime==='video/mp4'&&networkPosts===1,'S33_ANDROID_UPLOAD_ROW');cardId=row.id;
+    const row=(await db.query('SELECT id,status,mime,revision FROM craft_cards WHERE title=$1',[title])).rows[0];check(row?.status==='pending'&&row?.mime==='video/mp4'&&networkPosts===1,'S33_ANDROID_UPLOAD_ROW');cardId=row.id;
     adminToken=(await call('/auth/login','POST',null,{email:admin.email,password:admin.password})).token;
     specialistToken=(await call('/auth/login','POST',null,{email:specialist.email,password:specialist.password})).token;
-    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:true});
+    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:true,revision:row.revision});
     await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('message').dataset.logoutStatus==='confirmed'"),'S33_ANDROID_STUDIO_LOGOUT');
     await cdp('Page.navigate',{url:origin+'/'});await login(customer);
     await waitFor(()=>evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Meisterstücke ansehen')"),'S33_ANDROID_FEED_ENTRY');
@@ -125,7 +125,7 @@ export async function testAndroidMediaFixture({db,base,accounts}){
     await waitFor(()=>evaluate(video+'.currentTime>0.6'),'S33_ANDROID_PLAYBACK_NOT_ADVANCING');const second=await evaluate(sample);await evaluate(video+'.pause()');
     check(first.some((v,i)=>Math.abs(v-second[i])>20),'S33_ANDROID_PIXELS_NOT_MOVING');
     await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'S33_ANDROID_CUSTOMER_LOGOUT');
-    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:false});await call('/craft/cards/'+cardId,'DELETE',specialistToken);cardId=null;
+    await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:false,revision:row.revision});await call('/craft/cards/'+cardId,'DELETE',specialistToken);cardId=null;
     console.log('PASS S33 real Android system picker, large portrait rejection without upload, real valid portrait upload and admin approval, muted customer playback with changed decoded pixels.');
   } finally {
     try{ws?.close();}catch{};for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('S33_ANDROID_CLOSED'));}

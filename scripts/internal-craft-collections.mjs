@@ -35,9 +35,9 @@ export async function testCraftCollections({db,base,accounts,fakeAccount}){
   await call('POST','/craft/collections/'+group.id+'/review',at,{approved:true},409);
   // DB composite owner FK rejects cross-owner joins even outside service.
   let blocked=false;await db.query('BEGIN');try{const p=(await db.query('SELECT specialist_id FROM craft_collections WHERE id=$1',[group.id])).rows[0];await db.query('INSERT INTO craft_collection_items(collection_id,specialist_id,card_id,position) VALUES($1,$2,$3,3)',[group.id,p.specialist_id,foreign.id]);}catch(e){blocked=e.code==='23503';}finally{await db.query('ROLLBACK');}check(blocked,'S32_COMPOSITE_OWNER_FK_FAILED');
-  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:true});
+  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:true,revision:first.revision});
   await call('POST','/craft/collections/'+group.id+'/review',at,{approved:true},409);
-  await call('POST','/craft/cards/'+second.id+'/review',at,{approved:true});
+  await call('POST','/craft/cards/'+second.id+'/review',at,{approved:true,revision:second.revision});
   // Actual admin UI approves independently after the two member reviews.
   await withInternalBrowser(base,async b=>{
     await b.go('/studio');await b.login(admin);
@@ -58,9 +58,9 @@ export async function testCraftCollections({db,base,accounts,fakeAccount}){
     for(const size of [[320,844],[390,844],[844,390]]){await b.reflow(...size);check(await b.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'S32_MOBILE_OVERFLOW');}
     await b.logout('token');
   });
-  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:false});
+  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:false,revision:first.revision});
   check((await call('GET','/craft/collections?scope=feed',ct)).collections.length===0,'S32_WITHDRAW_COLLECTION_LEAK');
-  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:true});
+  await call('POST','/craft/cards/'+first.id+'/review',at,{approved:true,revision:first.revision});
   check((await call('GET','/craft/collections?scope=feed',ct)).collections.length===0,'S32_UNAPPROVED_RESURRECTION');
   await call('POST','/craft/collections/'+group.id+'/review',at,{approved:true});
   await call('DELETE','/craft/collections/'+group.id,ot,undefined,404);
