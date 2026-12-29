@@ -29,6 +29,19 @@ describe('Meisterstücke',()=>{
       await expect(cleanCraftMedia(await readFile(over),'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
     }finally{await rm(dir,{recursive:true,force:true});}
   },40000);
+  it('authenticates private favorite views and rejects client-supplied account IDs',async()=>{
+    const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
+    let authenticated=false;
+    const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>authenticated?{userId:user,role:'CUSTOMER'}:null});
+    expect((await app.inject({url:'/craft/favorites?view=ids'})).statusCode).toBe(401);
+    expect((await app.inject({method:'PUT',url:'/craft/favorites/'+card,payload:{saved:true}})).statusCode).toBe(401);
+    expect(db.query).not.toHaveBeenCalled();authenticated=true;
+    expect((await app.inject({method:'PUT',url:'/craft/favorites/'+card,payload:{saved:true,user_id:user}})).statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+    const ids=await app.inject({url:'/craft/favorites?view=ids'});expect(ids.json()).toEqual({ids:[]});expect(ids.headers['cache-control']).toBe('private, no-store');
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('f.user_id=$1'),[user]);
+    await app.close();
+  });
   it('authenticates before accepting uploads and protects reviews',async()=>{
     const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
     let role: 'CUSTOMER'|'SPECIALIST'|'ADMIN'|null=null;

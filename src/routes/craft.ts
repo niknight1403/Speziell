@@ -4,6 +4,7 @@ import type {StudioRouteOptions} from './studio.js';
 import {CraftCollectionService} from '../craft/collections.js';
 import {CraftService,categories} from '../craft/service.js';
 import {CraftProfileService} from '../craft/profiles.js';
+import {CraftFavoritesService} from '../craft/favorites.js';
 import {MAX_INPUT} from '../craft/media.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
@@ -18,7 +19,7 @@ const Create=z.object({...details,mime:z.enum(['image/jpeg','video/mp4']),base64
 const Edit=z.object({...details,revision:Revision}).strict();
 const CardReview=z.object({approved:z.boolean(),revision:Revision}).strict();
 export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
-  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
+  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), favorites=new CraftFavoritesService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actor=async(req:FastifyRequest,writeAction=false)=>{const a=await opts.getAuthUser(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');if(!(writeAction?write:read)(a.userId))throw new ShowcaseError(429,'RATE_LIMITED');return a;};
   const authenticated=new WeakMap<FastifyRequest,Actor>();
@@ -31,6 +32,8 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
     // Never log media bytes or user-entered descriptions.
     req.log.error('Craft gallery error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
   });
+  app.get('/craft/favorites',async(req)=>favorites.list(current(req),parse(z.object({view:z.enum(['ids','cards']).default('cards')}).strict(),req.query).view));
+  app.put('/craft/favorites/:id',async(req)=>favorites.set(current(req),parse(ById,req.params).id,parse(z.object({saved:z.boolean()}).strict(),req.body).saved));
   app.get('/craft/specialists/:id',async(req)=>profiles.get(current(req),parse(ById,req.params).id));
   app.get('/craft/collections',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return collections.list(a,scope,q);});
   app.post('/craft/collections',async(req,reply)=>reply.code(201).send(await collections.create(current(req),parse(CollectionCreate,req.body))));

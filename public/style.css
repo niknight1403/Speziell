@@ -154,3 +154,7 @@ select{white-space:normal}
 .craft-profile-stats span{font-size:.8rem;overflow-wrap:anywhere}
 .craft-profile-categories{display:flex;flex-wrap:wrap;gap:.4rem;min-width:0}
 .craft-profile-categories .craft-category{max-width:100%;overflow-wrap:anywhere}
+
+/* S37 favorites: clear selected state with both label and color. */
+.craft-card .craft-favorite{background:var(--surface);color:var(--green);border-color:var(--line);max-width:100%;margin-right:.25rem}
+.craft-card .craft-favorite[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}

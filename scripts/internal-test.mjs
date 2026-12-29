@@ -19,6 +19,7 @@ import {testCraftGallery} from './internal-craft-gallery.mjs';
 import {testCraftTechniques} from './internal-craft-techniques.mjs';
 import {testCraftDiscovery} from './internal-craft-discovery.mjs';
 import {testCraftProfiles} from './internal-craft-profiles.mjs';
+import {testCraftFavorites} from './internal-craft-favorites.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
@@ -235,6 +236,8 @@ try{
   await runIsolatedStage(stageBase=>testCraftDiscovery({db,base:stageBase,accounts,fakeAccount}));
   stage='S36-craft-profiles';
   await runIsolatedStage(stageBase=>testCraftProfiles({db,base:stageBase,accounts,fakeAccount}));
+  stage='S37-craft-favorites';
+  await runIsolatedStage(stageBase=>testCraftFavorites({db,base:stageBase,accounts,fakeAccount}));
   if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
     stage='S33-android-media-fixture';
     await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));

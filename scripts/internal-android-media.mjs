@@ -50,8 +50,36 @@ export async function testAndroidMediaFixture({db,base,accounts}){
     await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'S33_ANDROID_LOGIN_FAILED',25000);
   };
   async function selectFile(name){
-    await evaluate("(()=>{const i=document.querySelector('#craft-submit input[type=file]');i.scrollIntoView({block:'center'});i.click();return true})()",true);
-    await waitFor(()=>{const v=ui();return v.includes('com.google.android.documentsui')||v.includes('com.android.documentsui');},'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',25000);
+    const geometry=async()=>{
+      await evaluate("document.querySelector('#craft-submit input[type=file]').scrollIntoView({block:'center'})");await sleep(250);
+      return evaluate("(()=>{const i=document.querySelector('#craft-submit input[type=file]'),r=i.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,w:innerWidth,h:innerHeight,visible:document.visibilityState==='visible'&&!i.disabled&&r.width>0&&r.height>0&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&(hit===i||i.contains(hit))}})()");
+    };
+    const position=await geometry();check(position?.visible,'S33_ANDROID_FILE_INPUT_NOT_IN_VIEW');
+    // Real WebView touch events emulate a user tap, not a JS click or injected
+    // file. The native DocumentsUI package and resulting file must be observed.
+    await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:position.x,y:position.y}]});
+    await sleep(70);await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    const picker=()=>{const v=ui();return v.includes('com.google.android.documentsui')||v.includes('com.android.documentsui');};
+    try{await waitFor(picker,'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',12000);}catch{
+      const windows=adb('shell','dumpsys','window');const focus=windows.split('\n').find(l=>l.includes('mCurrentFocus='))||'',focused=windows.split('\n').find(l=>l.includes('mFocusedApp='))||'';
+      if(focus.includes('Application Not Responding: com.google.android.apps.nexuslauncher')&&focused.includes(pkg)){
+        adb('shell','am','force-stop','com.google.android.apps.nexuslauncher');adb('shell','am','start','-W','-n',pkg+'/de.niknight1403.speziell.MainActivity');
+      }
+      const current=adb('shell','dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus='))||'';
+      const again=await geometry().catch(()=>null);const xml=ui();
+      const isPicker=xml.includes('com.google.android.documentsui')||xml.includes('com.android.documentsui');
+      console.log('S33 picker safe diagnostic '+JSON.stringify({fixtureFocused:current.includes(pkg),launcherAnr:focus.includes('Application Not Responding: com.google.android.apps.nexuslauncher'),otherAnr:current.includes('Application Not Responding:'),inputVisible:!!again?.visible,pickerVisible:isPicker,viewport:again?[again.w,again.h]:null}));
+      if(!isPicker){
+        // Bounded fallback uses actual native WebView bounds and observed CSS
+        // geometry. Never tap another app, a system dialog or an obscured field.
+        check(current.includes(pkg)&&!current.includes('Application Not Responding:')&&again?.visible,'S33_ANDROID_PICKER_FALLBACK_UNSAFE');
+        const bounds=(xml.match(/<node\b[^>]*>/g)||[]).filter(n=>n.includes('class="android.webkit.WebView"')&&n.includes('package="'+pkg+'"')).map(n=>n.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)).filter(Boolean).map(b=>b.slice(1).map(Number)).filter(([x1,y1,x2,y2])=>x2>x1&&y2>y1).sort((a,b)=>(b[2]-b[0])*(b[3]-b[1])-(a[2]-a[0])*(a[3]-a[1]));
+        check(bounds.length>0&&again.w>0&&again.h>0,'S33_ANDROID_WEBVIEW_BOUNDS_MISSING');
+        const [x1,y1,x2,y2]=bounds[0],x=Math.round(x1+again.x/again.w*(x2-x1)),y=Math.round(y1+again.y/again.h*(y2-y1));
+        check(x>x1&&x<x2&&y>y1&&y<y2,'S33_ANDROID_FALLBACK_TAP_OUTSIDE');tap([x,y]);
+        await waitFor(picker,'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',25000);
+      }
+    }
     let point=locate(ui(),name);
     if(!point){
       const nav=locate(ui(),'Show roots')||locate(ui(),'Open from')||locate(ui(),'Show navigation drawer');

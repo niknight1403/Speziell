@@ -65,7 +65,7 @@
     return {panel,async prepare(){const item=await verification;if(!item||item!==checked||item.file!==input.files[0])throw new Error('Bitte wähle eine gültige Datei. Deine Angaben bleiben erhalten.');return item;},
       lock(value){locked=value;input.disabled=value;cancel.disabled=value;if(value&&checked?.kind==='video')release(host);},say};
   }
-  function card(row,{el,button,load,review,remove,edit,openProfile,showStatus=false}){
+  function card(row,{el,button,load,review,remove,edit,openProfile,favorite,showStatus=false}){
     const host=el('div',{className:'craft-preview'});
     const open=button(row.mime==='video/mp4'?'Video ansehen (stumm)':'Foto ansehen',async()=>{
       if(!host.isConnected)return;
@@ -85,13 +85,13 @@
     return el('article',{className:'craft-card'},el('span',{className:'craft-category',textContent:label}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),
       el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision}):null,
-      host,open,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,review&&row.status!=='approved'?button('Intern freigeben',()=>review(row.id,true,row.revision)):null,
+      host,open,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,review&&row.status!=='approved'?button('Intern freigeben',()=>review(row.id,true,row.revision)):null,
       review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision)):null,
       remove?button('Beitrag löschen',()=>remove(row.id)):null,edit?edit(row):null);
   }
   function collection(row,options){
-    const {el,button,load,review,remove,openProfile,showStatus=false}=options;
-    const members=el('div',{className:'craft-grid'},...row.members.map(member=>card(member,{el,button,load,showStatus,openProfile})));
+    const {el,button,load,review,remove,openProfile,favorite,showStatus=false}=options;
+    const members=el('div',{className:'craft-grid'},...row.members.map(member=>card(member,{el,button,load,showStatus,openProfile,favorite})));
     const detail=el('details',{className:'craft-collection-detail'},el('summary',{textContent:'Arbeitsproben ansehen ('+row.members.length+')'}),members);
     const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
     const approve=review&&row.status!=='approved'?button('Galerie intern freigeben',()=>review(row.id,true)):null;

@@ -305,7 +305,7 @@ async function showHome(moveFocus=true) {
   list.classList.add('inquiry-list');
   const parts=[];
   if(me.role==='CUSTOMER')parts.push(...customerHome(activeNiches,me));
-  parts.splice(me.role==='CUSTOMER'?1:0,0,box('Einzigartiges Handwerk entdecken',el('p',{textContent:'Meisterstücke, außergewöhnliche Materialien und innovative Techniken. Echte Arbeiten von Betrieben, keine erfundenen Beispiele.'}),button('Meisterstücke ansehen',()=>showCraftGallery(me))));
+  parts.splice(me.role==='CUSTOMER'?1:0,0,box('Einzigartiges Handwerk entdecken',el('p',{textContent:'Meisterstücke, außergewöhnliche Materialien und innovative Techniken. Echte Arbeiten von Betrieben, keine erfundenen Beispiele.'}),button('Meisterstücke ansehen',()=>showCraftGallery(me)),button('Meine Merkliste',()=>showCraftFavorites(me))));
   if (me.role === 'SPECIALIST') {
     const readiness=await api('GET','/specialist/readiness');
     const p=readiness.profile||{}, selected=readiness.niches[0];
@@ -342,11 +342,49 @@ async function showHome(moveFocus=true) {
   if(moveFocus)a11y.focusHeading(view);
 }
 
+async function craftGalleryMedia(id){
+  const epoch=sessionEpoch,res=await fetch('/craft/cards/'+encodeURIComponent(id)+'/media',{headers:{authorization:'Bearer '+token},cache:'no-store'});
+  assertSession(epoch);if(!res.ok)throw new Error('Medium nicht mehr verfügbar.');const blob=await res.blob();assertSession(epoch);return blob;
+}
+function craftFavoriteControls(initialIds,onChange){
+  const saved=new Set(initialIds),controls=new Map(),busy=new Set();
+  function update(id){
+    const state=saved.has(id);
+    for(const {node,title} of controls.get(id)||[]){
+      node.textContent=state?'Aus Merkliste entfernen':'Merken';node.setAttribute('aria-pressed',String(state));
+      node.setAttribute('aria-label',(state?'Aus Merkliste entfernen: ':'Merken: ')+title);node.disabled=busy.has(id);
+    }
+  }
+  return row=>{
+    const node=button('',async()=>{
+      const id=row.id;if(busy.has(id))return;busy.add(id);update(id);
+      try{
+        const result=await api('PUT','/craft/favorites/'+encodeURIComponent(id),{saved:!saved.has(id)});
+        if(typeof result.saved!=='boolean')throw new Error('Merkliste konnte nicht bestätigt werden.');
+        if(result.saved)saved.add(id);else saved.delete(id);
+        onChange?.(id,result.saved);
+      }finally{busy.delete(id);update(id);}
+    });
+    node.classList.add('craft-favorite');node.dataset.favoriteCard=row.id;
+    if(!controls.has(row.id))controls.set(row.id,[]);controls.get(row.id).push({node,title:row.title});update(row.id);return node;
+  };
+}
+async function showCraftFavorites(me){
+  const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
+  const {cards}=await api('GET','/craft/favorites');assertSession(epoch);
+  if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
+  const grid=el('div',{className:'craft-grid',id:'craft-favorites-cards'}),count=el('p',{className:'craft-byline'});count.setAttribute('role','status');count.setAttribute('aria-live','polite');
+  const items=new Map();const updateCount=()=>{count.textContent=items.size?items.size+' gemerkt':'Deine Merkliste ist leer.';};
+  const content=box('Meine Merkliste',el('p',{textContent:'Nur für dich sichtbar. Zurückgezogene oder gelöschte Meisterstücke werden automatisch entfernt.'}),button('Zurück zu Meisterstücken',()=>showCraftGallery(me)),count,grid);
+  const favorite=craftFavoriteControls(cards.map(c=>c.id),(id,saved)=>{if(!saved&&content.isConnected){items.get(id)?.remove();items.delete(id);updateCount();a11y.focus(count,true);}});
+  for(const row of cards){const item=window.SpeziellCraft.card(row,{el,button,load:craftGalleryMedia,openProfile:id=>showCraftGallery(me,{specialist:id}),favorite});items.set(row.id,item);grid.append(item);}
+  updateCount();view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
+}
 async function showCraftGallery(me,filters={category:'',q:''}) {
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const {category='',q='',specialist=''}=filters;
   const path=(kind,cursor)=>{const p=new URLSearchParams({scope:'feed'});if(category)p.set('category',category);if(q)p.set('q',q);if(specialist)p.set('specialist',specialist);if(cursor)p.set('cursor',cursor);return '/craft/'+kind+'?'+p.toString();};
-  const [data,groups,profileData]=await Promise.all([api('GET',path('cards')),api('GET',path('collections')),specialist?api('GET','/craft/specialists/'+encodeURIComponent(specialist)):null]);
+  const [data,groups,profileData,favorites]=await Promise.all([api('GET',path('cards')),api('GET',path('collections')),specialist?api('GET','/craft/specialists/'+encodeURIComponent(specialist)):null,api('GET','/craft/favorites?view=ids')]);
   const profile=profileData?.profile;
   assertSession(epoch);if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
   const filter=el('select',{name:'category'},el('option',{value:'',textContent:'Alle Ideen'}),...window.SpeziellCraft.categories.map(([value,text])=>el('option',{value,textContent:text})));filter.value=category;
@@ -356,10 +394,7 @@ async function showCraftGallery(me,filters={category:'',q:''}) {
   controls.dataset.appliedQuery=q;
   controls.addEventListener('submit',event=>{event.preventDefault();return runControl(apply,()=>showCraftGallery(me,{category:filter.value,q:search.value.trim(),specialist}));});
   a11y.bindForm(controls,'Handwerksideen entdecken');
-  const load=async id=>{
-    const e=sessionEpoch,res=await fetch('/craft/cards/'+encodeURIComponent(id)+'/media',{headers:{authorization:'Bearer '+token},cache:'no-store'});
-    assertSession(e);if(!res.ok)throw new Error('Medium nicht mehr verfügbar.');const blob=await res.blob();assertSession(e);return blob;
-  };
+  const load=craftGalleryMedia,favorite=craftFavoriteControls(favorites.ids);
   const openProfile=specialist?null:id=>showCraftGallery(me,{specialist:id});
   const profileHero=profile?el('div',{id:'craft-profile-hero',className:'craft-profile-hero'},
     el('p',{className:'eyebrow',textContent:'Werkstattprofil · interner Einblick'}),el('h3',{textContent:profile.company_name}),
@@ -368,7 +403,7 @@ async function showCraftGallery(me,filters={category:'',q:''}) {
     el('div',{className:'craft-profile-categories'},...profile.categories.map(id=>el('span',{className:'craft-category',textContent:window.SpeziellCraft.categories.find(c=>c[0]===id)?.[1]??'Eigene Innovation'}))),
     el('p',{textContent:'Betrieb und Region sind Eigenangaben. Diese Übersicht zeigt ausschließlich intern freigegebene Arbeiten, keine geprüften Berufsabschlüsse oder Zusicherung der Qualität.'})):null;
   const content=box(profile?'Werkstatt entdecken':'Meisterstücke · Handwerksideen',profileHero,el('p',{textContent:'Interne Galerie. Nur freigegebene, von Betrieben eingereichte Arbeiten. Keine bestätigte Einzigartigkeits- oder Qualitätsgarantie.'}),
-    button('Zurück zur Startseite',()=>showHome()),profile?button('Alle Meisterstücke',()=>showCraftGallery(me)):null,controls);
+    button('Zurück zur Startseite',()=>showHome()),button('Meine Merkliste',()=>showCraftFavorites(me)),profile?button('Alle Meisterstücke',()=>showCraftGallery(me)):null,controls);
   function resultSection(kind,label,initial,key,render,empty,moreLabel){
     const grid=el('div',{className:kind==='cards'?'craft-grid':'craft-collections',id:'craft-discovery-'+kind});
     const count=el('p',{className:'craft-byline',textContent:''});count.setAttribute('role','status');count.setAttribute('aria-live','polite');
@@ -386,8 +421,8 @@ async function showCraftGallery(me,filters={category:'',q:''}) {
     });more.hidden=!cursor;
     return el('div',{className:'craft-discovery-results'},el('h3',{textContent:label}),count,grid,more);
   }
-  content.append(resultSection('collections','Projektgalerien',groups,'collections',r=>window.SpeziellCraft.collection(r,{el,button,load,openProfile}),'Noch keine passenden intern freigegebenen Projektgalerien.','Mehr Projektgalerien'));
-  content.append(resultSection('cards','Einzelne Meisterstücke',data,'cards',r=>window.SpeziellCraft.card(r,{el,button,load,openProfile}),'Noch keine passenden intern freigegebenen Meisterstücke.','Mehr Meisterstücke'));
+  content.append(resultSection('collections','Projektgalerien',groups,'collections',r=>window.SpeziellCraft.collection(r,{el,button,load,openProfile,favorite}),'Noch keine passenden intern freigegebenen Projektgalerien.','Mehr Projektgalerien'));
+  content.append(resultSection('cards','Einzelne Meisterstücke',data,'cards',r=>window.SpeziellCraft.card(r,{el,button,load,openProfile,favorite}),'Noch keine passenden intern freigegebenen Meisterstücke.','Mehr Meisterstücke'));
   if(me.role==='SPECIALIST')content.append(el('a',{href:'/studio',textContent:'Eigene Arbeit einreichen'}));
   view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
