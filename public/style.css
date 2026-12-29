@@ -165,3 +165,11 @@ select{white-space:normal}
 #craft-inspiration-form .craft-rights{padding:.5rem;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
 #inquiry-inspiration{border-left:4px solid var(--green)}
 #inquiry-inspiration p{overflow-wrap:anywhere;white-space:pre-wrap}
+
+/* Private moderation; collapse lengthy histories and preserve narrow layouts. */
+.craft-history { min-width:0; max-width:100%; overflow-wrap:anywhere; margin-block:.6rem; }
+.craft-history summary { cursor:pointer; font-weight:600; }
+.craft-history-results { display:grid; gap:.45rem; margin-block:.6rem; }
+.craft-history-event { min-width:0; border:1px solid currentColor; border-radius:.6rem; padding:.55rem; }
+.craft-history-event p { margin:.25rem 0; }
+.craft-review-reason { width:100%; min-width:0; max-width:100%; }

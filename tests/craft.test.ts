@@ -42,6 +42,21 @@ describe('Meisterstücke',()=>{
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining('f.user_id=$1'),[user]);
     await app.close();
   });
+  it('rejects unknown history scopes and missing or untrusted moderation tokens',async()=>{
+    const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
+    let role:'ADMIN'|'CUSTOMER'|'SPECIALIST'='CUSTOMER';
+    const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>({userId:user,role})});
+    expect((await app.inject({url:'/craft/history'})).statusCode).toBe(403);
+    expect((await app.inject({url:'/craft/cards/'+card+'/history'})).statusCode).toBe(403);
+    role='SPECIALIST';
+    expect((await app.inject({url:'/craft/history?scope=review'})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/withdraw',payload:{moderationRevision:1,userId:user}})).statusCode).toBe(400);
+    role='ADMIN';
+    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true,revision:1,reason:'reviewed'}})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/craft/collections/'+card+'/review',payload:{approved:true,revision:1,reason:'privacy'}})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/craft/collections/'+card+'/review',payload:{approved:false,revision:1,reason:'unbounded personal text'}})).statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();await app.close();
+  });
   it('authenticates before accepting uploads and protects reviews',async()=>{
     const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
     let role: 'CUSTOMER'|'SPECIALIST'|'ADMIN'|null=null;
@@ -49,8 +64,8 @@ describe('Meisterstücke',()=>{
     const missing=await app.inject({url:'/craft/cards'});expect(missing.statusCode).toBe(401);expect(missing.headers['cache-control']).toBe('private, no-store');
     expect((await app.inject({method:'POST',url:'/craft/cards',payload:{}})).statusCode).toBe(401);
     role='CUSTOMER';expect((await app.inject({url:'/craft/cards?scope=review'})).statusCode).toBe(403);
-    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true,revision:1}})).statusCode).toBe(403);
-    expect((await app.inject({method:'PUT',url:'/craft/cards/'+card,payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',rights:true,revision:1}})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true,revision:1,moderationRevision:1,reason:'reviewed'}})).statusCode).toBe(403);
+    expect((await app.inject({method:'PUT',url:'/craft/cards/'+card,payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',rights:true,revision:1,moderationRevision:1}})).statusCode).toBe(403);
     role='ADMIN';expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true}})).statusCode).toBe(400);role='CUSTOMER';
     expect((await app.inject({method:'POST',url:'/craft/cards',payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',mime:'image/jpeg',base64:'YQ==',rights:true}})).statusCode).toBe(403);
     expect((await app.inject({url:'/craft/cards/'+card+'/media'})).statusCode).toBe(404);

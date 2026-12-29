@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S37 genuine private favorites, race-safe withdrawal, browser and privacy proof.
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
@@ -8,7 +9,7 @@ export async function testCraftFavorites({db,base,accounts,fakeAccount}){
   await db.query("INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES($1,'S37 Fiktiver Testbetrieb','52525','Fiktiver Testort',51.06,6.1,30)",[owner.id]);
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S37_LOGIN_FAILED');return(await r.json()).token;};
   const [ct,at,ot,pt]=await Promise.all([customer,admin,owner,other].map(login));
-  async function response(method,path,token,body){return fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});}
+  async function response(method,path,token,body){body=await reviewSnapshot(db,path,body);return fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});}
   async function call(method,path,token,body,status=200){const r=await response(method,path,token,body);check(r.status===status,'S37_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S37_CACHE_HEADER');return r.json();}
   const details={category:'led-licht',title:'S37 Favoritenprobe',description:'Rein synthetische Arbeitsprobe zur isolierten Merkliste.',materials:'Glas',technique:'S37 Verfahren',applications:'Innenraum',rights:true};
   const upload=(i,title)=>call('POST','/craft/cards',ot,{...details,title,mime:'image/jpeg',base64:syntheticJpeg(110+i).toString('base64')},201);

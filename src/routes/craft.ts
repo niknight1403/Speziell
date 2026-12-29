@@ -5,6 +5,7 @@ import {CraftCollectionService} from '../craft/collections.js';
 import {CraftService,categories} from '../craft/service.js';
 import {CraftProfileService} from '../craft/profiles.js';
 import {CraftFavoritesService} from '../craft/favorites.js';
+import {CraftModerationService,denialReasons} from '../craft/moderation.js';
 import {MAX_INPUT} from '../craft/media.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
@@ -16,10 +17,12 @@ const CollectionCreate=z.object({title:z.string().trim().min(3).max(100),descrip
 const Revision=z.number().int().positive().max(2147483647);
 const details={category:Category,title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),materials:z.string().trim().max(200).optional(),technique:z.string().trim().max(240).optional(),applications:z.string().trim().max(320).optional(),rights:z.literal(true)};
 const Create=z.object({...details,mime:z.enum(['image/jpeg','video/mp4']),base64:z.string().max(Math.ceil(MAX_INPUT / 3)*4)}).strict();
-const Edit=z.object({...details,revision:Revision}).strict();
-const CardReview=z.object({approved:z.boolean(),revision:Revision}).strict();
+const Edit=z.object({...details,revision:Revision,moderationRevision:Revision}).strict();
+const Reason=z.enum(['reviewed',...denialReasons]);
+const CollectionReview=z.object({approved:z.boolean(),revision:Revision,reason:Reason}).strict();
+const CardReview=CollectionReview.extend({moderationRevision:Revision}).strict();
 export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
-  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), favorites=new CraftFavoritesService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
+  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), favorites=new CraftFavoritesService(opts.db), moderation=new CraftModerationService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actor=async(req:FastifyRequest,writeAction=false)=>{const a=await opts.getAuthUser(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');if(!(writeAction?write:read)(a.userId))throw new ShowcaseError(429,'RATE_LIMITED');return a;};
   const authenticated=new WeakMap<FastifyRequest,Actor>();
@@ -32,17 +35,22 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
     // Never log media bytes or user-entered descriptions.
     req.log.error('Craft gallery error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
   });
+  app.get('/craft/history',async(req)=>moderation.recent(current(req),parse(z.object({scope:z.enum(['own','review']).default('own')}).strict(),req.query).scope));
   app.get('/craft/favorites',async(req)=>favorites.list(current(req),parse(z.object({view:z.enum(['ids','cards']).default('cards')}).strict(),req.query).view));
   app.put('/craft/favorites/:id',async(req)=>favorites.set(current(req),parse(ById,req.params).id,parse(z.object({saved:z.boolean()}).strict(),req.body).saved));
   app.get('/craft/specialists/:id',async(req)=>profiles.get(current(req),parse(ById,req.params).id));
   app.get('/craft/collections',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return collections.list(a,scope,q);});
   app.post('/craft/collections',async(req,reply)=>reply.code(201).send(await collections.create(current(req),parse(CollectionCreate,req.body))));
-  app.post('/craft/collections/:id/review',async(req)=>collections.review(current(req),parse(ById,req.params).id,parse(z.object({approved:z.boolean()}).strict(),req.body).approved));
+  app.post('/craft/collections/:id/review',async(req)=>{const review=parse(CollectionReview,req.body);return collections.review(current(req),parse(ById,req.params).id,review.approved,review.revision,review.reason);});
+  app.post('/craft/collections/:id/withdraw',async(req)=>collections.withdraw(current(req),parse(ById,req.params).id,parse(z.object({revision:Revision}).strict(),req.body).revision));
+  app.get('/craft/collections/:id/history',async(req)=>moderation.history(current(req),'collection',parse(ById,req.params).id));
   app.delete('/craft/collections/:id',async(req)=>collections.remove(current(req),parse(ById,req.params).id));
   app.get('/craft/cards',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return service.list(a,scope,q);});
   app.post('/craft/cards',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await service.create(current(req),parse(Create,req.body))));
   app.get('/craft/cards/:id/media',async(req,reply)=>{const file=await service.media(current(req),parse(ById,req.params).id);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
   app.put('/craft/cards/:id',async(req)=>service.edit(current(req),parse(ById,req.params).id,parse(Edit,req.body)));
-  app.post('/craft/cards/:id/review',async(req)=>{const review=parse(CardReview,req.body);return service.review(current(req),parse(ById,req.params).id,review.approved,review.revision);});
+  app.post('/craft/cards/:id/review',async(req)=>{const review=parse(CardReview,req.body);return service.review(current(req),parse(ById,req.params).id,review.approved,review.revision,review.moderationRevision,review.reason);});
+  app.post('/craft/cards/:id/withdraw',async(req)=>service.withdraw(current(req),parse(ById,req.params).id,parse(z.object({moderationRevision:Revision}).strict(),req.body).moderationRevision));
+  app.get('/craft/cards/:id/history',async(req)=>moderation.history(current(req),'card',parse(ById,req.params).id));
   app.delete('/craft/cards/:id',async(req)=>service.remove(current(req),parse(ById,req.params).id));
 };

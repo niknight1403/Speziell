@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // Run only from the isolated PostgreSQL + Chromium fixture; no real media or accounts.
 import {execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
@@ -14,6 +15,7 @@ export async function testCraftGallery({db,base,accounts}){
   };
   const [st,ct,at]=await Promise.all([token(specialist),token(customer),token(admin)]);
   async function call(method,path,t,body,status=200){
+    body=await reviewSnapshot(db,path,body);
     const r=await fetch(base+path,{method,headers:{...(t?{authorization:'Bearer '+t}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
     check(r.status===status,'S31_HTTP_'+status+'_GOT_'+r.status);
     check(r.headers.get('cache-control')==='private, no-store','S31_CACHE_HEADER_MISSING');

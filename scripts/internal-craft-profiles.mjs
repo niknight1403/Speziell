@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S36 actual approved-only individual workshop profiles; no precise or contact data.
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
@@ -8,7 +9,7 @@ export async function testCraftProfiles({db,base,accounts,fakeAccount}){
   const profile=await make(owner,'S36 Werkstatt test-s36@example.invalid','Fiktiver Beispielort'),pendingProfile=await make(other,'S36 Verborgene Werkstatt','Fiktiver Testort');
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S36_LOGIN_FAILED');return(await r.json()).token;};
   const [ct,at,ot,pt]=await Promise.all([customer,admin,owner,other].map(login));
-  async function call(method,path,token,body,status=200){const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S36_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S36_CACHE_HEADER');return r.json();}
+  async function call(method,path,token,body,status=200){body=await reviewSnapshot(db,path,body);const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S36_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S36_CACHE_HEADER');return r.json();}
   const upload=(token,i,category,title)=>call('POST','/craft/cards',token,{category,title,description:'Rein synthetische Arbeitsprobe zur Werkstattprofilprüfung.',materials:'Glas',technique:'S36 Eigenes Verfahren '+i,applications:'Innenraum',mime:'image/jpeg',base64:syntheticJpeg(90+i).toString('base64'),rights:true},201);
   const a=await upload(ot,1,'led-licht','S36 Werkstattobjekt A'),b=await upload(ot,2,'wasser-glas','S36 Werkstattobjekt B'),hidden=await upload(ot,3,'bewegliche-boeden','S36 Werkstattobjekt nicht freigegeben'),pending=await upload(pt,4,'eigene-innovation','S36 Verborgene Werkstattprobe');
   const review=(c,approved)=>call('POST','/craft/cards/'+c.id+'/review',at,{approved,revision:c.revision});

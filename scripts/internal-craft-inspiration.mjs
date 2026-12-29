@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S38 actual customer inquiry provenance, existing match and consent gates.
 import {randomUUID} from 'node:crypto';
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
@@ -11,7 +12,7 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   const profile=(await db.query("INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES($1,'S38 Fiktiver Testbetrieb','52525','Fiktiver Testort',51.06,6.1,30) RETURNING id",[owner.id])).rows[0].id;
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S38_LOGIN_FAILED');return(await r.json()).token;};
   const [ct,at,ot,pt]=await Promise.all([customer,admin,owner,other].map(login));
-  async function response(method,path,token,body){return fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});}
+  async function response(method,path,token,body){body=await reviewSnapshot(db,path,body);return fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});}
   async function call(method,path,token,body,status=200){const r=await response(method,path,token,body);check(r.status===status,'S38_HTTP_'+status+'_GOT_'+r.status);return r.json();}
   const niche=(await db.query("SELECT id FROM niches WHERE slug='mikrozement' AND is_active=TRUE")).rows[0].id;
   const details={category:'fugenlos-stein-marmor',title:'S38 Inspirationsprobe A',description:'Rein synthetische Arbeitsprobe zur isolierten Herkunftsprüfung.',materials:'Stein',technique:'S38 Eigenes Verfahren',applications:'Innenraum',rights:true};

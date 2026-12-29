@@ -65,7 +65,14 @@
     return {panel,async prepare(){const item=await verification;if(!item||item!==checked||item.file!==input.files[0])throw new Error('Bitte wähle eine gültige Datei. Deine Angaben bleiben erhalten.');return item;},
       lock(value){locked=value;input.disabled=value;cancel.disabled=value;if(value&&checked?.kind==='video')release(host);},say};
   }
-  function card(row,{el,button,load,review,remove,edit,openProfile,favorite,startInquiry,showStatus=false}){
+  function reasonControl(el){
+    const select=el('select',{className:'craft-review-reason','aria-label':'Grund für Ausblendung'},...[
+      ['rights_unverified','Rechte nicht geklärt'],['privacy','Datenschutz'],['quality','Darstellung unzureichend'],['other','Sonstiger Prüfgrund']
+    ].map(([value,label])=>el('option',{value,textContent:label})));
+    return {select,node:el('label',{},'Grund für Ausblendung',select)};
+  }
+  function card(row,{el,button,load,review,remove,edit,withdraw,history,openProfile,favorite,startInquiry,showStatus=false}){
+    const reason=review?reasonControl(el):null;
     const host=el('div',{className:'craft-preview'});
     const open=button(row.mime==='video/mp4'?'Video ansehen (stumm)':'Foto ansehen',async()=>{
       if(!host.isConnected)return;
@@ -84,23 +91,26 @@
     const details=facts.length?el('div',{className:'craft-facts'},el('p',{className:'craft-byline',textContent:'Angaben des Betriebs'}),el('dl',{},...facts.flatMap(([label,value])=>[el('dt',{textContent:label}),el('dd',{textContent:value})]))):null;
     return el('article',{className:'craft-card'},el('span',{className:'craft-category',textContent:label}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),
-      el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision}):null,
-      host,open,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'?button('Intern freigeben',()=>review(row.id,true,row.revision)):null,
-      review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision)):null,
+      el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision+(row.rights_withdrawn_at?' · Rechte zurückgezogen':'')}):null,
+      host,open,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Intern freigeben',()=>review(row.id,true,row.revision,row.moderation_revision,'reviewed')):null,
+      review&&row.status!=='hidden'?reason.node:null,review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision,row.moderation_revision,reason.select.value)):null,
+      withdraw&&!row.rights_withdrawn_at?button('Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.moderation_revision)):null,history?history('card',row.id):null,
       remove?button('Beitrag löschen',()=>remove(row.id)):null,edit?edit(row):null);
   }
   function collection(row,options){
-    const {el,button,load,review,remove,openProfile,favorite,startInquiry,showStatus=false}=options;
+    const {el,button,load,review,remove,withdraw,history,openProfile,favorite,startInquiry,showStatus=false}=options;
+    const reason=review?reasonControl(el):null;
     const members=el('div',{className:'craft-grid'},...row.members.map(member=>card(member,{el,button,load,showStatus,openProfile,favorite,startInquiry})));
     const detail=el('details',{className:'craft-collection-detail'},el('summary',{textContent:'Arbeitsproben ansehen ('+row.members.length+')'}),members);
     const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
-    const approve=review&&row.status!=='approved'?button('Galerie intern freigeben',()=>review(row.id,true)):null;
+    const approve=review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Galerie intern freigeben',()=>review(row.id,true,row.revision,'reviewed')):null;
     if(approve&&!row.members_ready)approve.disabled=true;
     return el('article',{className:'craft-collection'},el('span',{className:'craft-category',textContent:'Projektgalerie'}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),el('p',{textContent:row.description}),
-      showStatus?el('p',{className:'craft-byline',textContent:status+' · '+row.members.length+' von '+row.expected_count+' Arbeitsproben'}):null,
+      showStatus?el('p',{className:'craft-byline',textContent:status+' · '+row.members.length+' von '+row.expected_count+' Arbeitsproben'+(row.rights_withdrawn_at?' · Rechte zurückgezogen':'')}):null,
       showStatus&&!row.members_ready?el('p',{textContent:'Alle ursprünglichen Arbeitsproben müssen einzeln freigegeben sein. Fehlende oder widerrufene Inhalte sperren die Galerie.'}):null,
-      detail,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,approve,review&&row.status!=='hidden'?button('Galerie ausblenden',()=>review(row.id,false)):null,
+      detail,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,approve,review&&row.status!=='hidden'?reason.node:null,review&&row.status!=='hidden'?button('Galerie ausblenden',()=>review(row.id,false,row.revision,reason.select.value)):null,
+      withdraw&&!row.rights_withdrawn_at?button('Galerie-Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.revision)):null,history?history('collection',row.id):null,
       remove?button('Nur Galerie löschen',()=>remove(row.id)):null);
   }
   window.SpeziellCraft=Object.freeze({categories,card,collection,clear,draftMedia});

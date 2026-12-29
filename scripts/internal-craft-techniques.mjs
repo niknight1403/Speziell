@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S34 genuine owner edits, revision-bound moderation and data-safe rendering.
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -12,7 +13,7 @@ export async function testCraftTechniques({db,base,accounts,fakeAccount}){
   // Deliberately separate specialist owner. No real account or lead.
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S34_LOGIN_FAILED');return(await r.json()).token;};
   const [st,ct,at,ot]=await Promise.all([specialist,customer,admin,other].map(login));
-  async function call(method,path,token,body,status=200){const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S34_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S34_CACHE_HEADER');return r.json();}
+  async function call(method,path,token,body,status=200){body=await reviewSnapshot(db,path,body);const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S34_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S34_CACHE_HEADER');return r.json();}
   const dir=await mkdtemp(join(tmpdir(),'speziell-s34-')),file=join(dir,'synthetic.jpg');
   const original={category:'led-licht',title:'S34 Synthetisches Lichtobjekt',description:'Rein synthetische Arbeitsprobe zur isolierten Technikprüfung.',materials:'Recyceltes Glas und Metall',technique:'Individuelle Lichtbrechung',applications:'Innenraum und Wandgestaltung',rights:true};
   try{

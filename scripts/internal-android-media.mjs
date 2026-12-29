@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // Real Android WebView + system document picker + actual isolated PG/API.
 // This helper may only run on the dedicated GitHub CI emulator with a
 // throwaway package pinned to the adb-reversed localhost fixture origin.
@@ -25,6 +26,7 @@ export async function testAndroidMediaFixture({db,base,accounts}){
   const specialist=accounts.find(a=>a.role==='SPECIALIST'),customer=accounts.find(a=>a.role==='CUSTOMER'),admin=accounts.find(a=>a.role==='ADMIN');
   const title='S33 Android Portrait '+key;
   async function call(path,method='GET',token,body){
+    body=await reviewSnapshot(db,path,body);
     const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
     check(r.ok,'S33_ANDROID_FIXTURE_HTTP_'+r.status);return r.json();
   }

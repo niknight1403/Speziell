@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S35 actual approved-only literal search and stable keyset pagination.
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
@@ -7,7 +8,7 @@ export async function testCraftDiscovery({db,base,accounts,fakeAccount}){
   for(const a of [owner,other])await db.query("INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES($1,'S35 Fiktiver Testbetrieb','52525','Fiktiver Testort',51.06,6.1,30)",[a.id]);
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S35_LOGIN_FAILED');return(await r.json()).token;};
   const [ct,at,ot,pt,bt]=await Promise.all([customer,admin,owner,other,secondAdmin].map(login));
-  async function call(method,path,token,body,status=200){const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S35_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S35_CACHE_HEADER');return r.json();}
+  async function call(method,path,token,body,status=200){body=await reviewSnapshot(db,path,body);const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S35_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S35_CACHE_HEADER');return r.json();}
   const query=(kind,values={})=>'/craft/'+kind+'?'+new URLSearchParams({scope:'feed',...values}).toString();
   const upload=(token,i)=>call('POST','/craft/cards',token,{category:'wasser-glas',title:'S35 Synthetisches Objekt '+i,description:'Rein synthetische Arbeitsprobe zur isolierten Suchprüfung.',materials:'S35-Kristall Glas',technique:i===1?'100% optische Probe':'Synthetische Lichtbrechung',applications:'Innenraum',mime:'image/jpeg',base64:syntheticJpeg(70+i).toString('base64'),rights:true},201);
   const approve=(token,row,approved=true)=>call('POST','/craft/cards/'+row.id+'/review',token,{approved,revision:row.revision});

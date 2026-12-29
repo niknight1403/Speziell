@@ -1,3 +1,4 @@
+import {reviewSnapshot} from './internal-craft-review-requests.mjs';
 // S32: actual owner-bound collection relationships and private browser flow.
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
@@ -8,7 +9,7 @@ export async function testCraftCollections({db,base,accounts,fakeAccount}){
   await db.query("INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES($1,'S32 Fiktiver Fremdbetrieb','52525','Fiktiver Testort',51.06,6.1,30)",[other.id]);
   const login=async a=>{const r=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:a.email,password:a.password})});check(r.status===200,'S32_LOGIN_FAILED');return(await r.json()).token;};
   const [st,ct,at,ot]=await Promise.all([specialist,customer,admin,other].map(login));
-  async function call(method,path,token,body,status=200){const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S32_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S32_CACHE_HEADER');return r.json();}
+  async function call(method,path,token,body,status=200){body=await reviewSnapshot(db,path,body);const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});check(r.status===status,'S32_HTTP_'+status+'_GOT_'+r.status);check(r.headers.get('cache-control')==='private, no-store','S32_CACHE_HEADER');return r.json();}
   const upload=(t,seed,title)=>call('POST','/craft/cards',t,{category:'besondere-boeden',title,description:'Synthetische Arbeitsprobe zur isolierten Galerieprüfung, keine Kundendaten.',mime:'image/jpeg',base64:syntheticJpeg(seed).toString('base64'),rights:true},201);
   const first=await upload(st,32,'S32 Vorher'),second=await upload(st,33,'S32 Nachher'),foreign=await upload(ot,34,'S32 Fremd');
   const collection={title:'S32 Bodenprojekt',description:'Rein synthetische gemeinsame Vorher- und Nachher-Galerie für die technische Prüfung.',cardIds:[first.id,second.id],rights:true};
