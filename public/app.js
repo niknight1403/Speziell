@@ -6,6 +6,7 @@ const a11y=window.SpeziellA11y;
 const notice=(text,error=false,moveFocus=error)=>a11y.announce(msg,text,error,moveFocus);
 let token = localStorage.getItem('token');
 let sessionEpoch=0;
+let craftGalleryRequest=0;
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
 
 const ERRORS = {
@@ -14,6 +15,7 @@ const ERRORS = {
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
   STALE_QUOTE:'Dieses Angebot wurde geändert. Bitte prüfe die aktuelle Fassung.', NO_VALID_QUOTE:'Dieses Angebot ist nicht mehr verfügbar.', MISSING_QUOTE:'Bitte lade das Angebot neu und prüfe den aktuellen Betrag.',
   DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
+  CRAFT_CURSOR_INVALID:'Die Ergebnisliste hat sich geändert. Bitte wende den Filter erneut an.',
   BAD_CURSOR:'Nachrichtenliste hat sich geändert. Bitte neu laden.', DUPLICATE_MESSAGE_ID:'Diese Nachrichtenkennung wurde bereits verwendet. Bitte prüfe die Nachrichten.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
 };
@@ -291,6 +293,7 @@ function showRecovery(){
   a11y.prepare(view);
 }
 async function showHome(moveFocus=true) {
+  craftGalleryRequest++;
   if (!token) return showLogin(moveFocus);
   const me = await api('GET', '/me');
   logout.hidden = false;
@@ -339,23 +342,44 @@ async function showHome(moveFocus=true) {
   if(moveFocus)a11y.focusHeading(view);
 }
 
-async function showCraftGallery(me,category='') {
-  const epoch=sessionEpoch;
-  const [data,groups]=await Promise.all([api('GET','/craft/cards?scope=feed'+(category?'&category='+encodeURIComponent(category):'')),api('GET','/craft/collections?scope=feed')]);
-  assertSession(epoch);
-  const filter=el('select',{value:category},el('option',{value:'',textContent:'Alle Ideen'}),...window.SpeziellCraft.categories.map(([value,text])=>el('option',{value,textContent:text})));
-  filter.value=category;
+async function showCraftGallery(me,filters={category:'',q:''}) {
+  const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
+  const {category='',q=''}=filters;
+  const path=(kind,cursor)=>{const p=new URLSearchParams({scope:'feed'});if(category)p.set('category',category);if(q)p.set('q',q);if(cursor)p.set('cursor',cursor);return '/craft/'+kind+'?'+p.toString();};
+  const [data,groups]=await Promise.all([api('GET',path('cards')),api('GET',path('collections'))]);
+  assertSession(epoch);if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
+  const filter=el('select',{name:'category'},el('option',{value:'',textContent:'Alle Ideen'}),...window.SpeziellCraft.categories.map(([value,text])=>el('option',{value,textContent:text})));filter.value=category;
+  const search=el('input',{type:'search',name:'q',maxLength:100,placeholder:'z. B. Glas, Licht, Holz',value:q,autocomplete:'off'});
+  const apply=el('button',{type:'submit',textContent:'Filter anwenden'});
+  const controls=el('form',{id:'craft-discovery-filter',className:'craft-discovery-filter'},el('label',{},'Ideen suchen',search),el('label',{},'Fachbereich',filter),el('div',{className:'craft-discovery-actions'},apply,button('Filter zurücksetzen',()=>showCraftGallery(me))));
+  controls.dataset.appliedQuery=q;
+  controls.addEventListener('submit',event=>{event.preventDefault();return runControl(apply,()=>showCraftGallery(me,{category:filter.value,q:search.value.trim()}));});
+  a11y.bindForm(controls,'Handwerksideen entdecken');
   const load=async id=>{
     const e=sessionEpoch,res=await fetch('/craft/cards/'+encodeURIComponent(id)+'/media',{headers:{authorization:'Bearer '+token},cache:'no-store'});
     assertSession(e);if(!res.ok)throw new Error('Medium nicht mehr verfügbar.');const blob=await res.blob();assertSession(e);return blob;
   };
   const content=box('Meisterstücke · Handwerksideen',el('p',{textContent:'Interne Galerie. Nur freigegebene, von Betrieben eingereichte Arbeiten. Keine bestätigte Einzigartigkeits- oder Qualitätsgarantie.'}),
-    button('Zurück zur Startseite',()=>showHome()),el('label',{},'Ideen filtern',filter),button('Filter anwenden',()=>showCraftGallery(me,filter.value)));
-  const cards=el('div',{className:'craft-grid'},...data.cards.map(r=>window.SpeziellCraft.card(r,{el,button,load})));
-  if(!data.cards.length)cards.append(el('p',{textContent:'Hier ist Platz für neue Ideen. Noch keine intern freigegebenen Meisterstücke in dieser Kategorie.'}));
-  const collections=groups.collections.filter(g=>!category||g.members.some(m=>m.category===category));
-  if(collections.length)content.append(el('h3',{textContent:'Projektgalerien'}),el('div',{className:'craft-collections'},...collections.map(g=>window.SpeziellCraft.collection(g,{el,button,load}))));
-  content.append(el('h3',{textContent:'Einzelne Meisterstücke'}),cards);
+    button('Zurück zur Startseite',()=>showHome()),controls);
+  function resultSection(kind,label,initial,key,render,empty,moreLabel){
+    const grid=el('div',{className:kind==='cards'?'craft-grid':'craft-collections',id:'craft-discovery-'+kind});
+    const count=el('p',{className:'craft-byline',textContent:''});count.setAttribute('role','status');count.setAttribute('aria-live','polite');
+    const seen=new Set();let cursor=initial.nextCursor;
+    function append(items){
+      for(const row of items){if(seen.has(row.id))continue;seen.add(row.id);grid.append(render(row));}
+      count.textContent=seen.size?seen.size+' angezeigt'+(cursor?' · weitere verfügbar':''):'Keine passenden Ergebnisse';
+    }
+    append(initial[key]);if(!seen.size)grid.append(el('p',{className:'empty-state',textContent:empty}));
+    const more=button(moreLabel,async()=>{
+      if(!cursor)return;const next=await api('GET',path(kind,cursor));assertSession(epoch);
+      if(requestId!==craftGalleryRequest||!content.isConnected)return;
+      cursor=next.nextCursor;append(next[key]);more.hidden=!cursor;
+      if(more.hidden&&document.activeElement===more)a11y.focus(count,true);
+    });more.hidden=!cursor;
+    return el('div',{className:'craft-discovery-results'},el('h3',{textContent:label}),count,grid,more);
+  }
+  content.append(resultSection('collections','Projektgalerien',groups,'collections',r=>window.SpeziellCraft.collection(r,{el,button,load}),'Noch keine passenden intern freigegebenen Projektgalerien.','Mehr Projektgalerien'));
+  content.append(resultSection('cards','Einzelne Meisterstücke',data,'cards',r=>window.SpeziellCraft.card(r,{el,button,load}),'Noch keine passenden intern freigegebenen Meisterstücke.','Mehr Meisterstücke'));
   if(me.role==='SPECIALIST')content.append(el('a',{href:'/studio',textContent:'Eigene Arbeit einreichen'}));
   view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
@@ -364,6 +388,7 @@ const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
   el('li', { textContent: k + ': ' + (v !== null && typeof v === 'object' ? JSON.stringify(v) : v) })));
 
 async function showMessageInbox(){
+  craftGalleryRequest++;
   const me=await api('GET','/me');
   if(me.role==='ADMIN'){await showHome();return;}
   const list=box('Nachrichten',el('p',{textContent:'Private Nachrichten zu deinen Anfragen. Keine externen Benachrichtigungen.'}));
@@ -451,6 +476,7 @@ function threadPanel(chat,me,writable){
 }
 
 async function showInquiry(id, me, openThreadId=null) {
+  craftGalleryRequest++;
   let selectedThread=null;
   const inquiry = await api('GET', '/inquiries/' + id);
   const open = ['SUBMITTED', 'MATCHED', 'QUOTED'].includes(inquiry.status);

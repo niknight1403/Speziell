@@ -133,3 +133,13 @@ select{white-space:normal}
 .craft-facts dd:last-child{margin-bottom:0}
 .craft-edit{margin-top:.65rem;border-top:1px solid var(--line);min-width:0}
 .craft-edit summary{cursor:pointer;padding:.65rem 0;min-height:44px;font-weight:700;color:var(--green)}
+
+/* S35 discover: compact actual search, independent bounded groups/cards. */
+.craft-discovery-filter{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.5rem;padding:.7rem;background:var(--paper);border:1px solid var(--line);border-radius:13px;margin:1rem 0}
+.craft-discovery-filter label{margin:.1rem 0;min-width:0}
+.craft-discovery-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.45rem;min-width:0}
+.craft-discovery-actions button{margin:0;flex:1 1 11rem;min-width:0}
+.craft-discovery-results{margin:1rem 0;min-width:0}
+.craft-discovery-results>h3{margin:.5rem 0 .1rem;font-family:var(--serif)}
+.craft-discovery-results>.craft-byline{margin:0 0 .5rem}
+.craft-discovery-results>button{width:100%;margin:.65rem 0 0}

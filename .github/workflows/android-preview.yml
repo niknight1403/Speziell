@@ -56,6 +56,7 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -accel-check | tee android-out/emulator-accel.txt
           sudo chmod 666 /dev/kvm
       - name: Real Android guest test
+        id: live_guest
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME"
@@ -90,6 +91,7 @@ jobs:
           (cd android-out && sha256sum -c SHA256SUMS)
           echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
       - name: Real isolated Android media picker and playback (fresh guest)
+        if: ${{ always() && (steps.live_guest.outcome == 'success' || steps.live_guest.outcome == 'failure') }}
         run: |
           set -euo pipefail
           # Run a NEW emulator process and AVD, without the prior guest's

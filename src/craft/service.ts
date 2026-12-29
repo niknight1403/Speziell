@@ -4,6 +4,7 @@ import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {cleanCraftMedia,decodeMedia} from './media.js';
+import {discovery,cursorPage,cursorTime,type DiscoveryInput,type CursorRow} from './discovery.js';
 
 export const categories = ['besondere-boeden','fugenlos-stein-marmor','led-licht','wasser-glas','bewegliche-boeden','eigene-innovation'] as const;
 export type Category = typeof categories[number];
@@ -27,13 +28,22 @@ export const GLOBAL_BYTES = 24 * 1024 * 1024;
 export const USER_BYTES = 8 * 1024 * 1024;
 export class CraftService {
   constructor(private readonly db:DbExecutor){}
-  async list(actor:Actor,scope:'feed'|'own'|'review',category?:Category) {
+  async list(actor:Actor,scope:'feed'|'own'|'review',input:DiscoveryInput={}) {
     if(scope==='review' && actor.role!=='ADMIN' || scope==='own' && actor.role!=='SPECIALIST') throw new ShowcaseError(403,'FORBIDDEN');
-    // No anonymous or public feed. Admin can review, owner sees own cards, all
-    // existing signed-in internal accounts see only approved cards via feed.
-    const where = scope==='own'?OWN:scope==='review'?'TRUE':"c.status='approved'";
-    const {rows}=await this.db.query(`SELECT ${COLS} FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,category??null]);
-    return {cards:rows};
+    const page=discovery(scope,input,'cards');
+    // Own/admin inventories are bounded by existing quotas. Search and
+    // cursors never broaden their scopes, or grant access to hidden cards.
+    if(scope!=='feed'){
+      const where=scope==='own'?OWN:'TRUE';
+      const {rows}=await this.db.query(`SELECT ${COLS} FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,page.category]);
+      return {cards:rows,nextCursor:null};
+    }
+    const {rows}=await this.db.query<CursorRow>(`SELECT ${COLS},${cursorTime('c.submitted_at')} AS cursor_at FROM ${SOURCE}
+      WHERE ($1::uuid IS NOT NULL) AND c.status='approved' AND ($2::text IS NULL OR c.category=$2)
+      AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(term) WHERE strpos(lower(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category,sp.company_name)),lower(q.term))=0)
+      AND ($4::timestamptz IS NULL OR c.submitted_at<$4::timestamptz OR (c.submitted_at=$4::timestamptz AND c.id>$5::uuid))
+      ORDER BY c.submitted_at DESC,c.id LIMIT $6`,[actor.userId,page.category,page.terms,page.time,page.id,page.limit+1]);
+    const result=cursorPage(rows,page);return {cards:result.items,nextCursor:result.nextCursor};
   }
   async create(actor:Actor,input:Input) {
     if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');

@@ -113,7 +113,19 @@ PY
   adb shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -2 || true
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard || true
-  if grep -Fq 'text="Erneut versuchen"' "$OUT/app-live.xml"; then
+  focus=$(adb shell dumpsys window | grep -m1 'mCurrentFocus=' || true)
+  focused=$(adb shell dumpsys window | grep -m1 'mFocusedApp=' || true)
+  if [[ "$focus" == *'Application Not Responding: com.google.android.apps.nexuslauncher'* && "$focused" == *"$ACTIVITY"* ]]; then
+    # Only this observed system-launcher ANR on the dedicated emulator can
+    # be dismissed. Never dismiss an ANR of Speziell or another application.
+    [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
+    echo 'Recovering exact system launcher ANR; product UI still required.'
+    adb shell am force-stop com.google.android.apps.nexuslauncher
+    adb shell am start -W -n "$ACTIVITY" | tee "$OUT/launch-recovery.txt"
+    grep -F 'Status: ok' "$OUT/launch-recovery.txt"
+  elif [[ "$focus" == *'Application Not Responding:'* ]]; then
+    echo 'Unexpected ANR; refusing to bypass required guest test.' >&2; exit 1
+  elif grep -Fq 'text="Erneut versuchen"' "$OUT/app-live.xml"; then
     tap_text 'Erneut versuchen' "$OUT/app-live.xml"
   elif grep -Fq 'text="Neu laden"' "$OUT/app-live.xml"; then
     tap_text 'Neu laden' "$OUT/app-live.xml"

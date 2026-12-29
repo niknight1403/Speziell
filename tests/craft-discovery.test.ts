@@ -1,0 +1,22 @@
+import {describe,it,expect} from 'vitest';
+import {cursorPage,discovery} from '../src/craft/discovery.js';
+const time='2027-01-01T10:00:00.123456Z',id='11111111-1111-4111-8111-111111111111';
+describe('craft discovery cursor',()=>{
+  it('uses exact microseconds and binds normalized terms/category/kind, without exposing cursor internals in rows',()=>{
+    const request=discovery('feed',{q:'Glas   LICHT',category:'wasser-glas',limit:1},'cards');
+    const result=cursorPage([{id,cursor_at:time,title:'Synthetic'},{id:'22222222-2222-4222-8222-222222222222',cursor_at:time}],request);
+    expect(result.items).toEqual([{id,title:'Synthetic'}]);expect(result.nextCursor).toBeTruthy();
+    const token=result.nextCursor!;
+    const restored=discovery('feed',{q:'licht glas',category:'wasser-glas',cursor:token},'cards');
+    expect(restored.time).toBe(time);expect(restored.id).toBe(id);
+    for(const input of [{q:'other',category:'wasser-glas'}, {q:'licht glas',category:'led-licht'}] as const)expect(()=>discovery('feed',{...input,cursor:token},'cards')).toThrow('CRAFT_CURSOR_INVALID');
+    expect(()=>discovery('feed',{q:'licht glas',category:'wasser-glas',cursor:token},'collections')).toThrow('CRAFT_CURSOR_INVALID');
+  });
+  it('rejects invalid format, impossible date and nonfeed pagination',()=>{
+    const key=discovery('feed',{},'cards').filter;
+    for(const cursor of ['bad',Buffer.from(JSON.stringify([1,'2027-02-31T10:00:00.123456Z',id,key])).toString('base64url'),Buffer.from(JSON.stringify([1,time,'not-an-id',key])).toString('base64url')])expect(()=>discovery('feed',{cursor},'cards')).toThrow('CRAFT_CURSOR_INVALID');
+    expect(()=>discovery('own',{q:'x'},'cards')).toThrow('VALIDATION_FAILED');
+    expect(()=>discovery('feed',{q:'a b c d e f g'},'cards')).toThrow('VALIDATION_FAILED');
+    expect(()=>discovery('feed',{limit:25},'cards')).toThrow('VALIDATION_FAILED');
+  });
+});
