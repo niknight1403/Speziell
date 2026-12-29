@@ -1,4 +1,6 @@
 import {reviewSnapshot} from './internal-craft-review-requests.mjs';
+import {androidFocus,pickerTree} from './internal-android-focus.mjs';
+import {withFreshAndroidGuest} from './internal-android-guest.mjs';
 // Real Android WebView + system document picker + actual isolated PG/API.
 // This helper may only run on the dedicated GitHub CI emulator with a
 // throwaway package pinned to the adb-reversed localhost fixture origin.
@@ -12,17 +14,22 @@ import {check,waitFor} from './internal-browser.mjs';
 const origin='http://127.0.0.1:18765',pkg='de.niknight1403.speziell.fixture.s33';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function exec(cmd,args,timeout=20000){return execFileSync(cmd,args,{encoding:'utf8',timeout,stdio:['ignore','pipe','pipe']}).trim();}
-export async function testAndroidMediaFixture({db,base,accounts}){
+export async function testAndroidMediaFixture(context){
+  const runner=process.env.RUNNER_TEMP,u=new URL(context.base);
+  check(process.env.SPEZIELL_INTERNAL_TEST==='1'&&process.env.CI==='true'&&!!runner&&process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK===join(runner,'speziell-media-fixture.apk')&&u.hostname==='127.0.0.1'&&u.protocol==='http:'&&!!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash,'S33_ANDROID_FIXTURE_GUARD');
+  return withFreshAndroidGuest(serial=>runAndroidMediaFixture(context,serial));
+}
+async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
   const apk=process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK,runner=process.env.RUNNER_TEMP;
   const u=new URL(base);
   check(process.env.SPEZIELL_INTERNAL_TEST==='1'&&process.env.CI==='true'&&!!runner&&apk===join(runner,'speziell-media-fixture.apk')&&u.hostname==='127.0.0.1'&&u.protocol==='http:'&&!!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash,'S33_ANDROID_FIXTURE_GUARD');
   const devices=exec('adb',['devices']).split('\n').slice(1).filter(Boolean);
   check(devices.length===1&&/^emulator-\d+\s+device$/.test(devices[0]),'S33_ANDROID_NOT_DEDICATED_EMULATOR');
-  const serial=devices[0].split(/\s/)[0];const adb=(...args)=>exec('adb',['-s',serial,...args]);
+  const serial=devices[0].split(/\s/)[0];check(serial===expectedSerial,'S33_ANDROID_GUEST_SERIAL_MISMATCH');const adb=(...args)=>exec('adb',['-s',serial,...args]);
   const folder=await mkdtemp(join(tmpdir(),'speziell-s33-android-'));
   const key=randomBytes(6).toString('hex'),good=`S33-${key}-portrait.mp4`,large=`S33-${key}-large.mp4`;
   const paths=[good,large].map(n=>`/sdcard/Download/${n}`);
-  let ws,port,reverse=false,installed=false,cardId=null,adminToken=null,specialistToken=null,networkPosts=0,postStatus=null;const postIds=new Set();
+  let ws,port,pid,launcherRecoveries=0,reverse=false,installed=false,cardId=null,adminToken=null,specialistToken=null,networkPosts=0,postStatus=null;const postIds=new Set();
   const specialist=accounts.find(a=>a.role==='SPECIALIST'),customer=accounts.find(a=>a.role==='CUSTOMER'),admin=accounts.find(a=>a.role==='ADMIN');
   const title='S33 Android Portrait '+key;
   async function call(path,method='GET',token,body){
@@ -30,10 +37,11 @@ export async function testAndroidMediaFixture({db,base,accounts}){
     const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
     check(r.ok,'S33_ANDROID_FIXTURE_HTTP_'+r.status);return r.json();
   }
-  const ui=()=>{adb('shell','uiautomator','dump','/sdcard/speziell-s33-ui.xml');return adb('shell','cat','/sdcard/speziell-s33-ui.xml');};
+  const ui=()=>{adb('shell','rm','-f','/sdcard/speziell-s33-ui.xml');adb('shell','uiautomator','dump','/sdcard/speziell-s33-ui.xml');return adb('shell','cat','/sdcard/speziell-s33-ui.xml');};
+  const focus=()=>androidFocus(adb('shell','dumpsys','window'),pkg);
   const locate=(xml,text)=>{
     const nodes=xml.match(/<node\b[^>]*>/g)||[];
-    for(const n of nodes){if(!n.includes(`text="${text}"`)&&!n.includes(`content-desc="${text}"`))continue;
+    for(const n of nodes){if(!pickerTree(n))continue;if(!n.includes(`text="${text}"`)&&!n.includes(`content-desc="${text}"`))continue;
       const b=n.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);if(!b)continue;const [,x1,y1,x2,y2]=b.map(Number);if(x2>x1&&y2>y1)return [Math.round((x1+x2)/2),Math.round((y1+y2)/2)];}
     return null;
   };
@@ -51,47 +59,85 @@ export async function testAndroidMediaFixture({db,base,accounts}){
     await evaluate("(()=>{const f=document.querySelector('input[type=email]').closest('form');f.querySelector('input[type=email]').value="+JSON.stringify(account.email)+";f.querySelector('input[type=password]').value="+JSON.stringify(account.password)+";f.querySelector('button[type=submit]').click();return true})()",true);
     await waitFor(()=>evaluate("!document.getElementById('logout').hidden"),'S33_ANDROID_LOGIN_FAILED',25000);
   };
+  async function recoverLauncher(state){
+    check(state.anr==='launcher'&&launcherRecoveries<2&&adb('shell','pidof',pkg)===pid,'S33_ANDROID_LAUNCHER_RECOVERY_UNSAFE');
+    launcherRecoveries++;
+    // Only the positively identified launcher, on the verified throwaway
+    // guest. Never dismiss or force-stop a product or unrelated ANR.
+    adb('shell','am','force-stop','com.google.android.apps.nexuslauncher');
+    check(adb('shell','am','start','-W','-n',pkg+'/de.niknight1403.speziell.MainActivity').includes('Status: ok'),'S33_ANDROID_FIXTURE_REFOCUS_FAILED');
+    console.log('S33 exact system launcher ANR recovered; real fixture focus and picker still required.');
+    await sleep(600);
+  }
+  async function foreground(){
+    // The launcher may own the current focus even when mFocusedApp is null.
+    // Re-focus the exact already-running fixture; do not act on unknown ANRs.
+    for(let i=0;i<20;i++){
+      const state=focus();
+      if(state.anr==='fixture'||state.anr==='other')throw new Error('S33_ANDROID_UNEXPECTED_ANR_'+state.anr.toUpperCase());
+      if(state.anr==='launcher'){await recoverLauncher(state);continue;}
+      if(state.fixture&&adb('shell','pidof',pkg)===pid)return state;
+      if(state.picker)throw new Error('S33_ANDROID_UNEXPECTED_OPEN_PICKER');
+      await sleep(300);
+    }
+    throw new Error('S33_ANDROID_FIXTURE_FOCUS_UNVERIFIED');
+  }
+  async function pickerWithin(timeout){
+    const until=Date.now()+timeout;
+    do{
+      const state=focus();
+      if(state.anr==='fixture'||state.anr==='other')throw new Error('S33_ANDROID_UNEXPECTED_ANR_'+state.anr.toUpperCase());
+      if(state.anr==='launcher'){await recoverLauncher(state);return false;}
+      if(state.picker){try{if(pickerTree(ui()))return true;}catch{/* wait for a fresh actual tree */}}
+      await sleep(250);
+    }while(Date.now()<until);
+    return false;
+  }
+  function pickerUi(){
+    const state=focus();check(state.picker&&state.anr==='none','S33_ANDROID_PICKER_FOCUS_LOST');
+    const xml=ui();check(pickerTree(xml),'S33_ANDROID_PICKER_TREE_UNVERIFIED');return xml;
+  }
   async function selectFile(name){
     const geometry=async()=>{
       await evaluate("document.querySelector('#craft-submit input[type=file]').scrollIntoView({block:'center'})");await sleep(250);
       return evaluate("(()=>{const i=document.querySelector('#craft-submit input[type=file]'),r=i.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,w:innerWidth,h:innerHeight,visible:document.visibilityState==='visible'&&!i.disabled&&r.width>0&&r.height>0&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&(hit===i||i.contains(hit))}})()");
     };
-    const position=await geometry();check(position?.visible,'S33_ANDROID_FILE_INPUT_NOT_IN_VIEW');
-    // Real WebView touch events emulate a user tap, not a JS click or injected
-    // file. The native DocumentsUI package and resulting file must be observed.
+    await foreground();
+    const position=await geometry();check(position?.visible&&focus().fixture,'S33_ANDROID_FILE_INPUT_NOT_IN_VIEW');
+    // Real WebView touch events, never JS click or injected file.
     await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:position.x,y:position.y}]});
     await sleep(70);await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    const picker=()=>{const v=ui();return v.includes('com.google.android.documentsui')||v.includes('com.android.documentsui');};
-    try{await waitFor(picker,'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',12000);}catch{
-      const windows=adb('shell','dumpsys','window');const focus=windows.split('\n').find(l=>l.includes('mCurrentFocus='))||'',focused=windows.split('\n').find(l=>l.includes('mFocusedApp='))||'';
-      if(focus.includes('Application Not Responding: com.google.android.apps.nexuslauncher')&&focused.includes(pkg)){
-        adb('shell','am','force-stop','com.google.android.apps.nexuslauncher');adb('shell','am','start','-W','-n',pkg+'/de.niknight1403.speziell.MainActivity');
-      }
-      const current=adb('shell','dumpsys','window').split('\n').find(l=>l.includes('mCurrentFocus='))||'';
-      const again=await geometry().catch(()=>null);const xml=ui();
-      const isPicker=xml.includes('com.google.android.documentsui')||xml.includes('com.android.documentsui');
-      console.log('S33 picker safe diagnostic '+JSON.stringify({fixtureFocused:current.includes(pkg),launcherAnr:focus.includes('Application Not Responding: com.google.android.apps.nexuslauncher'),otherAnr:current.includes('Application Not Responding:'),inputVisible:!!again?.visible,pickerVisible:isPicker,viewport:again?[again.w,again.h]:null}));
-      if(!isPicker){
-        // Bounded fallback uses actual native WebView bounds and observed CSS
-        // geometry. Never tap another app, a system dialog or an obscured field.
-        check(current.includes(pkg)&&!current.includes('Application Not Responding:')&&again?.visible,'S33_ANDROID_PICKER_FALLBACK_UNSAFE');
+    let picker=await pickerWithin(12000);
+    if(!picker){
+      // A late picker may have appeared while retrieving focus; do not tap
+      // any obscured WebView or another app.
+      const current=focus();
+      if(current.picker)picker=pickerTree(pickerUi());
+      if(!picker){
+        await foreground();
+        const again=await geometry();const xml=ui();const state=focus();
+        console.log('S33 picker safe diagnostic '+JSON.stringify({fixtureFocused:state.fixture,anr:state.anr,inputVisible:!!again?.visible,pickerVisible:state.picker,launcherRecoveries,viewport:again?[again.w,again.h]:null}));
+        check(state.fixture&&state.anr==='none'&&again?.visible,'S33_ANDROID_PICKER_FALLBACK_UNSAFE');
         const bounds=(xml.match(/<node\b[^>]*>/g)||[]).filter(n=>n.includes('class="android.webkit.WebView"')&&n.includes('package="'+pkg+'"')).map(n=>n.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)).filter(Boolean).map(b=>b.slice(1).map(Number)).filter(([x1,y1,x2,y2])=>x2>x1&&y2>y1).sort((a,b)=>(b[2]-b[0])*(b[3]-b[1])-(a[2]-a[0])*(a[3]-a[1]));
         check(bounds.length>0&&again.w>0&&again.h>0,'S33_ANDROID_WEBVIEW_BOUNDS_MISSING');
         const [x1,y1,x2,y2]=bounds[0],x=Math.round(x1+again.x/again.w*(x2-x1)),y=Math.round(y1+again.y/again.h*(y2-y1));
-        check(x>x1&&x<x2&&y>y1&&y<y2,'S33_ANDROID_FALLBACK_TAP_OUTSIDE');tap([x,y]);
-        await waitFor(picker,'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED',25000);
+        check(x>x1&&x<x2&&y>y1&&y<y2&&focus().fixture,'S33_ANDROID_FALLBACK_TAP_OUTSIDE');tap([x,y]);
+        picker=await pickerWithin(25000);
       }
     }
-    let point=locate(ui(),name);
+    check(picker,'S33_ANDROID_SYSTEM_PICKER_NOT_LAUNCHED');
+    const location=text=>locate(pickerUi(),text);
+    let point=location(name);
     if(!point){
-      const nav=locate(ui(),'Show roots')||locate(ui(),'Open from')||locate(ui(),'Show navigation drawer');
-      if(nav)tap(nav);
-      let downloads;try{downloads=await waitFor(()=>locate(ui(),'Downloads'),'S33_ANDROID_DOWNLOADS_NOT_FOUND',8000);}catch{}
-      if(downloads)tap(downloads);
-      point=await waitFor(()=>locate(ui(),name),'S33_ANDROID_FIXTURE_FILE_NOT_VISIBLE',18000);
+      const nav=location('Show roots')||location('Open from')||location('Show navigation drawer');
+      if(nav){check(focus().picker,'S33_ANDROID_PICKER_FOCUS_LOST');tap(nav);}
+      let downloads;try{downloads=await waitFor(()=>location('Downloads'),'S33_ANDROID_DOWNLOADS_NOT_FOUND',8000);}catch{}
+      if(downloads){check(focus().picker,'S33_ANDROID_PICKER_FOCUS_LOST');tap(downloads);}
+      point=await waitFor(()=>location(name),'S33_ANDROID_FIXTURE_FILE_NOT_VISIBLE',18000);
     }
-    tap(point);
+    check(focus().picker,'S33_ANDROID_PICKER_FOCUS_LOST');tap(point);
     await waitFor(()=>evaluate("document.querySelector('#craft-submit input[type=file]')?.files[0]?.name==="+JSON.stringify(name)),'S33_ANDROID_REAL_PICKER_RESULT_MISSING',25000);
+    await foreground();
   }
   try{
     // Fixed synthetic sources only. A truly oversized portrait file, not padding.
@@ -108,7 +154,7 @@ export async function testAndroidMediaFixture({db,base,accounts}){
     check(adb('install',apk).includes('Success'),'S33_ANDROID_FIXTURE_INSTALL');installed=true;
     check(!adb('reverse','--list').includes('tcp:18765'),'S33_ANDROID_REVERSE_PORT_BUSY');adb('reverse','tcp:18765','tcp:'+u.port);reverse=true;
     adb('shell','input','keyevent','KEYCODE_WAKEUP');adb('shell','wm','dismiss-keyguard');adb('shell','am','start','-W','-n',pkg+'/de.niknight1403.speziell.MainActivity');
-    const pid=await waitFor(()=>adb('shell','pidof',pkg),'S33_ANDROID_FIXTURE_PROCESS');check(/^\d+$/.test(pid),'S33_ANDROID_FIXTURE_PID');
+    pid=await waitFor(()=>adb('shell','pidof',pkg),'S33_ANDROID_FIXTURE_PROCESS');check(/^\d+$/.test(pid),'S33_ANDROID_FIXTURE_PID');await foreground();
     port=Number(adb('forward','tcp:0','localabstract:webview_devtools_remote_'+pid));check(port>0&&port<65536,'S33_ANDROID_DEBUG_PORT');
     const target=await waitFor(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(x=>x.type==='page'&&x.url.startsWith(origin+'/')&&x.webSocketDebuggerUrl),'S33_ANDROID_FIXTURE_WEBVIEW',25000);
     const endpoint=new URL(target.webSocketDebuggerUrl);check(endpoint.protocol==='ws:'&&/^\/devtools\/page\/[A-Za-z0-9._-]+$/.test(endpoint.pathname),'S33_ANDROID_DEBUG_TARGET');

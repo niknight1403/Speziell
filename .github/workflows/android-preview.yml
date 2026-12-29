@@ -115,23 +115,14 @@ jobs:
           bash android/build-media-fixture.sh
           fixture="$RUNNER_TEMP/speziell-media-fixture.apk"
           fixtureLog="$RUNNER_TEMP/speziell-media-fixture.log"
-          "$emu" -avd SpeziellMediaTest -no-window -no-audio -no-snapshot -no-boot-anim -gpu "$gpu" -feature -Vulkan -verbose > android-out/media-emulator.log 2>&1 &
-          emu_pid=$!
-          trap 'rc=$?; rm -f "$fixture" "$fixtureLog"; if [ "$rc" -ne 0 ]; then tail -n 100 android-out/media-emulator.log; adb devices -l || true; fi; adb emu kill || true; kill "$emu_pid" 2>/dev/null || true; wait "$emu_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 90); do
-            kill -0 "$emu_pid" || { echo 'Media emulator exited before boot'; exit 1; }
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
-            sleep 3
-          done
-          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
-          adb shell svc power stayon true
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard || true
-          adb shell input keyevent 82
-          adb shell wm size 720x1280
-          adb shell wm density 320
+          # The test runner starts and owns the fresh AVD only after all
+          # browser-heavy stages finish, then shuts it down before restore.
+          export SPEZIELL_ANDROID_MEDIA_GPU="$gpu"
+          trap 'rc=$?; rm -f "$fixture" "$fixtureLog"; if [ "$rc" -ne 0 ]; then tail -n 100 android-out/media-emulator.log 2>/dev/null || true; adb devices -l || true; fi' EXIT
           SPEZIELL_ANDROID_MEDIA_FIXTURE_APK="$fixture" npm run test:internal:docker | tee "$fixtureLog"
+          grep -F 'PASS S40 dedicated fresh Android guest booted after browser-heavy E2Es; actual DocumentsUI intent resolves.' "$fixtureLog" > android-out/media-guest.txt
           grep -F 'PASS S33 real Android system picker' "$fixtureLog" > android-out/media-fixture.txt
+          if adb devices | grep -Eq '^emulator-[0-9]+'; then echo 'Media guest cleanup not verified'; exit 1; fi
           rm -f "$fixture" "$fixtureLog"
           (cd android-out && sha256sum -c SHA256SUMS)
       - name: Verify source revision and encrypt internal delivery

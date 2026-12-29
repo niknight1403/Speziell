@@ -54,6 +54,8 @@ for number in (1, 2):
     android.append({"cycle": number, "apk_sha256": apk_hash, "evidence_sha256": proof})
 assert backend[0]["synthetic_archive_sha256"] != backend[1]["synthetic_archive_sha256"]
 fixture = out / "media-fixture.txt"
+guest = out / "media-guest.txt"
+assert guest.read_text().startswith("PASS S40 dedicated fresh Android guest booted after browser-heavy E2Es; actual DocumentsUI intent resolves.")
 assert fixture.read_text().startswith("PASS S33 real Android system picker,")
 manifest = {
     "schema": 1, "source_revision": expected, "source_tree": tree,
@@ -64,7 +66,7 @@ manifest = {
     "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
     "transport_certificate_sha256": transport,
     "backend_acceptance": backend, "android_emulator_acceptance": android,
-    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "production_apk": False},
+    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False},
     "public_signup": False, "imprint_configured": False, "privacy_configured": False,
     "production_data_mutated": False, "physical_device_tested": False
 }
