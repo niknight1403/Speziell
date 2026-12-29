@@ -12,6 +12,7 @@ import { craftRoutes } from './routes/craft.js';
 import { unikateRoutes } from './routes/unikate.js';
 import { studioRoutes } from './routes/studio.js';
 import { controlCenterRoutes } from './routes/controlCenter.js';
+import { controlBusinessRoutes } from './routes/controlBusiness.js';
 import { controlWorkRoutes } from './routes/controlWork.js';
 import { webRoutes } from './routes/web.js';
 
@@ -42,6 +43,7 @@ await app.register(marketplaceRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
 await app.register(controlCenterRoutes, { db, getAuthUser });
 await app.register(controlWorkRoutes, { db, getAuthUser });
+await app.register(controlBusinessRoutes, { db, getAuthUser });
 await app.register(craftRoutes, { db, getAuthUser });
 await app.register(unikateRoutes, { db, getAuthUser });
 await app.register(pilotRoutes, { db, getAuthUser });

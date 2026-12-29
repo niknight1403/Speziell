@@ -17,6 +17,7 @@ const REFERENCES = {
   sentMessages: 'SELECT 1 FROM inquiry_messages WHERE sender_user_id=$1',
   ownedMedia: 'SELECT 1 FROM media_files WHERE owner_user_id=$1',
   craftFavorites: 'SELECT 1 FROM craft_favorites WHERE user_id=$1',
+  controlFollowups:'SELECT 1 FROM control_followups WHERE owner_user_id=$1',
   controlServiceRuns:'SELECT 1 FROM control_service_runs WHERE owner_user_id=$1',
   controlWorkItems:'SELECT 1 FROM control_work_items WHERE owner_user_id=$1',
   controlWorkEvents:'SELECT 1 FROM control_work_events WHERE owner_user_id=$1',
@@ -33,7 +34,7 @@ const REFERENCES = {
   pilotAttestations: 'SELECT 1 FROM speziell_pilot WHERE legal_verified_by=$1',
 } as const;
 type Reference = keyof typeof REFERENCES;
-const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_audit_events.owner_user_id','control_work_items.owner_user_id','unikate_reports.reporter_user_id','unikate_create_receipts.owner_user_id','unikate_seller_profiles.owner_user_id','unikate_favorites.user_id','unikate_inquiries.buyer_user_id','unikate_inquiries.seller_user_id',
+const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_audit_events.owner_user_id','control_work_items.owner_user_id','control_followups.owner_user_id','unikate_reports.reporter_user_id','unikate_create_receipts.owner_user_id','unikate_seller_profiles.owner_user_id','unikate_favorites.user_id','unikate_inquiries.buyer_user_id','unikate_inquiries.seller_user_id',
   'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by']);
 async function unknownUserReferences(db:Reader) {
   const {rows}=await db.query<{table: string; column: string; local: boolean; single: boolean}>(
@@ -76,6 +77,8 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
+  relatedControlFollowupMetadata:'SELECT f.inquiry_id,f.source_status,f.state,f.revision,f.created_at,f.updated_at FROM control_followups f JOIN inquiries i ON i.id=f.inquiry_id WHERE i.customer_id=$1',
+  ownControlFollowups:'SELECT id,inquiry_id,source_status,state,revision,created_at,updated_at FROM control_followups WHERE owner_user_id=$1',
   ownControlWork:'SELECT id,capability,CASE WHEN source_id IS NULL THEN brief ELSE NULL END AS own_brief,source_kind,source_id,source_revision,source_review_revision,state,revision,result_kind,created_at,updated_at FROM control_work_items WHERE owner_user_id=$1',
   ownControlServiceRuns:'SELECT work_id,work_revision,outcome,reason,created_at FROM control_service_runs WHERE owner_user_id=$1',
   ownControlWorkEvents:'SELECT work_id,revision,event,actor_role,created_at FROM control_work_events WHERE owner_user_id=$1',
@@ -138,6 +141,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_messages WHERE created_at<$1) AS \"oldMessages\", "+
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
+    "(SELECT count(*)::int FROM control_followups WHERE updated_at<$1) AS \"oldControlFollowups\", "+
     "(SELECT count(*)::int FROM control_work_items WHERE updated_at<$1) AS \"oldControlWork\", "+
     "(SELECT count(*)::int FROM control_service_runs WHERE created_at<$1) AS \"oldControlServiceRuns\", "+
     "(SELECT count(*)::int FROM control_work_events WHERE created_at<$1) AS \"oldControlWorkEvents\", "+
