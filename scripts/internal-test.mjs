@@ -29,6 +29,7 @@ import {testUnikateMedia} from './internal-unikate-media.mjs';
 import {testUnikateDiscovery} from './internal-unikate-discovery.mjs';
 import {testUnikateModeration} from './internal-unikate-moderation.mjs';
 import {testUnikateIntegrated} from './internal-unikate-integrated.mjs';
+import {testControlCenter} from './internal-control-center.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
@@ -210,11 +211,12 @@ try{
   stage='S26-pilot-evidence';
   await testPilotEvidence({db,base,accounts});
   stage='S27-session-hardening';
-  const startSibling=async()=>{
+  const startSibling=async(extra={})=>{
+    check(Object.entries(extra).every(([key,value])=>/^SPEZIELL_CAPABILITY_(CONTENT|ENGINEERING|BUILD|ROUTING|REVENUE)_(ENABLED|ENDPOINT|TOKEN|COST_POLICY)$/.test(key)&&typeof value==='string'),'I01_FIXTURE_CONFIGURATION_GUARD');
     // Reuse only the verified isolated DSN and generated secret, never ambient config.
     const siblingPort=await pickPort(),siblingBase='http://127.0.0.1:'+siblingPort;
     const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,PORT:String(siblingPort),
-      PUBLIC_URL:siblingBase,MEDIA_URL:siblingBase+'/media',INTAKE_URL:siblingBase+'/anfrage'},stdio:['ignore','ignore','ignore']});
+      PUBLIC_URL:siblingBase,MEDIA_URL:siblingBase+'/media',INTAKE_URL:siblingBase+'/anfrage',...extra},stdio:['ignore','ignore','ignore']});
     let failed=false;child.on('error',()=>{failed=true;});
     try{
       await waitFor(async()=>{
@@ -265,6 +267,8 @@ try{
   await runIsolatedStage(stageBase=>testUnikateModeration({db,base:stageBase,accounts,fakeAccount}));
   stage='M05-unikate-integrated';
   await runIsolatedStage(stageBase=>testUnikateIntegrated({db,base:stageBase,accounts,fakeAccount}));
+  stage='I01-control-center';
+  await runIsolatedStage(stageBase=>testControlCenter({db,base:stageBase,accounts,fakeAccount,startSibling}));
   if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
     stage='S33-android-media-fixture';
     await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));

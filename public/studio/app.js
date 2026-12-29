@@ -3,6 +3,7 @@ const ERRORS = {
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
   COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  CONTROL_CENTER_UNAVAILABLE:'Systemdaten derzeit nicht verfügbar. Es werden keine Kennzahlen geschätzt.',
   UNIKATE_SAFETY_REQUIRED:'Für diese Fassung fehlt die Sicherheitserklärung.', UNIKATE_REPORT_RESOLVED:'Die Meldung wurde bereits geprüft.',
   UNIKATE_REVISION_CONFLICT:'Das Unikat wurde geändert. Bitte Studio neu laden.', UNIKATE_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen.', UNIKATE_NOT_READY:'Das Unikat ist nicht prüfbereit.',
   CRAFT_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen. Eine neue Rechtebestätigung ist erforderlich.',
@@ -526,16 +527,39 @@ async function showPilot() {
   );
 }
 
+const centerStatus={available_local:'Lokale Datenbank erreichbar',not_configured:'Nicht eingerichtet',disabled:'Deaktiviert',blocked:'Blockiert',configured_unverified:'Konfiguriert · ungeprüft'};
+const centerReasons={LOCAL_DATABASE_READ:'Interner Datenstand gelesen, keine externe Verbindung.',MISSING_CONFIGURATION:'Keine Dienstkonfiguration vorhanden.',OPERATOR_DISABLED:'Dienst absichtlich deaktiviert.',INCOMPLETE_CONFIGURATION:'Konfiguration nicht vollständig.',COST_POLICY_REQUIRED:'Strikte kostenlose Route erforderlich.',UNSAFE_CONFIGURATION:'Konfiguration erfüllt die Sicherheitsvorgaben nicht.',CONNECTION_NOT_VERIFIED:'Keine echte Verbindungs- oder Kostenprüfung erfolgt.'};
+function controlCenter(data){
+  const root=el('section',{id:'control-center',className:'center-shell'},el('h2',{textContent:'Speziell Systemzentrale'}));
+  if(!data){root.append(hint('Systemdaten derzeit nicht verfügbar. Keine Kennzahlen geschätzt.'),button('Systemdaten erneut laden',showAdmin));return root;}
+  root.append(el('div',{className:'center-intro'},el('p',{className:'center-eyebrow',textContent:'STUDIO · INTERNE STEUERUNG'}),el('h3',{textContent:'Deine Projekte an einem Ort'}),hint('Echte interne Datenstände aus Speziell. Keine Umsatzzusage und keine automatische externe Aktion.'),el('p',{className:'center-time',textContent:'Stand: '+new Date(data.observedAt).toLocaleString('de-DE')})),button('Systemdaten aktualisieren',showAdmin,true));
+  const cell=(key,label)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(data.metrics[key])}),el('span',{textContent:label}));node.dataset.controlMetric=key;return node;};
+  const jump=(target)=>{const h=document.getElementById(target)?.querySelector('h2');if(h){h.scrollIntoView({block:'start'});a11y.focus(h,true);}};
+  const group=(title,items,...actions)=>el('div',{className:'center-group'},el('h3',{textContent:title}),el('div',{className:'center-metric-grid'},...items.map(([key,label])=>cell(key,label))),...actions);
+  root.append(
+    group('Meisterstücke & Galerien',[['craftPending','Meisterstücke in Prüfung'],['craftApproved','Meisterstücke freigegeben'],['collectionsPending','Galerien in Prüfung'],['collectionsApproved','Galerien freigegeben']],button('Meisterstücke prüfen',()=>jump('center-craft-review'),true),button('Galerien prüfen',()=>jump('center-collections-review'),true)),
+    group('Unikate & Interesse',[['unikateDraft','Private Entwürfe'],['unikatePending','Unikate in Prüfung'],['unikateApproved','Intern freigegeben'],['unikateHidden','Ausgeblendet'],['unikateReportsOpen','Offene Meldungen'],['unikateInquiriesCurrent','Aktuelle unverbindliche Anfragen'],['unikateInquiriesHistory','Anfragen gesamt inkl. Historie']],button('Unikate prüfen',()=>jump('unikate-review-section'),true),button('Meldungen prüfen',()=>jump('unikate-reports'),true)),
+    group('Handwerksanfragen',[['craftInquiriesSubmitted','Eingereicht'],['craftInquiriesQuoted','Mit Angebot'],['craftInquiriesBooked','Gebucht (interner Datenstand)'],['craftInquiriesCompleted','Abgeschlossen (interner Datenstand)']]),
+    group('Regionaler Pilot',[['pilotCandidates','Kandidaten'],['pilotOptedIn','Zugestimmt'],['pilotActive','Aktiv']],hint('Pilotstatus: '+({ready:'Noch nicht gestartet',running:'Läuft',paused:'Pausiert',finished:'Beendet'}[data.pilotState]??'Nicht verfügbar')),button('Pilot öffnen',showPilot,true))
+  );
+  const capabilities=el('div',{className:'center-group'},el('h3',{textContent:'Zusammenarbeitende Systeme'}),hint('Lokale Lesezugriffe sind verfügbar. Externe Systeme werden erst nach echter Verbindungs-, Sicherheits- und Kostenprüfung als verfügbar angezeigt.'));
+  const grid=el('div',{className:'center-capability-grid'});
+  for(const entry of data.capabilities){const state=centerStatus[entry.status]??'Nicht geprüft',node=el('article',{className:'center-capability'},el('h4',{textContent:entry.label}),el('p',{className:'center-state',textContent:state}),hint(entry.purpose),hint(centerReasons[entry.reason]??'Keine bestätigte Verbindung.'));node.dataset.controlCapability=entry.id;node.dataset.controlState=entry.status;grid.append(node);}
+  capabilities.append(grid);root.append(capabilities);
+  root.append(el('div',{className:'center-guard'},el('h3',{textContent:'Freigaben & Kosten'}),hint('Registrierung: '+(data.legal.publicSignupAllowed?'Freigegeben':'Geschlossen')+' · Impressum: '+(data.legal.imprintConfigured?'Hinterlegt':'Nicht freigegeben')+' · Datenschutz: '+(data.legal.privacyConfigured?'Hinterlegt':'Nicht freigegeben')),hint('Zentrale: ausschließlich lesend. Externe Aktionen aus. Kostenverbindliche Freigabe und Live-Kapazität nicht verifiziert. Private KI-Anfragen nur lokal; kein kostenpflichtiger Fallback.')));
+  return root;
+}
 async function showAdmin() {
-  const data = await api('GET', '/studio/admin');
-  const [craft,collections,unikate,reportData]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports')]);
+  const epoch=sessionEpoch;const data = await api('GET', '/studio/admin');
+  const [craft,collections,unikate,reportData,center]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports'),api('GET','/studio/control-center').catch(error=>{assertSession(epoch);return null;})]);assertSession(epoch);
+  craft.id='center-craft-review';collections.id='center-collections-review';
   const unikateReview=window.SpeziellUnikate.reviewSection(unikate,{el,button,load:(row,signal)=>craftMedia(row,signal,'unikate'),review:async(row,approved,reason)=>{
     if(!confirm(approved?'Dieses Stück ausschließlich intern freigeben?':'Dieses Unikat ausblenden?'))return '';
     window.SpeziellCraft.closePreviews();await api('POST','/unikate/listings/'+row.id+'/review',{revision:row.revision,approved,reason});await showAdmin();return 'Unikat-Prüfung gespeichert.';
   }});
   const reports=window.SpeziellUnikate.reportSection(reportData.reports,{el,button,resolve:async(row,action)=>{if(!confirm(action==='hide'?'Exakt diese gemeldete Fassung ausblenden?':'Meldung als geprüft abschließen?'))return '';window.SpeziellCraft.closePreviews();await api('POST','/unikate/reports/'+row.id+'/resolve',{action});await showAdmin();return 'Meldungsprüfung gespeichert.';}});
   show(
-    craft,collections,unikateReview,reports,
+    controlCenter(center),craft,collections,unikateReview,reports,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),
