@@ -30,6 +30,7 @@ import {testUnikateDiscovery} from './internal-unikate-discovery.mjs';
 import {testUnikateModeration} from './internal-unikate-moderation.mjs';
 import {testUnikateIntegrated} from './internal-unikate-integrated.mjs';
 import {testControlCenter} from './internal-control-center.mjs';
+import {testIntegratedSystem} from './internal-system-integrated.mjs';
 import {testControlBusiness} from './internal-control-business.mjs';
 import {testControlAdapter} from './internal-control-adapter.mjs';
 import {testControlWork} from './internal-control-work.mjs';
@@ -278,6 +279,8 @@ try{
   await runIsolatedStage(stageBase=>testControlAdapter({db,base:stageBase,accounts,fakeAccount,startSibling}));
   stage='I04-control-business';
   await runIsolatedStage(stageBase=>testControlBusiness({db,base:stageBase,accounts,profile,fakeAccount}));
+  stage='I05-system-integrated';
+  await runIsolatedStage(stageBase=>testIntegratedSystem({db,base:stageBase,accounts,profile,fakeAccount}));
   if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
     stage='S33-android-media-fixture';
     await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));

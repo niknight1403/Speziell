@@ -130,6 +130,7 @@ jobs:
           grep -F 'PASS S33 real Android system picker' "$fixtureLog" > android-out/media-fixture.txt
           grep -F 'PASS M02 real Android Unikate system picker' "$fixtureLog" > android-out/unikate-media-fixture.txt
           grep -F 'PASS M05 real Android Unikate picker-to-inquiry' "$fixtureLog" > android-out/unikate-integrated-fixture.txt
+          grep -F 'PASS I05 real Android Studio workflow navigation' "$fixtureLog" > android-out/system-integrated-fixture.txt
           if adb devices | grep -Eq '^emulator-[0-9]+'; then echo 'Media guest cleanup not verified'; exit 1; fi
           rm -f "$fixture" "$fixtureLog"
           (cd android-out && sha256sum -c SHA256SUMS)

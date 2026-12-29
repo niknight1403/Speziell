@@ -285,6 +285,39 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
     await call('/unikate/listings/'+unikateId+'?revision='+urow.revision,'DELETE',specialistToken);unikateId=null;
     console.log('PASS M05 real Android Unikate picker-to-inquiry, favorite, explicit grant/revoke, actual report/admin hide, no hidden contact or favorite resurrection.');
+    // I05: after the genuine buyer/seller picker flow, open the exact same
+    // candidate Studio in the real dedicated Android WebView and run the
+    // operator workflow. No external service, payment or contact action.
+    const buyerToken=(await call('/auth/login','POST',null,{email:customer.email,password:customer.password})).token;
+    const niche=(await db.query("SELECT id FROM niches WHERE slug='mikrozement' AND is_active=TRUE")).rows[0].id;
+    const nativeInquiry=(await call('/inquiries','POST',buyerToken,{nicheId:niche})).inquiryId;
+    const before=(await db.query("SELECT (SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM billing_events) AS billing,(SELECT count(*)::int FROM inquiry_messages) AS messages,(SELECT count(*)::int FROM inquiry_contact_consents) AS grants,(SELECT count(*)::int FROM pilot_audit) AS pilot")).rows[0];
+    await cdp('Page.navigate',{url:origin+'/studio'});await waitFor(()=>evaluate('location.pathname==="/studio"&&!!document.getElementById("message")'),'I05_ANDROID_STUDIO_ORIGIN',25000);await login(admin);await foreground();
+    await waitFor(()=>evaluate('!!document.querySelector("#center-workflow")&&!!document.querySelector("#control-business-section")&&!!document.querySelector("#control-work-create")'),'I05_ANDROID_STUDIO_BOARD',25000);
+    await clickLabel('#center-workflow','Geschäftszentrale öffnen');
+    await waitFor(()=>evaluate('document.activeElement===document.querySelector("#control-business-section h2")'),'I05_ANDROID_BUSINESS_NAV');
+    await evaluate('document.querySelector("#control-business-scenario button[type=submit]").click()',true);
+    await waitFor(()=>evaluate('document.querySelector("[data-scenario-metric=contributionCents] strong")?.textContent==="5.594,00 €"&&document.querySelector("[data-scenario-metric=requiredRecurringClients] strong")?.textContent==="14"'),'I05_ANDROID_SCENARIO',25000);
+    await evaluate("(()=>{const f=document.querySelector('#control-followup-create');f.elements.inquiry.value=Array.from(f.elements.inquiry.options).find(x=>x.textContent.includes("+JSON.stringify(nativeInquiry.slice(0,8))+")).value;f.elements.confirmed.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+    const nativeFollow=await waitFor(async()=>(await db.query('SELECT id FROM control_followups WHERE inquiry_id=$1 AND owner_user_id=$2',[nativeInquiry,admin.id])).rows[0],'I05_ANDROID_REAL_FOLLOWUP');
+    const followSelector='[data-business-followup="'+nativeFollow.id+'"]';await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(followSelector)+')?.dataset.businessState==="draft"'),'I05_ANDROID_FOLLOWUP_CARD');
+    await evaluate('window.confirm=()=>true');await clickLabel(followSelector,'Folgeentwurf intern prüfen');
+    await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(followSelector)+')?.dataset.businessState==="reviewed"'),'I05_ANDROID_FOLLOWUP_REVIEW');
+    await clickLabel('#center-workflow','Interne Aufgaben öffnen');
+    await waitFor(()=>evaluate('document.activeElement===document.querySelector("#control-work-section h2")'),'I05_ANDROID_TASK_NAV');
+    const nativeBrief='I05 Android lokale Testcheckliste '+key;
+    await evaluate("(()=>{const f=document.querySelector('#control-work-create');f.elements.capability.value='engineering';f.elements.capability.dispatchEvent(new Event('change',{bubbles:true}));f.elements.brief.value="+JSON.stringify(nativeBrief)+";f.elements.confirmed.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+    const nativeTask=await waitFor(async()=>(await db.query('SELECT id FROM control_work_items WHERE owner_user_id=$1 AND brief=$2',[admin.id,nativeBrief])).rows[0],'I05_ANDROID_REAL_TASK');
+    const taskSelector='[data-control-work="'+nativeTask.id+'"]';await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(taskSelector)+')?.dataset.controlWorkState==="queued"'),'I05_ANDROID_TASK_CARD');
+    await clickLabel(taskSelector,'Lokal vorbereiten');await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(taskSelector)+')?.dataset.controlWorkState==="draft_ready"'),'I05_ANDROID_LOCAL_PREPARATION');
+    check(await evaluate('document.querySelector('+JSON.stringify(taskSelector+' pre')+')?.textContent.includes("nicht ausgeführte Aufgaben")'),'I05_ANDROID_REAL_CHECKLIST');
+    await clickLabel(taskSelector,'Intern als geprüft bestätigen');await waitFor(()=>evaluate('document.querySelector('+JSON.stringify(taskSelector)+')?.dataset.controlWorkState==="reviewed"'),'I05_ANDROID_TASK_REVIEW');
+    const after=(await db.query("SELECT (SELECT count(*)::int FROM credit_ledger) AS credits,(SELECT count(*)::int FROM billing_events) AS billing,(SELECT count(*)::int FROM inquiry_messages) AS messages,(SELECT count(*)::int FROM inquiry_contact_consents) AS grants,(SELECT count(*)::int FROM pilot_audit) AS pilot")).rows[0];
+    check(JSON.stringify(before)===JSON.stringify(after),'I05_ANDROID_EXTERNAL_ACTION_GUARD');
+    check((await call('/studio/control-business','GET',adminToken)).actualPlatformRevenueCents===null,'I05_ANDROID_NO_REAL_REVENUE');
+    await evaluate('document.getElementById("logout").click()',true);await waitFor(()=>evaluate('document.getElementById("message").dataset.logoutStatus==="confirmed"'),'I05_ANDROID_ADMIN_LOGOUT');
+    console.log('PASS I05 real Android Studio workflow navigation, actual scenario, persisted internal inquiry follow-up and local task review; no message, credit, contact or payment effect.');
+
 
   } finally {
     try{ws?.close();}catch{};for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('S33_ANDROID_CLOSED'));}

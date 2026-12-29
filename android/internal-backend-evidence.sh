@@ -25,6 +25,7 @@ for cycle in 1 2; do
   grep -Fq 'PASS M04 actual PostgreSQL exact safety declarations' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS M05 actual integrated owner-admin-buyer Unikate lifecycle' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS I01 actual admin-only PostgreSQL overview' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I05 actual integrated workshop proof' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS I04 actual private inquiry and business' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS I03 actual authenticated local service' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS I02 actual owner-bound PostgreSQL queue' "$out/backend/cycle$cycle.txt"
