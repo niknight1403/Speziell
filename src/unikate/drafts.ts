@@ -94,6 +94,7 @@ export class UnikateDraftService{
         SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 FROM users WHERE id=$1 AND role IN ('CUSTOMER','SPECIALIST') RETURNING ${COLUMNS}`,[actor.userId,...values(d)])).rows[0];
       if(!row)throw new ShowcaseError(403,'FORBIDDEN');
       await tx.query('INSERT INTO unikate_create_receipts(owner_user_id,request_id,listing_id) VALUES($1,$2,$3)',[actor.userId,clientRequestId,row.id]);
+      await tx.query('INSERT INTO unikate_seller_profiles(owner_user_id) VALUES($1) ON CONFLICT(owner_user_id) DO NOTHING',[actor.userId]);
       return {draft:safeDraft(row),replayed:false};
     });
   }

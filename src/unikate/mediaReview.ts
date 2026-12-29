@@ -95,14 +95,6 @@ export class UnikateMediaReviewService{
     const {rows}=await this.db.query<DraftRow>(`SELECT ${COLUMNS},${MEDIA_SUMMARY} FROM unikate_listings l WHERE state IN ('pending','approved','hidden') AND rights_withdrawn_at IS NULL ORDER BY updated_at DESC,id LIMIT 120`);
     return {listings:rows.map(safeDraft)};
   }
-  async catalog(actor:Actor){
-    requireOwner(actor);
-    const {rows}=await this.db.query<DraftRow>(`SELECT ${COLUMNS},${MEDIA_SUMMARY} FROM unikate_listings l WHERE state='approved' ORDER BY updated_at DESC,id LIMIT 25`);
-    return {listings:rows.slice(0,24).map(row=>{
-      const {id,category,title,description,materials,dimensions,priceCents,pieceKind,quantityTotal,quantityAvailable,pickup,shipping,state,revision,media}=safeDraft(row);
-      return {id,category,title,description,materials,dimensions,priceCents,pieceKind,quantityTotal,quantityAvailable,pickup,shipping,state,revision,media};
-    }),more:rows.length>24};
-  }
   async media(actor:Actor,id:string,revision:number){
     const row=(await this.db.query<{mime:string;data:Buffer}>(`SELECT m.mime,m.data FROM unikate_media m JOIN unikate_listings l ON l.id=m.listing_id AND l.owner_user_id=m.owner_user_id WHERE m.id=$2 AND ${MEDIA_ACCESS}`,[actor.userId,id,actor.role==='ADMIN',revision])).rows[0];
     if(!row)throw new ShowcaseError(404,'NOT_FOUND');return row;

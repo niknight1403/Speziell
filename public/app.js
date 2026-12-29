@@ -17,6 +17,7 @@ const ERRORS = {
   DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
   CRAFT_INSPIRATION_UNAVAILABLE:'Dieses Meisterstück wurde geändert oder ist nicht mehr verfügbar. Bitte lade die Galerie neu und wähle erneut.',
   CRAFT_INSPIRATION_CONFLICT:'Diese Anfrage wurde möglicherweise bereits angelegt. Prüfe deine Anfragen, bevor du eine neue startest.',
+  UNIKATE_CURSOR_INVALID:'Die Ergebnisliste hat sich geändert. Bitte suche erneut.', UNIKATE_INQUIRY_CONFLICT:'Diese Anfrage besteht bereits oder wurde zurückgezogen. Bitte prüfe deine Anfragen.', UNIKATE_INQUIRY_LIMIT:'Das interne Anfragelimit wurde erreicht.',
   UNIKATE_MEDIA_REQUIRED:'Bitte füge mindestens ein eigenes Foto oder Video hinzu.', UNIKATE_MEDIA_LIMIT:'Das interne Medienlimit ist erreicht.', UNIKATE_MEDIA_DUPLICATE:'Dieses Medium ist bereits vorhanden.', UNIKATE_RIGHTS_WITHDRAWN:'Bitte bestätige die Darstellungsrechte erneut im Entwurf.', UNIKATE_NOT_READY:'Dieser Eintrag ist nicht in der erforderlichen Prüfstufe.', CRAFT_INVALID_MEDIA:'Bitte ein echtes Foto oder kurzes MP4 wählen.', FILE_BUSY:'Medienprüfung ausgelastet. Bitte erneut versuchen.',
   UNIKATE_LIMIT:'Das interne Entwurfslimit ist erreicht.', UNIKATE_REQUEST_CONFLICT:'Dieser Entwurf wurde bereits angelegt, geändert oder gelöscht. Bitte lade die Entwurfsübersicht neu.',
   UNIKATE_REVISION_CONFLICT:'Der Entwurf wurde geändert. Bitte lade die aktuelle Fassung neu.', UNIKATE_UNAVAILABLE:'Entwürfe sind derzeit nicht verfügbar. Bitte erneut versuchen.',
@@ -353,37 +354,65 @@ async function showHome(moveFocus=true) {
   if(moveFocus)a11y.focusHeading(view);
 }
 
-async function showUnikate(knownMe=null){
+async function showUnikate(knownMe=null,filters={}){
   window.SpeziellCraft.closePreviews();
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const me=knownMe??await api('GET','/me');assertSession(epoch);
   if(me.role!=='CUSTOMER'&&me.role!=='SPECIALIST')return showHome();
-  const [result,catalog]=await Promise.all([api('GET','/unikate/listings'),api('GET','/unikate/catalog')]);assertSession(epoch);
+    const catalogPath=cursor=>{
+    if(filters.favorite)return '/unikate/favorites';
+    const p=new URLSearchParams(Object.entries(filters).filter(([k,v])=>k!=='favorite'&&v!==undefined&&v!==''));
+    if(cursor)p.set('cursor',cursor);return '/unikate/catalog?'+p.toString();
+  };
+  const [result,catalog,sellerData,inbox,sellerInfo]=await Promise.all([api('GET','/unikate/listings'),api('GET',catalogPath()),api('GET','/unikate/sellers/me'),api('GET','/unikate/inquiries'),filters.seller?api('GET','/unikate/sellers/'+encodeURIComponent(filters.seller)):null]);assertSession(epoch);
+  if(sellerInfo)catalog.sellerProfile=sellerInfo.seller;
   if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
   const save=async(row,data)=>{
     window.SpeziellCraft.closePreviews();await api(row?'PUT':'POST',row?'/unikate/listings/'+encodeURIComponent(row.id):'/unikate/listings',data);
     assertSession(epoch);if(requestId!==craftGalleryRequest)return;
-    await showUnikate(me);notice('Privater Entwurf gespeichert. Nichts veröffentlicht.');
+    await showUnikate(me,filters);notice('Privater Entwurf gespeichert. Nichts veröffentlicht.');
   };
   const remove=async(row)=>{
     if(!confirm('Diesen privaten Entwurf endgültig löschen? Es wird kein Verkauf ausgelöst.'))return;
     window.SpeziellCraft.closePreviews();await api('DELETE','/unikate/listings/'+encodeURIComponent(row.id)+'?revision='+row.revision);
     assertSession(epoch);if(requestId!==craftGalleryRequest)return;
-    await showUnikate(me);notice('Privater Entwurf gelöscht.');
+    await showUnikate(me,filters);notice('Privater Entwurf gelöscht.');
   };
   const mutate=async(method,path,data,message)=>{
     assertSession(epoch);if(requestId!==craftGalleryRequest)return;
     window.SpeziellCraft.closePreviews();await api(method,path,data);assertSession(epoch);
     if(requestId!==craftGalleryRequest)return;
-    await showUnikate(me);notice(message);
+    await showUnikate(me,filters);notice(message);
   };
   const upload=(row,data)=>mutate('POST','/unikate/listings/'+encodeURIComponent(row.id)+'/media',data,'Eigenes Medium gespeichert. Interne Prüfung erforderlich.');
   const removeMedia=(row,asset)=>{if(!confirm('Dieses Medium entfernen? Die interne Freigabe wird dadurch zurückgesetzt.'))return;return mutate('DELETE','/unikate/listings/'+encodeURIComponent(row.id)+'/media/'+encodeURIComponent(asset.id)+'?revision='+row.revision,undefined,'Medium entfernt.');};
   const submit=row=>mutate('POST','/unikate/listings/'+encodeURIComponent(row.id)+'/submit',{revision:row.revision,rights:true},'Zur internen Prüfung eingereicht.');
   const withdraw=row=>{if(!confirm('Darstellungsrechte für dieses Unikat zurückziehen?'))return;return mutate('POST','/unikate/listings/'+encodeURIComponent(row.id)+'/withdraw',{revision:row.revision},'Darstellungsrechte zurückgezogen.');};
   const load=(row,signal)=>craftGalleryMedia(row,signal,'unikate');
-  const nodes=window.SpeziellUnikate.page({...result,catalog},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back:()=>showHome()});
+  const setFavorite=(row,saved)=>mutate('PUT','/unikate/favorites/'+encodeURIComponent(row.id),{saved},saved?'Unikat gemerkt.':'Aus Merkliste entfernt.');
+  const saveSeller=data=>mutate('PUT','/unikate/sellers/me',data,'Anbieterprofil gespeichert.');
+  const grant=(row,data)=>mutate('PUT','/unikate/inquiries/'+encodeURIComponent(row.id)+'/contact',data,'Kontakt nur diesem Anbieter freigegeben.');
+  const revoke=row=>mutate('DELETE','/unikate/inquiries/'+encodeURIComponent(row.id)+'/contact',undefined,'Kontaktfreigabe widerrufen.');
+  const withdrawInquiry=row=>{if(!confirm('Diese unverbindliche Anfrage zurückziehen?'))return;return mutate('POST','/unikate/inquiries/'+encodeURIComponent(row.id)+'/withdraw',{},'Anfrage zurückgezogen.');};
+  const nodes=window.SpeziellUnikate.page({...result,catalog,filters,profile:sellerData.profile,inquiries:inbox.inquiries},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,
+    saveSeller,grant,revoke,withdrawInquiry,setFavorite,search:f=>showUnikate(me,f),showFavorites:()=>showUnikate(me,{favorite:true}),
+    openSeller:id=>showUnikate(me,{seller:id}),openDetail:row=>showUnikateDetail(me,row.id,filters),
+    loadMore:async cursor=>{const next=await api('GET',catalogPath(cursor));assertSession(epoch);return requestId===craftGalleryRequest?next:null;},back:()=>showHome()});
   view.className='unikate-layout';view.replaceChildren(...nodes);nav.hidden=false;logout.hidden=false;markNav('unikate');a11y.prepare(view);a11y.focusHeading(view);
+}
+async function showUnikateDetail(me,id,filters={}){
+  window.SpeziellCraft.closePreviews();
+  const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
+  const {listing}=await api('GET','/unikate/catalog/'+encodeURIComponent(id));assertSession(epoch);
+  if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
+  const setFavorite=async(row,saved)=>{await api('PUT','/unikate/favorites/'+encodeURIComponent(row.id),{saved});assertSession(epoch);if(requestId===craftGalleryRequest)await showUnikateDetail(me,id,filters);};
+  const request=async data=>{
+    const result=await api('POST','/unikate/inquiries',data);assertSession(epoch);if(requestId!==craftGalleryRequest)return;
+    await showUnikate(me,filters);const node=view.querySelector('[data-unikate-inquiry="'+result.inquiry.id+'"] h3');if(node)a11y.focus(node,true);
+    notice('Unverbindliche interne Anfrage gespeichert. Keine Kontaktfreigabe oder Zahlung.');
+  };
+  const nodes=window.SpeziellUnikate.detail(listing,{el,button,runControl,a11y,load:(row,signal)=>craftGalleryMedia(row,signal,'unikate'),openSeller:id=>showUnikate(me,{seller:id}),setFavorite,request,back:()=>showUnikate(me,filters)});
+  view.className='unikate-layout';view.replaceChildren(...nodes);markNav('unikate');a11y.prepare(view);a11y.focusHeading(view);
 }
 async function craftGalleryMedia(row,signal,kind='craft'){
   const epoch=sessionEpoch,requestToken=token;

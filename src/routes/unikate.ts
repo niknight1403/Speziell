@@ -7,11 +7,13 @@ import {ShowcaseError} from '../showcase/showcaseService.js';
 import {UnikateDraftService,createDraftSchema,editDraftSchema,revisionSchema} from '../unikate/drafts.js';
 import {UnikateMediaReviewService,uploadSchema,submitSchema,reviewSchema} from '../unikate/mediaReview.js';
 import {MAX_INPUT} from '../craft/media.js';
+import {UnikateCatalogService,catalogSchema,sellerSchema} from '../unikate/catalog.js';
+import {UnikateInquiryService,inquirySchema,contactSchema} from '../unikate/inquiries.js';
 const ById=z.object({id:z.string().uuid()}).strict();
 const empty=z.object({}).strict();
 const RevisionQuery=z.object({revision:z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(revisionSchema)}).strict();
 export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
-  const service=new UnikateDraftService(opts.db),media=new UnikateMediaReviewService(opts.db),read=createRateLimiter(120,60000),write=createRateLimiter(30,60000);
+  const service=new UnikateDraftService(opts.db),media=new UnikateMediaReviewService(opts.db),catalog=new UnikateCatalogService(opts.db),inquiries=new UnikateInquiryService(opts.db),read=createRateLimiter(120,60000),write=createRateLimiter(30,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actors=new WeakMap<FastifyRequest,Actor>();
   app.addHook('onRequest',async(req,reply)=>{
@@ -27,7 +29,19 @@ export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts
     if(code&&code>=400&&code<500)return reply.code(code).send({error:'BAD_REQUEST'});
     req.log.error('Unikate draft error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
   });
-  app.get('/unikate/catalog',async req=>{parse(empty,req.query);return media.catalog(current(req));});
+  app.get('/unikate/catalog',async req=>catalog.list(current(req),parse(catalogSchema,req.query)));
+  app.get('/unikate/catalog/:id',async req=>{parse(empty,req.query);return catalog.detail(current(req),parse(ById,req.params).id);});
+  app.get('/unikate/sellers/me',async req=>{parse(empty,req.query);return catalog.ownSeller(current(req));});
+  app.put('/unikate/sellers/me',async req=>catalog.editSeller(current(req),parse(sellerSchema,req.body)));
+  app.get('/unikate/sellers/:id',async req=>{parse(empty,req.query);return catalog.seller(current(req),parse(ById,req.params).id);});
+  app.get('/unikate/favorites',async req=>{parse(empty,req.query);return catalog.favorites(current(req));});
+  app.put('/unikate/favorites/:id',async req=>catalog.favorite(current(req),parse(ById,req.params).id,parse(z.object({saved:z.boolean()}).strict(),req.body).saved));
+  app.get('/unikate/inquiries',async req=>{parse(empty,req.query);return inquiries.list(current(req));});
+  app.get('/unikate/inquiries/:id',async req=>{parse(empty,req.query);return inquiries.get(current(req),parse(ById,req.params).id);});
+  app.post('/unikate/inquiries',{bodyLimit:8192},async(req,reply)=>{const r=await inquiries.create(current(req),parse(inquirySchema,req.body));return reply.code(r.replayed?200:201).send(r);});
+  app.put('/unikate/inquiries/:id/contact',{bodyLimit:8192},async req=>inquiries.grant(current(req),parse(ById,req.params).id,parse(contactSchema,req.body)));
+  app.delete('/unikate/inquiries/:id/contact',async req=>inquiries.revoke(current(req),parse(ById,req.params).id));
+  app.post('/unikate/inquiries/:id/withdraw',async req=>{parse(empty,req.body);return inquiries.withdraw(current(req),parse(ById,req.params).id);});
   app.get('/unikate/review',async req=>{parse(empty,req.query);return media.reviewList(current(req));});
   app.post('/unikate/listings/:id/media',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await media.upload(current(req),parse(ById,req.params).id,parse(uploadSchema,req.body))));
   app.delete('/unikate/listings/:id/media/:mediaId',async req=>{const p=parse(ById.extend({mediaId:z.string().uuid()}),req.params);return media.removeMedia(current(req),p.id,p.mediaId,parse(RevisionQuery,req.query).revision);});

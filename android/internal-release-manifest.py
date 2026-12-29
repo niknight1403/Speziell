@@ -51,6 +51,7 @@ for number in (1, 2):
     assert "PASS S41 actual integrated customer-specialist-admin" in report_text
     assert "PASS M01 actual PostgreSQL authenticated private Unikate drafts" in report_text
     assert "PASS M02 actual PostgreSQL owner media and internal revision-bound review" in report_text
+    assert "PASS M03 actual PostgreSQL exact keyset filters" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})

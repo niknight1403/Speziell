@@ -213,3 +213,7 @@ select{white-space:normal}
 .unikate-media-card button{max-width:100%}
 .unikate-upload,.unikate-submit-review{min-width:0;border-top:1px solid var(--line);padding:.5rem 0}
 .unikate-review-reason{width:100%;max-width:100%;min-width:0}
+.unikate-inquiry{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:.8rem;margin:.75rem 0;padding:.8rem;overflow-wrap:anywhere}
+.unikate-contact{background:var(--pale);border-radius:.65rem;padding:.65rem;overflow-wrap:anywhere}
+.unikate-contact-state{font-weight:750}
+.unikate-contact-form,#unikate-inquiry-form{min-width:0;border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}

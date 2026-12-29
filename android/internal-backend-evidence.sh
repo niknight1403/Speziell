@@ -21,6 +21,7 @@ for cycle in 1 2; do
   grep -Fq 'PASS actual loopback backend public and legal flags closed' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked' "$out/backend/cycle$cycle.txt"
   for sprint in 22 23 24 25 26 27 28 29 31 32 33 34 35 36 37 38 39 40 41; do grep -Fq "PASS S$sprint " "$out/backend/cycle$cycle.txt"; done
+  grep -Fq 'PASS M03 actual PostgreSQL exact keyset filters' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS M02 actual PostgreSQL owner media and internal revision-bound review' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS M01 actual PostgreSQL authenticated private Unikate drafts' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 actual pg_restore single transaction' "$out/backend/cycle$cycle.txt"

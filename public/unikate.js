@@ -132,7 +132,7 @@
     });
     return el('details',{className:'unikate-edit unikate-upload-details'},el('summary',{textContent:'Foto oder Video hinzufügen'}),form);
   }
-  function listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,review,mode='catalog'}){
+  function listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,review,openDetail,openSeller,setFavorite,mode='catalog'}){
     const category=categories.find(([v])=>v===row.category)?.[1]??'Unikat';
     const facts=[['Material',row.materials],['Maße',row.dimensions?[row.dimensions.widthMm,row.dimensions.heightMm,row.dimensions.depthMm].join(' × ')+' mm':'Nicht angegeben'],
       ['Stückzahl',row.quantityAvailable+' von '+row.quantityTotal+' verfügbar'],['Übergabe',[row.pickup?'Abholung':null,row.shipping?'Versand':null].filter(Boolean).join(' · ')]];
@@ -160,6 +160,11 @@
         card.append(button('Darstellungsrechte zurückziehen',()=>withdraw(row)));
       }
       card.append(button('Privaten Entwurf löschen',()=>remove(row)));
+    }else if(mode==='catalog'){
+      if(row.seller)card.append(el('p',{className:'field-hint',textContent:'Anbieter: '+row.seller.label+(row.seller.region?' · '+row.seller.region:'')+' (Eigenangabe)'}));
+      if(openSeller&&row.seller)card.append(button('Anbieterprofil',()=>openSeller(row.seller.id)));
+      if(openDetail)card.append(button('Unikat ansehen',()=>openDetail(row)));
+      if(setFavorite){const fav=button(row.saved?'Aus Merkliste entfernen':'Merken',()=>setFavorite(row,!row.saved));fav.dataset.unikateFavorite=row.id;fav.setAttribute('aria-pressed',String(!!row.saved));card.append(fav);}
     }else if(mode==='review'&&!row.rightsWithdrawnAt){
       if(row.state==='pending')card.append(button('Unikat intern freigeben',()=>review(row,true,'reviewed')));
       if(row.state==='pending'||row.state==='approved'){
@@ -174,7 +179,99 @@
       options.el('div',{className:'unikate-grid'},...listings.map(row=>listingCard(row,{...options,mode:'review'}))),
       listings.length?null:options.el('p',{textContent:'Keine Unikate zur Prüfung.'}));
   }
-  function page({drafts,limit,catalog},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back}){
+  function sellerEditor(profile,{el,runControl,a11y,saveSeller}){
+    const label=el('input',{name:'label',required:true,minLength:3,maxLength:60,value:profile?.label??'Anbieter im internen Test'});
+    const region=el('input',{name:'region',maxLength:80,value:profile?.region??'',placeholder:'z. B. Heinsberg'});
+    const confirm=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+    const send=el('button',{type:'submit',textContent:'Anbieternamen speichern'});
+    const form=el('form',{id:'unikate-seller-form'},el('p',{className:'field-hint',textContent:'Selbst gewählter Name und grobe Region. Keine E-Mail, Telefonnummer, Adresse oder behauptete Qualifikation. Sichtbar nur, wenn du intern freigegebene Unikate hast.'}),
+      el('label',{},'Anbietername',label),el('label',{},'Region (optional)',region),el('label',{className:'craft-rights'},confirm,'Ich möchte diese Angaben im internen Katalog zeigen.'),send);
+    a11y.bindForm(form,'Anbieterprofil');
+    form.addEventListener('submit',e=>{e.preventDefault();return runControl(send,async()=>{if(!confirm.checked)throw new Error('Bitte die interne Sichtbarkeit bestätigen.');await saveSeller({label:label.value,region:region.value,confirmed:true});});});
+    return el('details',{className:'unikate-edit'},el('summary',{textContent:'Mein Anbieterprofil'}),form);
+  }
+  function catalogPanel(catalog,filters,options){
+    const {el,button,runControl,a11y,load,openDetail,openSeller,setFavorite,search,showFavorites,loadMore}=options;
+    const favoriteMode=filters.favorite===true;
+    const profile=catalog.sellerProfile;
+    const panel=el('section',{id:'unikate-catalog'},el('h2',{textContent:favoriteMode?'Meine Unikate-Merkliste':profile?'Unikate von '+profile.label:'Intern freigegebene Unikate'}),
+      profile?el('p',{textContent:(profile.region?'Region: '+profile.region+' · ':'')+profile.count+' freigegebene Stücke · Eigenangabe'}):null,
+      el('p',{className:'field-hint',textContent:'Nur einzeln geprüfte Einträge. Noch keine Bestellungen oder Zahlungen möglich.'}),
+      button(favoriteMode?'Alle Unikate':'Meine Merkliste',()=>favoriteMode?search({}):showFavorites()),
+      profile?button('Alle Anbieter',()=>search({})):null);
+    if(!favoriteMode){
+      const q=el('input',{type:'search',name:'q',maxLength:100,placeholder:'z. B. Tisch Eiche',value:filters.q??''});
+      const category=el('select',{name:'category'},el('option',{value:'',textContent:'Alle Kategorien'}),...categories.map(([v,label])=>el('option',{value:v,textContent:label})));category.value=filters.category??'';
+      const min=el('input',{name:'min',type:'text',inputMode:'decimal',maxLength:8,value:filters.min==null?'':decimal(Number(filters.min))});
+      const max=el('input',{name:'max',type:'text',inputMode:'decimal',maxLength:8,value:filters.max==null?'':decimal(Number(filters.max))});
+      const available=el('input',{name:'available',type:'checkbox',checked:filters.available==='1',className:'craft-checkbox'});
+      const apply=el('button',{type:'submit',textContent:'Unikate filtern'});
+      const form=el('form',{id:'unikate-filter',className:'unikate-editor-grid'},el('label',{},'Was suchst du?',q),el('label',{},'Kategorie',category),el('label',{},'Preis ab (€)',min),el('label',{},'Preis bis (€)',max),el('label',{className:'craft-rights'},available,'Nur verfügbare Stücke'),apply,button('Filter zurücksetzen',()=>search(profile?{seller:profile.id}:{})));
+      form.dataset.appliedQuery=filters.q??'';a11y.bindForm(form,'Unikate suchen');
+      form.addEventListener('submit',e=>{e.preventDefault();return runControl(apply,async()=>{
+        const next={...(profile?{seller:profile.id}:{}),...(q.value.trim()?{q:q.value.trim()}:{}),...(category.value?{category:category.value}:{}),
+          ...(min.value.trim()?{min:String(parsePrice(min.value))}:{}),...(max.value.trim()?{max:String(parsePrice(max.value))}:{}),...(available.checked?{available:'1'}:{})};
+        if(next.min!==undefined&&next.max!==undefined&&Number(next.min)>Number(next.max))throw new Error('Der Mindestpreis darf den Höchstpreis nicht überschreiten.');
+        await search(next);
+      });});
+      panel.append(form);
+    }
+    const grid=el('div',{className:'unikate-grid',id:'unikate-catalog-grid'}),count=el('p',{className:'field-hint'});count.setAttribute('role','status');
+    let cursor=catalog.nextCursor??null;const seen=new Set();
+    function append(items){for(const row of items){if(seen.has(row.id))continue;seen.add(row.id);grid.append(listingCard(row,{el,button,load,openDetail,openSeller,setFavorite,mode:'catalog'}));}count.textContent=seen.size?seen.size+' Stücke angezeigt'+(cursor?' · weitere verfügbar':''):'Keine passenden intern freigegebenen Unikate.';}
+    append(catalog.listings??[]);
+    const more=button('Weitere Unikate laden',async()=>{if(!cursor)return;const next=await loadMore(cursor);if(!panel.isConnected||!next)return;cursor=next.nextCursor;append(next.listings);more.hidden=!cursor;});
+    more.hidden=!cursor;
+    panel.append(count,grid,more);return panel;
+  }
+  function inquiryPanel(inquiries,{el,button,runControl,a11y,grant,revoke,withdrawInquiry}){
+    const panel=el('section',{id:'unikate-inquiries'},el('h2',{textContent:'Meine unverbindlichen Unikate-Anfragen'}),
+      el('p',{className:'field-hint',textContent:'Nur die beteiligten Konten sehen eine Anfrage. Es erfolgt keine Bestellung, keine Zahlung und kein externer Nachrichtenversand.'}));
+    if(!inquiries.length)panel.append(el('p',{className:'empty-state',textContent:'Noch keine Unikate-Anfragen.'}));
+    for(const row of inquiries){
+      const card=el('article',{className:'unikate-inquiry'},el('span',{className:'craft-category',textContent:row.direction==='buyer'?'Ausgehende Anfrage':'Eingegangene Anfrage'}),
+        el('h3',{textContent:row.listingTitle??'Nicht mehr sichtbares Unikat'}),el('p',{textContent:row.message}),
+        el('p',{className:'field-hint',textContent:'Unverbindliche Preisidee: '+money(row.referencePriceCents)+' · Fassung '+row.listingRevision}),
+        el('p',{textContent:row.state==='withdrawn'?'Anfrage zurückgezogen':row.listingAvailable?'Anfrage offen':'Eintrag nicht mehr verfügbar'}),
+        el('p',{className:'unikate-contact-state',textContent:row.contactGranted?'Kontaktfreigabe erteilt.':'Keine Kontaktfreigabe.'}));
+      card.dataset.unikateInquiry=row.id;
+      if(row.contactGranted&&row.contact){
+        card.append(el('div',{className:'unikate-contact'},el('p',{textContent:[row.contact.name,row.contact.email,row.contact.phone].filter(Boolean).join(' · ')})));
+      }
+      if(row.direction==='buyer'&&row.state==='open'){
+        if(row.contactGranted)card.append(button('Kontaktfreigabe widerrufen',()=>revoke(row)));
+        else if(row.listingAvailable){
+          const name=el('input',{name:'name',maxLength:80}),email=el('input',{name:'email',type:'email',required:true,maxLength:254}),phone=el('input',{name:'phone',type:'tel',maxLength:40});
+          const confirm=el('input',{type:'checkbox',required:true,className:'craft-checkbox',name:'confirmed'});
+          const send=el('button',{type:'submit',textContent:'Kontakt nur diesem Anbieter freigeben'});
+          const f=el('form',{className:'unikate-contact-form'},el('p',{className:'field-hint',textContent:'Nur deine selbst eingegebenen Kontaktdaten werden dem Anbieter für diese Anfrage gezeigt. Kein externer Versand. Später widerrufbar.'}),
+            el('label',{},'Name (optional)',name),el('label',{},'Eigene E-Mail',email),el('label',{},'Telefon (optional)',phone),el('label',{className:'craft-rights'},confirm,'Ich erteile diesem Anbieter ausdrücklich Kontaktfreigabe.'),send);
+          a11y.bindForm(f,'Kontaktfreigabe');
+          f.addEventListener('submit',e=>{e.preventDefault();return runControl(send,async()=>{if(!confirm.checked)throw new Error('Bitte Kontaktfreigabe bestätigen.');await grant(row,{granted:true,name:name.value,email:email.value,phone:phone.value,confirmed:true});});});
+          card.append(el('details',{className:'unikate-edit'},el('summary',{textContent:'Freiwillig Kontakt freigeben'}),f));
+        }
+        card.append(button('Anfrage zurückziehen',()=>withdrawInquiry(row)));
+      }
+      panel.append(card);
+    }
+    return panel;
+  }
+  function detail(row,{el,button,runControl,a11y,load,openSeller,setFavorite,request,back}){
+    const panel=el('section',{id:'unikate-detail'},el('h2',{textContent:'Unikat im Detail'}),button('Zurück zum Unikate-Katalog',back),
+      listingCard(row,{el,button,load,openSeller,setFavorite,mode:'catalog'}));
+    if(!row.mine&&row.quantityAvailable>0){
+      const message=el('textarea',{name:'message',required:true,minLength:10,maxLength:600,rows:4,placeholder:'Was möchtest du über das Stück wissen? Keine Kontaktdaten.'});
+      const confirm=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'});
+      const send=el('button',{type:'submit',textContent:'Unverbindlich anfragen'});
+      const f=el('form',{id:'unikate-inquiry-form'},el('h3',{textContent:'Frage zu diesem Unikat'}),el('label',{},'Deine Nachricht an den Anbieter',message),
+        el('label',{className:'craft-rights'},confirm,'Ich stelle nur eine unverbindliche interne Anfrage. Kein Kauf, keine Zahlung und keine automatische Kontaktfreigabe.'),send);
+      const clientRequestId=crypto.randomUUID();a11y.bindForm(f,'Unverbindliche Anfrage');
+      f.addEventListener('submit',e=>{e.preventDefault();return runControl(send,async()=>{if(!confirm.checked)throw new Error('Bitte unverbindliche Anfrage bestätigen.');await request({listingId:row.id,revision:row.revision,clientRequestId,message:message.value,confirmed:true});});});
+      panel.append(f);
+    }
+    return [panel];
+  }
+  function page({drafts,limit,catalog,profile,inquiries=[],filters={}},{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,back,...extra}){
     const hero=el('section',{className:'unikate-hero'},
       el('p',{className:'eyebrow',textContent:'Handgemacht · einzigartig'}),
       el('h1',{textContent:'Unikate'}),
@@ -183,18 +280,15 @@
       el('p',{className:'unikate-scope',textContent:'Interner Testbereich. Noch keine veröffentlichten Verkaufsangebote oder Bestellungen; es wird nichts bezahlt.'}),
       button('Zurück zur Startseite',back));
     const panel=el('section',{className:'unikate-own'},el('h2',{textContent:'Meine privaten Unikate-Entwürfe'}),
-      el('p',{className:'field-hint',textContent:drafts.length+' von '+limit+' eigenen Entwürfen und Einreichungen. Entwürfe bleiben privat; nur geprüfte Stücke erscheinen im internen Katalog. Keine Adressen, Telefonnummern oder Kundendaten eintragen.'}));
+      el('p',{className:'field-hint',textContent:drafts.length+' von '+limit+' eigenen Entwürfen und Einreichungen. Entwürfe bleiben privat; nur geprüfte Stücke erscheinen im internen Katalog.'}));
+    panel.append(sellerEditor(profile,{el,runControl,a11y,saveSeller:extra.saveSeller}));
     panel.append(el('details',{className:'unikate-edit',id:'unikate-new',open:drafts.length===0},
       el('summary',{textContent:'Neues selbstgemachtes Stück anlegen'}),editor(null,{el,runControl,save,a11y})));
     if(!drafts.length)panel.append(el('div',{className:'empty-state',textContent:'Du hast noch keine Entwürfe. Lege dein erstes eigenes Stück an.'}));
     const grid=el('div',{className:'unikate-grid',id:'unikate-drafts'},...drafts.map(row=>listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,load,mode:'own'})));
     panel.append(grid);
-    const listings=catalog?.listings??[];
-    const preview=el('section',{id:'unikate-catalog'},el('h2',{textContent:'Intern freigegebene Unikate'}),el('p',{className:'field-hint',textContent:'Nur einzeln geprüfte Einträge. Noch keine Bestellungen oder Zahlungen möglich.'}),
-      el('div',{className:'unikate-grid'},...listings.map(row=>listingCard(row,{el,button,load,mode:'catalog'}))),
-      listings.length?null:el('p',{className:'empty-state',textContent:'Noch keine intern freigegebenen Unikate.'}),
-      catalog?.more?el('p',{className:'field-hint',textContent:'Weitere freigegebene Stücke sind vorhanden. Diese Vorschau zeigt höchstens 24.'}):null);
-    return [hero,panel,preview];
+    const preview=catalogPanel(catalog??{listings:[]},filters,{el,button,runControl,a11y,load,...extra});
+    return [hero,preview,panel,inquiryPanel(inquiries,{el,button,runControl,a11y,...extra})];
   }
-  window.SpeziellUnikate=Object.freeze({categories,page,reviewSection,parsePrice});
+  window.SpeziellUnikate=Object.freeze({categories,page,detail,reviewSection,parsePrice});
 })();

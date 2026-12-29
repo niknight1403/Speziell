@@ -17,6 +17,10 @@ const REFERENCES = {
   sentMessages: 'SELECT 1 FROM inquiry_messages WHERE sender_user_id=$1',
   ownedMedia: 'SELECT 1 FROM media_files WHERE owner_user_id=$1',
   craftFavorites: 'SELECT 1 FROM craft_favorites WHERE user_id=$1',
+  unikateSellerProfiles:'SELECT 1 FROM unikate_seller_profiles WHERE owner_user_id=$1',
+  unikateFavorites:'SELECT 1 FROM unikate_favorites WHERE user_id=$1',
+  unikateBuyerInquiries:'SELECT 1 FROM unikate_inquiries WHERE buyer_user_id=$1',
+  unikateSellerInquiries:'SELECT 1 FROM unikate_inquiries WHERE seller_user_id=$1',
   unikateDrafts: 'SELECT 1 FROM unikate_listings WHERE owner_user_id=$1',
   unikateCreateReceipts: 'SELECT 1 FROM unikate_create_receipts WHERE owner_user_id=$1',
   pilotAudit: 'SELECT 1 FROM pilot_audit WHERE actor_id=$1',
@@ -24,7 +28,7 @@ const REFERENCES = {
   pilotAttestations: 'SELECT 1 FROM speziell_pilot WHERE legal_verified_by=$1',
 } as const;
 type Reference = keyof typeof REFERENCES;
-const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_create_receipts.owner_user_id',
+const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_create_receipts.owner_user_id','unikate_seller_profiles.owner_user_id','unikate_favorites.user_id','unikate_inquiries.buyer_user_id','unikate_inquiries.seller_user_id',
   'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by']);
 async function unknownUserReferences(db:Reader) {
   const {rows}=await db.query<{table: string; column: string; local: boolean; single: boolean}>(
@@ -67,6 +71,10 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
+  ownUnikateSellerProfile:'SELECT id,display_label,region,updated_at FROM unikate_seller_profiles WHERE owner_user_id=$1',
+  ownUnikateFavorites:'SELECT listing_id,saved_at FROM unikate_favorites WHERE user_id=$1',
+  ownUnikateInquiries:'SELECT id,original_listing_id,listing_revision,reference_price_cents,message,state,created_at,withdrawn_at,contact_name,contact_email,contact_phone,contact_granted_at,contact_revoked_at FROM unikate_inquiries WHERE buyer_user_id=$1',
+  involvedUnikateInquiryMetadata:'SELECT id,original_listing_id,listing_revision,reference_price_cents,state,created_at,withdrawn_at,contact_granted_at,contact_revoked_at FROM unikate_inquiries WHERE seller_user_id=$1',
   ownUnikateDrafts:'SELECT id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,submitted_at,reviewed_at,review_reason,rights_withdrawn_at,created_at,updated_at FROM unikate_listings WHERE owner_user_id=$1',
   ownUnikateMedia:'SELECT id,listing_id,mime,octet_length(data) AS bytes,created_at FROM unikate_media WHERE owner_user_id=$1',
   ownUnikateCreateReceipts:'SELECT request_id,listing_id,created_at FROM unikate_create_receipts WHERE owner_user_id=$1',
@@ -120,6 +128,9 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_messages WHERE created_at<$1) AS \"oldMessages\", "+
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
+    "(SELECT count(*)::int FROM unikate_seller_profiles WHERE updated_at<$1) AS \"oldUnikateSellerProfiles\", "+
+    "(SELECT count(*)::int FROM unikate_favorites WHERE saved_at<$1) AS \"oldUnikateFavorites\", "+
+    "(SELECT count(*)::int FROM unikate_inquiries WHERE created_at<$1) AS \"oldUnikateInquiries\", "+
     "(SELECT count(*)::int FROM unikate_listings WHERE updated_at<$1) AS \"oldUnikateDrafts\", "+
     "(SELECT count(*)::int FROM unikate_media WHERE created_at<$1) AS \"oldUnikateMedia\", "+
     "(SELECT count(*)::int FROM unikate_create_receipts WHERE created_at<$1) AS \"oldUnikateCreateReceipts\", "+

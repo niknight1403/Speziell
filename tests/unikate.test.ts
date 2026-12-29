@@ -57,3 +57,20 @@ describe('M02 internal media and approval',()=>{
     expect(db.query).not.toHaveBeenCalled();await app.close();
   });
 });
+
+describe('M03 private discovery and inquiry scope',()=>{
+  it('rejects invalid filters, stale/mismatched cursors and contact input without explicit confirmation',async()=>{
+    const db={query:vi.fn(async(_sql:string,_p?:unknown[])=>({rows:[],rowCount:0}))};
+    let role:'CUSTOMER'|'ADMIN'|null=null;
+    const app=Fastify();await app.register(unikateRoutes,{db,getAuthUser:async()=>role?{userId:owner,role}:null});
+    expect((await app.inject('/unikate/favorites')).statusCode).toBe(401);
+    expect((await app.inject('/unikate/inquiries')).statusCode).toBe(401);
+    role='CUSTOMER';
+    for(const query of ['?limit=25','?min=20&max=10','?cursor=not-valid','?q=a+b+c+d+e+f+g','?owner_user_id='+owner])expect((await app.inject('/unikate/catalog'+query)).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/unikate/inquiries',payload:{listingId:reqId,revision:1,clientRequestId:reqId,message:'Testanfrage mit mindestens zehn Zeichen.',confirmed:false}})).statusCode).toBe(400);
+    expect((await app.inject({method:'PUT',url:'/unikate/inquiries/'+reqId+'/contact',payload:{granted:true,name:'',email:'test@example.invalid',phone:'',confirmed:false}})).statusCode).toBe(400);
+    role='ADMIN';expect((await app.inject('/unikate/inquiries')).statusCode).toBe(403);
+    expect((await app.inject('/unikate/catalog')).statusCode).toBe(403);
+    expect(db.query).not.toHaveBeenCalled();await app.close();
+  });
+});
