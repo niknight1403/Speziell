@@ -48,3 +48,14 @@ section ul,section ol{padding-inline-start:1.25rem}
 .center-capability[data-control-state=blocked] .center-state{color:var(--danger)}
 .center-guard{padding:.75rem;border-radius:.7rem;background:#fff2d6;color:#644613;min-width:0}
 .center-guard .hint{color:inherit}
+
+/* I02: durable, private local tasks in the existing system center. */
+#control-work-create{min-width:0;border:1px solid var(--line);border-radius:.8rem;padding:.8rem;margin:.75rem 0}
+#control-work-create select,#control-work-create textarea{width:100%;min-width:0;max-width:100%}
+.center-work-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.65rem;min-width:0}
+.center-work-card{background:var(--pale);border:1px solid var(--line);border-radius:.8rem;padding:.8rem;min-width:0;overflow-wrap:anywhere}
+.center-work-state{font-weight:750;color:var(--green)}
+.center-work-card[data-control-work-state=blocked] .center-work-state,.center-work-card[data-control-work-state=stopped] .center-work-state{color:var(--muted)}
+.center-work-result,.center-work-history{padding:.5rem 0;min-width:0;border-top:1px solid var(--line)}
+.center-work-result summary,.center-work-history summary{min-height:44px;cursor:pointer;font-weight:650;align-content:center}
+.center-work-result pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;max-width:100%;margin:.5rem 0;font:inherit}

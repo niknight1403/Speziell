@@ -3,6 +3,7 @@ const ERRORS = {
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
   COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  CONTROL_WORK_UNAVAILABLE:'Aufgaben derzeit nicht verfügbar.', CONTROL_WORK_LIMIT:'Das interne Aufgabenlimit ist erreicht.', CONTROL_WORK_STATE:'Diese Aktion passt nicht zum aktuellen Aufgabenstatus.', CONTROL_REVISION_CONFLICT:'Die Aufgabe hat eine neuere Fassung. Bitte neu laden.', CONTROL_SOURCE_STALE:'Die Quelle ist nicht mehr in dieser Fassung freigegeben.', CONTROL_REQUEST_CONFLICT:'Dieser Auftrag wurde bereits mit anderen Angaben erstellt.', CONTROL_BRIEF_PRIVATE:'Bitte keine Kontakt-, Zugangsdaten oder privaten Links im Arbeitsauftrag angeben.',
   CONTROL_CENTER_UNAVAILABLE:'Systemdaten derzeit nicht verfügbar. Es werden keine Kennzahlen geschätzt.',
   UNIKATE_SAFETY_REQUIRED:'Für diese Fassung fehlt die Sicherheitserklärung.', UNIKATE_REPORT_RESOLVED:'Die Meldung wurde bereits geprüft.',
   UNIKATE_REVISION_CONFLICT:'Das Unikat wurde geändert. Bitte Studio neu laden.', UNIKATE_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen.', UNIKATE_NOT_READY:'Das Unikat ist nicht prüfbereit.',
@@ -535,6 +536,7 @@ function controlCenter(data){
   root.append(el('div',{className:'center-intro'},el('p',{className:'center-eyebrow',textContent:'STUDIO · INTERNE STEUERUNG'}),el('h3',{textContent:'Deine Projekte an einem Ort'}),hint('Echte interne Datenstände aus Speziell. Keine Umsatzzusage und keine automatische externe Aktion.'),el('p',{className:'center-time',textContent:'Stand: '+new Date(data.observedAt).toLocaleString('de-DE')})),button('Systemdaten aktualisieren',showAdmin,true));
   const cell=(key,label)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(data.metrics[key])}),el('span',{textContent:label}));node.dataset.controlMetric=key;return node;};
   const jump=(target)=>{const h=document.getElementById(target)?.querySelector('h2');if(h){h.scrollIntoView({block:'start'});a11y.focus(h,true);}};
+  root.append(button('Interne Aufgaben öffnen',()=>jump('control-work-section'),true));
   const group=(title,items,...actions)=>el('div',{className:'center-group'},el('h3',{textContent:title}),el('div',{className:'center-metric-grid'},...items.map(([key,label])=>cell(key,label))),...actions);
   root.append(
     group('Meisterstücke & Galerien',[['craftPending','Meisterstücke in Prüfung'],['craftApproved','Meisterstücke freigegeben'],['collectionsPending','Galerien in Prüfung'],['collectionsApproved','Galerien freigegeben']],button('Meisterstücke prüfen',()=>jump('center-craft-review'),true),button('Galerien prüfen',()=>jump('center-collections-review'),true)),
@@ -546,12 +548,44 @@ function controlCenter(data){
   const grid=el('div',{className:'center-capability-grid'});
   for(const entry of data.capabilities){const state=centerStatus[entry.status]??'Nicht geprüft',node=el('article',{className:'center-capability'},el('h4',{textContent:entry.label}),el('p',{className:'center-state',textContent:state}),hint(entry.purpose),hint(centerReasons[entry.reason]??'Keine bestätigte Verbindung.'));node.dataset.controlCapability=entry.id;node.dataset.controlState=entry.status;grid.append(node);}
   capabilities.append(grid);root.append(capabilities);
-  root.append(el('div',{className:'center-guard'},el('h3',{textContent:'Freigaben & Kosten'}),hint('Registrierung: '+(data.legal.publicSignupAllowed?'Freigegeben':'Geschlossen')+' · Impressum: '+(data.legal.imprintConfigured?'Hinterlegt':'Nicht freigegeben')+' · Datenschutz: '+(data.legal.privacyConfigured?'Hinterlegt':'Nicht freigegeben')),hint('Zentrale: ausschließlich lesend. Externe Aktionen aus. Kostenverbindliche Freigabe und Live-Kapazität nicht verifiziert. Private KI-Anfragen nur lokal; kein kostenpflichtiger Fallback.')));
+  root.append(el('div',{className:'center-guard'},el('h3',{textContent:'Freigaben & Kosten'}),hint('Registrierung: '+(data.legal.publicSignupAllowed?'Freigegeben':'Geschlossen')+' · Impressum: '+(data.legal.imprintConfigured?'Hinterlegt':'Nicht freigegeben')+' · Datenschutz: '+(data.legal.privacyConfigured?'Hinterlegt':'Nicht freigegeben')),hint('Kennzahlen: ausschließlich lesend. Aufgaben nur intern. Externe Aktionen aus. Kostenverbindliche Freigabe und Live-Kapazität nicht verifiziert. Private KI-Anfragen nur lokal; kein kostenpflichtiger Fallback.')));
   return root;
+}
+const workLabels={content:'Content-Entwurf',engineering:'Entwicklungs-Checkliste',build:'Build-Checkliste',routing:'KI-/Werkzeug-Checkliste',revenue:'Umsatzplanungs-Checkliste'};
+const workStates={queued:'Wartet',draft_ready:'Lokale Vorlage bereit',reviewed:'Intern geprüft',paused:'Pausiert',stopped:'Gestoppt',blocked:'Quelle nicht mehr freigegeben'};
+const workEvents={created:'Angelegt',prepared:'Lokal vorbereitet',reviewed:'Intern bestätigt',paused:'Pausiert',resumed:'Fortgesetzt',stopped:'Gestoppt',source_invalidated:'Quelle geändert oder widerrufen'};
+function controlWorkPanel(data,sources){
+  const panel=el('section',{id:'control-work-section'},el('h2',{textContent:'Interne Aufgabensteuerung'}),hint('Deine eigenen Aufgaben bleiben privat. Lokale Vorlagen und Checklisten führen keine KI, Builds, Zahlungen, Werbung oder externen Nachrichten aus. Eine interne Prüfung veröffentlicht nichts.'));
+  if(!data||!sources){panel.append(hint('Aufgaben oder Quellen derzeit nicht verfügbar.'),button('Neu laden',showAdmin));return panel;}
+  const options=el('select',{name:'capability',required:true},...Object.entries(workLabels).map(([value,label])=>el('option',{value,textContent:label})));
+  const source=el('select',{name:'source'},el('option',{value:'',textContent:'Ohne Quelle (eigener Arbeitsauftrag)'}),...sources.map((r,i)=>el('option',{value:String(i),textContent:(r.kind==='craft'?'Meisterstück: ':'Unikat: ')+r.title+' · Fassung '+r.revision})));
+  const brief=el('textarea',{name:'brief',rows:3,maxLength:500,required:true,minLength:10,placeholder:'Beschreibe die interne Aufgabe ohne persönliche Daten, Geheimnisse oder Links.'});
+  const confirmed=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'}),submit=el('button',{type:'submit',textContent:'Private Aufgabe anlegen'});
+  const form=el('form',{id:'control-work-create'},el('label',{},'Aufgabentyp',options),el('label',{},'Freigegebene interne Quelle (nur Content)',source),el('label',{},'Arbeitsauftrag',brief),el('label',{className:'craft-rights'},confirmed,'Nur interne Vorbereitung. Keine Kunden-, Kontakt- oder Zugangsdaten angeben.'),submit);
+  const update=()=>{source.disabled=options.value!=='content';if(source.disabled)source.value='';brief.required=source.value==='';brief.minLength=brief.required?10:0;};options.addEventListener('change',update);source.addEventListener('change',update);update();
+  const requestId=crypto.randomUUID();a11y.bindForm(form,'Private Aufgabe anlegen');
+  form.addEventListener('submit',e=>{e.preventDefault();void run(submit,async()=>{if(!confirmed.checked)throw new Error('Bitte interne Vorbereitung bestätigen.');const chosen=source.value===''?null:sources[Number(source.value)];if(source.value!==''&&!chosen)throw new Error('Bitte Quelle erneut wählen.');const ref=chosen?{kind:chosen.kind,id:chosen.id,revision:chosen.revision,reviewRevision:chosen.reviewRevision}:null;await api('POST','/studio/control-work',{requestId,capability:options.value,brief:brief.value,source:ref,confirmed:true});await showAdmin();return 'Private Aufgabe gespeichert.';});});
+  panel.append(hint(data.items.length+' von '+data.limit+' eigenen Aufgaben.'),form);
+  if(!data.items.length)panel.append(hint('Noch keine eigenen Aufgaben.'));
+  const grid=el('div',{className:'center-work-grid'});
+  for(const item of data.items){const chosen=item.source&&sources.find(x=>x.kind===item.source.kind&&x.id===item.source.id&&x.revision===item.source.revision&&x.reviewRevision===item.source.reviewRevision);
+    const card=el('article',{className:'center-work-card'},el('h3',{textContent:workLabels[item.capability]}),el('p',{className:'center-work-state',textContent:workStates[item.state]}),hint('Fassung '+item.revision+' · '+new Date(item.updatedAt).toLocaleString('de-DE')),
+      item.source?hint('Quelle: '+(chosen?.title??'Keine aktuelle freigegebene Fassung')+' · '+item.source.revision):null,item.brief?el('p',{textContent:item.brief}):null,
+      item.result?el('details',{className:'center-work-result',open:true},el('summary',{textContent:item.result.kind==='local_template'?'Lokale Vorlage (keine KI-Ausführung)':'Lokale Checkliste (nicht ausgeführt)'}),el('pre',{textContent:item.result.text})):null);
+    card.dataset.controlWork=item.id;card.dataset.controlWorkState=item.state;
+    const action=async(kind)=>{if((kind==='review'||kind==='stop')&&!confirm(kind==='review'?'Vorlage nur intern als geprüft bestätigen? Es wird nichts veröffentlicht.':'Diese Aufgabe stoppen und Entwurf entfernen?'))return '';await api('POST','/studio/control-work/'+item.id+'/action',{revision:item.revision,action:kind});await showAdmin();return 'Aufgabenstatus gespeichert.';};
+    if(item.state==='queued')card.append(button('Lokal vorbereiten',()=>action('prepare')),button('Pausieren',()=>action('pause'),true));
+    if(item.state==='draft_ready')card.append(button('Intern als geprüft bestätigen',()=>action('review')),button('Pausieren',()=>action('pause'),true));
+    if(item.state==='paused')card.append(button('Fortsetzen',()=>action('resume')));
+    if(!['blocked','stopped'].includes(item.state))card.append(button('Aufgabe stoppen',()=>action('stop'),true));
+    const history=el('details',{className:'center-work-history'},el('summary',{textContent:'Tatsächlicher Verlauf'}),...item.events.map(event=>hint('Fassung '+event.revision+' · '+(workEvents[event.event]??'Änderung')+' · '+(event.actorRole==='ADMIN'?'Admin':'System')+' · '+new Date(event.createdAt).toLocaleString('de-DE'))));card.append(history);grid.append(card);
+  }
+  panel.append(grid);return panel;
 }
 async function showAdmin() {
   const epoch=sessionEpoch;const data = await api('GET', '/studio/admin');
-  const [craft,collections,unikate,reportData,center]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports'),api('GET','/studio/control-center').catch(error=>{assertSession(epoch);return null;})]);assertSession(epoch);
+  const optional=path=>api('GET',path).catch(()=>{assertSession(epoch);return null;});
+  const [craft,collections,unikate,reportData,center,work,sources]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports'),optional('/studio/control-center'),optional('/studio/control-work'),optional('/studio/control-work/sources')]);assertSession(epoch);
   craft.id='center-craft-review';collections.id='center-collections-review';
   const unikateReview=window.SpeziellUnikate.reviewSection(unikate,{el,button,load:(row,signal)=>craftMedia(row,signal,'unikate'),review:async(row,approved,reason)=>{
     if(!confirm(approved?'Dieses Stück ausschließlich intern freigeben?':'Dieses Unikat ausblenden?'))return '';
@@ -559,7 +593,7 @@ async function showAdmin() {
   }});
   const reports=window.SpeziellUnikate.reportSection(reportData.reports,{el,button,resolve:async(row,action)=>{if(!confirm(action==='hide'?'Exakt diese gemeldete Fassung ausblenden?':'Meldung als geprüft abschließen?'))return '';window.SpeziellCraft.closePreviews();await api('POST','/unikate/reports/'+row.id+'/resolve',{action});await showAdmin();return 'Meldungsprüfung gespeichert.';}});
   show(
-    controlCenter(center),craft,collections,unikateReview,reports,
+    controlCenter(center),controlWorkPanel(work,sources?.sources),craft,collections,unikateReview,reports,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),
