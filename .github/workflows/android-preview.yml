@@ -47,6 +47,8 @@ jobs:
           printf '%s\n' "$sdk/cmdline-tools/latest/bin" "$sdk/emulator" "$sdk/platform-tools" >> "$GITHUB_PATH"
       - name: Build and verify signed beta APK
         run: bash android/build-preview.sh android-out
+      - name: Build previously delivered Beta 3 identity for co-install proof
+        run: bash android/build-prior-preview.sh android-out
       - name: Prepare emulator runtime and KVM
         run: |
           sudo apt-get update -qq
@@ -84,10 +86,14 @@ jobs:
             sleep 3
           done
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
-          apk="$PWD/android-out/Speziell-0.1.0-beta.3-intern.apk"
+          apk="$PWD/android-out/Speziell-0.1.0-beta.4-intern.apk"
+          bash android/prior-preview-coexist.sh before android-out "$RUNNER_TEMP/speziell-prior-beta3/Speziell-0.1.0-beta.3-intern.apk"
           bash android/emulator-smoke.sh android-out/cycle1 "$apk"
+          bash android/prior-preview-coexist.sh verify android-out cycle1
           (cd android-out && sha256sum -c SHA256SUMS)
           bash android/emulator-smoke.sh android-out/cycle2 "$apk"
+          bash android/prior-preview-coexist.sh verify android-out cycle2
+          rm -rf "$RUNNER_TEMP/speziell-prior-beta3"
           (cd android-out && sha256sum -c SHA256SUMS)
           echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
       - name: Real isolated Android media picker and playback (fresh guest)
@@ -141,17 +147,17 @@ jobs:
           (cd android-out && sha256sum -c SHA256SUMS)
           # Public repository: only authenticated-encrypted byte archives are
           # transferable. The corresponding private key is not available in CI.
-          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz" .
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta3-Internal.cms" "$cert"
-          rm -f "$RUNNER_TEMP/speziell-beta3-evidence.tar.gz"
-          (cd "$RUNNER_TEMP" && sha256sum Speziell-Beta3-Internal.cms > Speziell-Beta3-Internal.cms.sha256)
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta4-Internal.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz"
+          (cd "$RUNNER_TEMP" && sha256sum Speziell-Beta4-Internal.cms > Speziell-Beta4-Internal.cms.sha256)
       - name: Upload encrypted internal evidence only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Speziell-Beta3-Internal-Encrypted
+          name: Speziell-Beta4-Internal-Encrypted
           path: |
-            ${{ runner.temp }}/Speziell-Beta3-Internal.cms
-            ${{ runner.temp }}/Speziell-Beta3-Internal.cms.sha256
+            ${{ runner.temp }}/Speziell-Beta4-Internal.cms
+            ${{ runner.temp }}/Speziell-Beta4-Internal.cms.sha256
           if-no-files-found: error
           retention-days: 7
       - name: Encrypt failure diagnostics (no raw public artifact)
@@ -162,15 +168,15 @@ jobs:
           cert=android/internal-delivery-beta3.pem
           fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
           test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:F7:09:C2:FB:BA:6C:D8:F2:8A:E6'
-          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta3-failure.tar.gz" .
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta3-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta3-Failure.cms" "$cert"
-          rm -f "$RUNNER_TEMP/speziell-beta3-failure.tar.gz"
+          tar -C android-out -czf "$RUNNER_TEMP/speziell-beta4-failure.tar.gz" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta4-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta4-Failure.cms" "$cert"
+          rm -f "$RUNNER_TEMP/speziell-beta4-failure.tar.gz"
       - name: Upload encrypted failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Speziell-Beta3-Internal-Failure-Encrypted
-          path: ${{ runner.temp }}/Speziell-Beta3-Failure.cms
+          name: Speziell-Beta4-Internal-Failure-Encrypted
+          path: ${{ runner.temp }}/Speziell-Beta4-Failure.cms
           if-no-files-found: warn
           retention-days: 3
   # Intentionally no publish/draft-release job and no tag creation.

@@ -3,7 +3,7 @@ set -euo pipefail
 OUT="$1"
 APK="$2"
 mkdir -p "$OUT"
-PACKAGE=de.niknight1403.speziell.preview.beta3
+PACKAGE=de.niknight1403.speziell.preview.beta4
 ACTIVITY="$PACKAGE/de.niknight1403.speziell.MainActivity"
 # Real Android guest; no production login, signup, contact, or data mutation.
 for attempt in $(seq 1 90); do
@@ -51,8 +51,8 @@ adb shell wm density 320
 adb install -r "$APK" | tee "$OUT/install.txt"
 grep -q Success "$OUT/install.txt"
 adb shell dumpsys package "$PACKAGE" > "$OUT/installed-package.txt"
-grep -Eq 'versionCode=3([[:space:]]|$)' "$OUT/installed-package.txt"
-grep -Fq 'versionName=0.1.0-beta.3' "$OUT/installed-package.txt"
+grep -Eq 'versionCode=4([[:space:]]|$)' "$OUT/installed-package.txt"
+grep -Fq 'versionName=0.1.0-beta.4' "$OUT/installed-package.txt"
 # Clean this test-only package per cycle; never touch any actual device or old Beta1 package.
 adb shell am force-stop "$PACKAGE"
 adb shell pm clear "$PACKAGE" | grep -q Success
@@ -138,7 +138,7 @@ PY
   fi
   wait_ui 'Neu registrieren' app-live down
 fi
-grep -Fq 'Interner Test · 0.1.0-beta.3' "$OUT/app-live.xml"
+grep -Fq 'Interner Test · 0.1.0-beta.4' "$OUT/app-live.xml"
 grep -Fq 'Anfragen' "$OUT/app-live.xml"
 wait_ui 'Konto anlegen' signup-ui down
 python3 - "$OUT/signup-ui.xml" <<'PY'

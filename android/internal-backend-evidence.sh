@@ -20,7 +20,7 @@ for cycle in 1 2; do
   grep '^PASS ' "$log" > "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS actual loopback backend public and legal flags closed' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked' "$out/backend/cycle$cycle.txt"
-  for sprint in 22 23 24 25 26 27 28 29 31 32 33 34 35 36 37 38 39 40; do grep -Fq "PASS S$sprint " "$out/backend/cycle$cycle.txt"; done
+  for sprint in 22 23 24 25 26 27 28 29 31 32 33 34 35 36 37 38 39 40 41; do grep -Fq "PASS S$sprint " "$out/backend/cycle$cycle.txt"; done
   grep -Fq 'PASS S29 actual pg_restore single transaction' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 actual restored server and Chromium' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 original quiesced source canonical fingerprint unchanged' "$out/backend/cycle$cycle.txt"

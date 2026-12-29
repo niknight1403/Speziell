@@ -12,8 +12,8 @@ cp -R android/src "$WORK/src"; cp android/AndroidManifest.xml "$WORK/AndroidMani
 python3 - "$WORK" <<'PY'
 import pathlib,sys
 root=pathlib.Path(sys.argv[1]); java=root/'src/de/niknight1403/speziell'
-p=root/'AndroidManifest.xml'; s=p.read_text(); assert 'de.niknight1403.speziell.preview.beta3' in s and 'android:usesCleartextTraffic="false"' in s
-p.write_text(s.replace('de.niknight1403.speziell.preview.beta3','de.niknight1403.speziell.fixture.s33').replace('android:usesCleartextTraffic="false"','android:usesCleartextTraffic="true"').replace('Speziell Intern Beta 3','Speziell CI Media Fixture'))
+p=root/'AndroidManifest.xml'; s=p.read_text(); assert 'de.niknight1403.speziell.preview.beta4' in s and 'android:usesCleartextTraffic="false"' in s
+p.write_text(s.replace('de.niknight1403.speziell.preview.beta4','de.niknight1403.speziell.fixture.s33').replace('android:usesCleartextTraffic="false"','android:usesCleartextTraffic="true"').replace('Speziell Intern Beta 4','Speziell CI Media Fixture'))
 p=java/'OriginPolicy.java'; s=p.read_text(); assert 'speziell-production.up.railway.app' in s
 s=s.replace('speziell-production.up.railway.app','127.0.0.1').replace('"https://" + HOST','"http://" + HOST + ":18765"').replace('"https".equalsIgnoreCase(uri.getScheme())','"http".equalsIgnoreCase(uri.getScheme())').replace('(uri.getPort() == -1 || uri.getPort() == 443)','uri.getPort() == 18765'); assert 'railway.app' not in s; p.write_text(s)
 p=java/'MainActivity.java'; s=p.read_text(); assert 'setWebContentsDebuggingEnabled(false)' in s; p.write_text(s.replace('setWebContentsDebuggingEnabled(false)','setWebContentsDebuggingEnabled(true)'))
