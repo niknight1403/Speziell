@@ -6,7 +6,7 @@ export async function testControlBusiness({db,base,accounts,profile,fakeAccount}
  const admin=accounts.find(a=>a.role==='ADMIN'),specialist=accounts.find(a=>a.role==='SPECIALIST'),customer=await fakeAccount('CUSTOMER'),other=await fakeAccount('ADMIN');
  const root='/studio/control-business';
  const request=(method,path,token,body)=>fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
- const call=async(method,path,token,body,status=200)=>{const r=await request(method,path,token,body);check(r.status===status,'I04_'+method+'_'+status+'_GOT_'+r.status);if(path.startsWith(root))check(r.headers.get('cache-control')==='private, no-store','I04_CACHE');return r.json();};
+ const call=async(method,path,token,body,status=200)=>{const r=await request(method,path,token,body);check(r.status===status,'I04_'+method+'_'+path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi,':id').replace(/\?.*$/,'')+'_'+status+'_GOT_'+r.status);if(path.startsWith(root))check(r.headers.get('cache-control')==='private, no-store','I04_CACHE');return r.json();};
  const login=async a=>(await call('POST','/auth/login',null,{email:a.email,password:a.password})).token;
  const [at,st,ct,xt]=await Promise.all([admin,specialist,customer,other].map(login));
  const get=token=>call('GET',root,token),create=(source,requestId=randomUUID(),status=201)=>call('POST',root+'/followups',at,{requestId,inquiryId:source.id,sourceVersion:source.sourceVersion,confirmed:true},status),action=(item,act,token=at,status=200)=>call('POST',root+'/followups/'+item.id+'/action',token,{revision:item.revision,action:act,confirmed:true},status);
@@ -20,7 +20,7 @@ export async function testControlBusiness({db,base,accounts,profile,fakeAccount}
  await call('POST',root+'/scenario',at,{...example,newClients:14},400);
  const niche=(await db.query("SELECT id FROM niches WHERE slug='mikrozement'")).rows[0].id;
  const id=(await call('POST','/inquiries',ct,{nicheId:niche},201)).inquiryId,path='/inquiries/'+id;
- const details={tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische I04 interne Prüfung ohne tatsächlichen Auftrag.',contactName:'I04 Nicht-Übertragen',contactEmail:'i04-private@example.invalid',contactPhone:'00000000'};
+ const details={tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische I04 interne Prüfung einer besonderen Bodenoberfläche; diese Anfrage dient ausschließlich der Testabnahme ohne tatsächlichen Auftrag.',contactName:'I04 Nicht-Übertragen',contactEmail:'i04-private@example.invalid',contactPhone:'00000000'};
  await call('POST',path+'/details',ct,details);
  const source=async()=> (await get(at)).sources.find(s=>s.id===id);
  const submitted=await source();check(submitted?.status==='SUBMITTED'&&submitted.quoteCount===0&&!submitted.qualified,'I04_LIVE_SOURCE');
