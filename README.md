@@ -33,10 +33,18 @@ einrichten (Pfad und Umgebungsdatei anpassen):
 
 ## Noch nicht enthalten bzw. konfiguriert
 
-Es gibt keinen Checkout-Endpunkt zum Kauf von Credits/Abos, keine E-Mail-Bestätigung und keinen
-Passwort-Reset. Diese Flows benötigen konfigurierte Zahlungs- bzw. E-Mail-Anbieter sowie Produkt-,
-Sicherheits- und Verifizierungsregeln. Die Stripe-Webhook-Verarbeitung und Credit-LEDGER-Funktionen
-sind nicht gleichbedeutend mit einem Checkout.
+Es gibt keinen Live-Checkout, kein Abo-Checkout, keine E-Mail-Bestätigung und keinen Passwort-Reset.
+
+### Isolierter Stripe-Test im Betriebsstudio
+
+1. Migration 20270110_checkout.sql mit dem bestehenden Migrationslauf anwenden.
+2. Nur in einer isolierten Testumgebung (NODE_ENV darf nicht production sein) eine eigene Stripe-Sandbox für Speziell nutzen. PUBLIC_URL auf die HTTPS-Basisadresse ohne Pfad setzen. Für lokale Tests ist auch http://localhost:3000 erlaubt.
+3. In der Sandbox die Ereignisse checkout.session.completed und checkout.session.async_payment_succeeded an /webhooks/stripe-test zustellen lassen. STRIPE_TEST_SECRET_KEY und STRIPE_TEST_WEBHOOK_SECRET ausschließlich als Server-Secrets konfigurieren. Der bisherige Live-Webhook bleibt getrennt.
+4. SPEZIELL_TEST_CHECKOUT=true setzen und den Server starten. Im Browser als Betrieb mit Profil im Studio unter Guthaben die Buchungen anzeigen. Nur Stripe-Testdaten verwenden.
+5. Die Testpakete stammen aus CREDIT_PACKS. Eine bestätigte Zahlung markiert ausschließlich test_checkouts.paid_at. Der Saldo im credit_ledger bleibt unverändert. Ohne gültige Bestätigung bleibt der Vorgang unbestätigt. Eine Rückkehr vom Checkout gilt nicht als Nachweis.
+6. Zum Abschalten die Testoption auf false setzen. Testdaten nur in der isolierten Testdatenbank halten.
+
+Der Admin-Monatsbericht zeigt berechnete Gebühren abgeschlossener Aufträge. Er ist kein Zahlungsabgleich. Für echte Verkäufe fehlen unter anderem freigegebene Preise, Auszahlungen und die Abwicklung von Rückerstattungen.
 
 Admin-Konto: normal registrieren, dann in der Datenbank `UPDATE users SET role = 'ADMIN' WHERE email = '...';` ausführen.
 

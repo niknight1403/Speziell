@@ -1,3 +1,4 @@
+import { checkoutRoutes } from "./routes/checkout.js";
 import { wishesRoutes } from "./routes/wishes.js";
 import { piecesRoutes } from "./routes/pieces.js";
 import Fastify from 'fastify';
@@ -40,6 +41,8 @@ await app.register(marketplaceRoutes, { db, getAuthUser });
 await app.register(piecesRoutes, { db, getAuthUser });
 await app.register(wishesRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
+await app.register(checkoutRoutes,{db,getAuthUser,publicUrl,enabled:process.env.SPEZIELL_TEST_CHECKOUT==="true"&&process.env.NODE_ENV!=="production",
+  testKey:process.env.STRIPE_TEST_SECRET_KEY,testSecret:process.env.STRIPE_TEST_WEBHOOK_SECRET});
 await app.register(pilotRoutes, { db, getAuthUser });
 await app.register(speziellRoutes, {
   db, getAuthUser, publicUrl,

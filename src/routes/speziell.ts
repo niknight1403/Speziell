@@ -102,7 +102,10 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
       if (!verifySignature(raw, String(req.headers['stripe-signature'] ?? ''), opts.webhookSecret)) {
         return reply.code(400).send({ error: 'BAD_SIGNATURE' });
       }
-      return reply.code(200).send({ result: await applyBillingEvent(opts.db, JSON.parse(raw)) });
+      let event;
+      try{event=JSON.parse(raw);}catch{return reply.code(400).send({error:'BAD_REQUEST'});}
+      if(!event||typeof event!=='object')return reply.code(400).send({error:'BAD_REQUEST'});
+      return reply.code(200).send({ result: await applyBillingEvent(opts.db, event) });
     }));
   });
 };

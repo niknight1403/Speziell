@@ -74,6 +74,7 @@ const SECTIONS: Record<string,string> = {
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
   ownShowcaseProjects:'SELECT p.id,p.inquiry_id,p.tag,p.region,p.title,p.room_type,p.budget_min_eur,p.budget_max_eur,p.duration_days,p.before_key,p.after_key,p.consent_at,p.created_at FROM showcase_projects p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   customerProjectConsent:'SELECT p.id,p.inquiry_id,p.title,p.consent_at,p.created_at FROM showcase_projects p JOIN inquiries i ON i.id=p.inquiry_id WHERE i.customer_id=$1',
+  testCheckouts:'SELECT t.id,t.credits,t.cents,t.created_at,t.paid_at FROM test_checkouts t JOIN specialist_profiles s ON s.id=t.specialist_id WHERE s.user_id=$1',
   ownCredits:'SELECT l.id::text,l.delta,l.reason,l.ref_key,l.created_at FROM credit_ledger l JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1',
   ownLeadUnlocks:'SELECT l.inquiry_id,l.credits,l.unlocked_at,l.refunded_at FROM lead_unlocks l JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1',
   ownPaymentEventMetadata:"SELECT e.event_id,e.type,e.received_at FROM billing_events e JOIN credit_ledger l ON l.ref_key='purchase:'||e.event_id AND l.reason='PURCHASE' JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1",
