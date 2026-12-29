@@ -38,3 +38,22 @@ describe('private Unikate owner drafts',()=>{
     expect(db.query).not.toHaveBeenCalled();
   });
 });
+
+describe('M02 internal media and approval',()=>{
+  it('rejects invalid media/submit/review and unauthorized catalogue bytes before reading the DB',async()=>{
+    const db={query:vi.fn(async(_sql:string,_p?:unknown[])=>({rows:[],rowCount:0}))};
+    let role:'CUSTOMER'|'ADMIN'|null=null;
+    const app=Fastify();await app.register(unikateRoutes,{db,getAuthUser:async()=>role?{userId:owner,role}:null});
+    const p='/unikate/listings/'+reqId;
+    expect((await app.inject('/unikate/catalog')).statusCode).toBe(401);
+    expect((await app.inject({method:'HEAD',url:'/unikate/media/'+reqId+'?revision=1'})).statusCode).toBe(401);
+    role='CUSTOMER';
+    expect((await app.inject('/unikate/review')).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:p+'/review',payload:{revision:1,approved:true,reason:'reviewed'}})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url:p+'/media',payload:{revision:1,rights:true,mime:'application/pdf',base64:'YQ=='}})).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:p+'/submit',payload:{revision:1,rights:false}})).statusCode).toBe(400);
+    role='ADMIN';
+    expect((await app.inject({method:'POST',url:p+'/review',payload:{revision:1,approved:true,reason:'privacy'}})).statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();await app.close();
+  });
+});

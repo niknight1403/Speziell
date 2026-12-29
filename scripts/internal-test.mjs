@@ -25,6 +25,7 @@ import {testCraftModeration} from './internal-craft-moderation.mjs';
 import {testCraftQuality} from './internal-craft-quality.mjs';
 import {testCraftIntegrated} from './internal-craft-integrated.mjs';
 import {testUnikateDrafts} from './internal-unikate-drafts.mjs';
+import {testUnikateMedia} from './internal-unikate-media.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
@@ -253,6 +254,8 @@ try{
   await runIsolatedStage(stageBase=>testCraftIntegrated({db,base:stageBase,accounts,profile,fakeAccount}));
   stage='M01-unikate-drafts';
   await runIsolatedStage(stageBase=>testUnikateDrafts({db,base:stageBase,accounts,fakeAccount}));
+  stage='M02-unikate-media';
+  await runIsolatedStage(stageBase=>testUnikateMedia({db,base:stageBase,accounts,fakeAccount}));
   if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
     stage='S33-android-media-fixture';
     await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));

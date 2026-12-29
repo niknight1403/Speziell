@@ -6,7 +6,7 @@ import {withFreshAndroidGuest} from './internal-android-guest.mjs';
 // throwaway package pinned to the adb-reversed localhost fixture origin.
 import {execFileSync} from 'node:child_process';
 import {mkdtemp,stat,rm,readFile} from 'node:fs/promises';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes,createHash,randomUUID} from 'node:crypto';
 import {cleanCraftMedia} from '../dist/craft/media.js';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -29,7 +29,7 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
   const folder=await mkdtemp(join(tmpdir(),'speziell-s33-android-'));
   const key=randomBytes(6).toString('hex'),good=`S33-${key}-portrait.mp4`,large=`S33-${key}-large.mp4`;
   const paths=[good,large].map(n=>`/sdcard/Download/${n}`);
-  let ws,port,pid,launcherRecoveries=0,reverse=false,installed=false,cardId=null,adminToken=null,specialistToken=null,networkPosts=0,postStatus=null;const postIds=new Set();
+  let ws,port,pid,launcherRecoveries=0,reverse=false,installed=false,cardId=null,adminToken=null,specialistToken=null,networkPosts=0,postStatus=null,unikateId=null,unikatePosts=0,unikatePostStatus=null;const postIds=new Set(),unikatePostIds=new Set();
   const specialist=accounts.find(a=>a.role==='SPECIALIST'),customer=accounts.find(a=>a.role==='CUSTOMER'),admin=accounts.find(a=>a.role==='ADMIN');
   const title='S33 Android Portrait '+key;
   async function call(path,method='GET',token,body){
@@ -97,10 +97,12 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     const state=focus();check(state.picker&&state.anr==='none','S33_ANDROID_PICKER_FOCUS_LOST');
     const xml=ui();check(pickerTree(xml),'S33_ANDROID_PICKER_TREE_UNVERIFIED');return xml;
   }
-  async function selectFile(name){
+  async function selectFile(name,selector='#craft-submit input[type=file]'){
+    check(selector==='#craft-submit input[type=file]'||/^form\[data-unikate-upload="[0-9a-f-]{36}"\] input\[type=file\]$/.test(selector),'M02_ANDROID_SELECTOR_GUARD');
+    const target=JSON.stringify(selector);
     const geometry=async()=>{
-      await evaluate("document.querySelector('#craft-submit input[type=file]').scrollIntoView({block:'center'})");await sleep(250);
-      return evaluate("(()=>{const i=document.querySelector('#craft-submit input[type=file]'),r=i.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,w:innerWidth,h:innerHeight,visible:document.visibilityState==='visible'&&!i.disabled&&r.width>0&&r.height>0&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&(hit===i||i.contains(hit))}})()");
+      await evaluate("document.querySelector("+target+").scrollIntoView({block:'center'})");await sleep(250);
+      return evaluate("(()=>{const i=document.querySelector("+target+"),r=i.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,w:innerWidth,h:innerHeight,visible:document.visibilityState==='visible'&&!i.disabled&&r.width>0&&r.height>0&&x>0&&x<innerWidth&&y>0&&y<innerHeight&&(hit===i||i.contains(hit))}})()");
     };
     await foreground();
     const position=await geometry();check(position?.visible&&focus().fixture,'S33_ANDROID_FILE_INPUT_NOT_IN_VIEW');
@@ -136,7 +138,7 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
       point=await waitFor(()=>location(name),'S33_ANDROID_FIXTURE_FILE_NOT_VISIBLE',18000);
     }
     check(focus().picker,'S33_ANDROID_PICKER_FOCUS_LOST');tap(point);
-    await waitFor(()=>evaluate("document.querySelector('#craft-submit input[type=file]')?.files[0]?.name==="+JSON.stringify(name)),'S33_ANDROID_REAL_PICKER_RESULT_MISSING',25000);
+    await waitFor(()=>evaluate("document.querySelector("+target+")?.files[0]?.name==="+JSON.stringify(name)),'S33_ANDROID_REAL_PICKER_RESULT_MISSING',25000);
     await foreground();
   }
   try{
@@ -160,7 +162,7 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     const endpoint=new URL(target.webSocketDebuggerUrl);check(endpoint.protocol==='ws:'&&/^\/devtools\/page\/[A-Za-z0-9._-]+$/.test(endpoint.pathname),'S33_ANDROID_DEBUG_TARGET');
     ws=new WebSocket('ws://127.0.0.1:'+port+endpoint.pathname);
     await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('S33_ANDROID_SOCKET_TIMEOUT')),10000);ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('S33_ANDROID_SOCKET_ERROR'));},{once:true});});
-    ws.addEventListener('message',ev=>{const m=JSON.parse(ev.data);if(m.method==='Network.requestWillBeSent'&&m.params.request.url===origin+'/craft/cards'&&m.params.request.method==='POST'){networkPosts++;postIds.add(m.params.requestId);}if(m.method==='Network.responseReceived'&&postIds.has(m.params.requestId))postStatus=m.params.response.status;const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.error?p.reject(new Error('S33_ANDROID_CDP_ERROR')):p.resolve(m.result);}});
+    ws.addEventListener('message',ev=>{const m=JSON.parse(ev.data);if(m.method==='Network.requestWillBeSent'&&m.params.request.url===origin+'/craft/cards'&&m.params.request.method==='POST'){networkPosts++;postIds.add(m.params.requestId);}if(m.method==='Network.requestWillBeSent'&&unikateId&&m.params.request.url===origin+'/unikate/listings/'+unikateId+'/media'&&m.params.request.method==='POST'){unikatePosts++;unikatePostIds.add(m.params.requestId);}if(m.method==='Network.responseReceived'&&postIds.has(m.params.requestId))postStatus=m.params.response.status;if(m.method==='Network.responseReceived'&&unikatePostIds.has(m.params.requestId))unikatePostStatus=m.params.response.status;const p=pending.get(m.id);if(p){clearTimeout(p.timer);pending.delete(m.id);m.error?p.reject(new Error('S33_ANDROID_CDP_ERROR')):p.resolve(m.result);}});
     await cdp('Network.enable');await cdp('Page.navigate',{url:origin+'/studio'});
     await login(specialist);await waitFor(()=>evaluate("!!document.querySelector('#craft-submit')"),'S33_ANDROID_STUDIO_MISSING',25000);
     await evaluate("(()=>{const f=document.querySelector('#craft-submit');f.querySelector('select').value='bewegliche-boeden';f.querySelector('input:not([type=file]):not([type=checkbox])').value="+JSON.stringify(title)+";f.querySelector('textarea').value='Rein synthetische Android-Prüfaufnahme ohne Kunden oder Aufträge.';f.querySelector('input[type=checkbox]').checked=true;return true})()");
@@ -203,10 +205,56 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'S33_ANDROID_CUSTOMER_LOGOUT');
     await call('/craft/cards/'+cardId+'/review','POST',adminToken,{approved:false,revision:row.revision});await call('/craft/cards/'+cardId,'DELETE',specialistToken);cardId=null;
     console.log('PASS S33 real Android system picker, large portrait rejection without upload, real valid portrait upload and admin approval, muted customer playback with changed decoded pixels.');
+    // M02 uses the same real dedicated guest and genuine document picker, but
+    // exercises the distinct Unikate owner upload, review and catalogue.
+    const unikateTitle='M02 Android Unikat '+key;
+    const created=await call('/unikate/listings','POST',specialistToken,{clientRequestId:randomUUID(),category:'leuchten',title:unikateTitle,description:'Rein synthetische Android-Prüfaufnahme ohne Kunden oder Verkauf.',materials:'Glas',dimensions:null,priceCents:12990,pieceKind:'unique',quantityTotal:1,quantityAvailable:1,pickup:true,shipping:false,rights:true});
+    unikateId=created.draft.id;
+    await login(specialist);
+    await waitFor(()=>evaluate("!!document.querySelector('#inquiry-list')&&!document.getElementById('section-nav').hidden&&!document.querySelector('[data-nav=unikate]').hidden"),'M02_ANDROID_NAV');
+    await evaluate("document.querySelector('[data-nav=unikate]').click()",true);
+    const item='[data-unikate-id="'+unikateId+'"][data-unikate-mode="own"]';
+    const fileSelector='form[data-unikate-upload="'+unikateId+'"] input[type=file]';
+    await waitFor(()=>evaluate("!!document.querySelector("+JSON.stringify(item+' .unikate-upload-details')+")"),'M02_ANDROID_OWNER_CARD');
+    await evaluate("document.querySelector("+JSON.stringify(item+' .unikate-upload-details')+").open=true");
+    await selectFile(large,fileSelector);
+    const status='unikate-media-status-'+unikateId;
+    await waitFor(()=>evaluate("document.getElementById("+JSON.stringify(status)+").dataset.phase==='error'"),'M02_ANDROID_OVERSIZE');
+    check(unikatePosts===0,'M02_ANDROID_OVERSIZE_NETWORK');
+    await selectFile(good,fileSelector);
+    await waitFor(()=>evaluate("document.getElementById("+JSON.stringify(status)+").dataset.phase==='ready'&&document.querySelector("+JSON.stringify(item+' .craft-draft-preview video')+")?.videoHeight>0"),'M02_ANDROID_PREVIEW',25000);
+    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+unikateId+'"]')+");f.elements.mediaRights.checked=true;f.querySelector('button').click();return true})()",true);
+    await waitFor(()=>evaluate("document.querySelectorAll("+JSON.stringify(item+' [data-unikate-media]')+").length===1"),'M02_ANDROID_UPLOAD',35000);
+    check(unikatePosts===1&&unikatePostStatus===201,'M02_ANDROID_REAL_UPLOAD_STATUS');
+    let urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
+    check(urow.media.length===1&&urow.media[0].mime==='video/mp4'&&urow.state==='draft','M02_ANDROID_DB_MEDIA');
+    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify(item+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.querySelector('button').click();return true})()",true);
+    await waitFor(()=>evaluate("document.querySelector("+JSON.stringify(item)+")?.innerText.includes('Interne Prüfung ausstehend')"),'M02_ANDROID_SUBMIT');
+    urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
+    await call('/unikate/listings/'+unikateId+'/review','POST',adminToken,{revision:urow.revision,approved:true,reason:'reviewed'});
+    await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'M02_ANDROID_OWNER_LOGOUT');
+    await login(customer);await waitFor(()=>evaluate("!!document.querySelector('#inquiry-list')&&!document.getElementById('section-nav').hidden&&!document.querySelector('[data-nav=unikate]').hidden"),'M02_ANDROID_VIEWER_NAV');
+    await evaluate("document.querySelector('[data-nav=unikate]').click()",true);
+    const catalog='#unikate-catalog [data-unikate-id="'+unikateId+'"]';
+    await waitFor(()=>evaluate("!!document.querySelector("+JSON.stringify(catalog+' [data-unikate-media] button')+")"),'M02_ANDROID_CATALOG');
+    await evaluate("document.querySelector("+JSON.stringify(catalog+' [data-unikate-media] button')+").click()",true);
+    const uvideo="document.querySelector("+JSON.stringify(catalog+' video')+")";
+    await waitFor(()=>evaluate(uvideo+"?.videoWidth>0"),'M02_ANDROID_CATALOG_DECODE',25000);
+    check(await evaluate(uvideo+'.muted'),'M02_ANDROID_MUTED');
+    const usample='(()=>{const v='+uvideo+";const c=document.createElement('canvas');c.width=32;c.height=32;const x=c.getContext('2d');x.drawImage(v,0,0,32,32);return Array.from(x.getImageData(0,0,32,32).data)})()";
+    await evaluate(uvideo+'.play()',true);const ufirst=await evaluate(usample);
+    await waitFor(()=>evaluate(uvideo+'.currentTime>0.6'),'M02_ANDROID_CATALOG_PLAYBACK');const usecond=await evaluate(usample);await evaluate(uvideo+'.pause()');
+    check(ufirst.some((v,i)=>Math.abs(v-usecond[i])>20),'M02_ANDROID_PIXELS_NOT_MOVING');
+    await evaluate("document.getElementById('logout').click()",true);await waitFor(()=>evaluate("document.getElementById('msg').dataset.logoutStatus==='confirmed'"),'M02_ANDROID_VIEWER_LOGOUT');
+    urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
+    await call('/unikate/listings/'+unikateId+'?revision='+urow.revision,'DELETE',specialistToken);unikateId=null;
+    console.log('PASS M02 real Android Unikate system picker, oversized rejection without upload, valid owner upload HTTP 201, owner submission, admin approval, customer muted playback with changing pixels.');
+
   } finally {
     try{ws?.close();}catch{};for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('S33_ANDROID_CLOSED'));}
     // DB and devices are checked synthetic fixtures; cleanup affects only known owned objects.
     if(cardId&&specialistToken)await call('/craft/cards/'+cardId,'DELETE',specialistToken).catch(()=>{});
+    if(unikateId&&specialistToken){try{const row=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;await call('/unikate/listings/'+unikateId+'?revision='+row.revision,'DELETE',specialistToken);}catch{}}
     if(port)adb('forward','--remove','tcp:'+port);if(reverse)adb('reverse','--remove','tcp:18765');
     if(installed){check(adb('uninstall',pkg).includes('Success'),'S33_ANDROID_FIXTURE_UNINSTALL');}
     adb('shell','rm','-f',...paths,'/sdcard/speziell-s33-ui.xml');await rm(folder,{recursive:true,force:true});

@@ -44,9 +44,10 @@
   // An exact content revision is checked twice: once for the actual bytes
   // and again without media bytes before decode/display. This closes the
   // in-flight withdrawal window up to the last authorization check.
-  async function loadRemote(row,signal,requestToken,assertCurrent,onUnauthorized){
+  async function loadRemote(row,signal,requestToken,assertCurrent,onUnauthorized,kind='craft'){
     if(!requestToken)throw new Error('Bitte neu anmelden.');
-    const path='/craft/cards/'+encodeURIComponent(row.id)+'/media?revision='+encodeURIComponent(row.revision);
+    if(kind!=='craft'&&kind!=='unikate')throw new Error('Unbekannter Medienbereich.');
+    const path=(kind==='unikate'?'/unikate/media/'+encodeURIComponent(row.id):'/craft/cards/'+encodeURIComponent(row.id)+'/media')+'?revision='+encodeURIComponent(row.revision);
     const request=async method=>{
       let response;
       try{response=await fetch(path,{method,headers:{authorization:'Bearer '+requestToken},cache:'no-store',signal});}
@@ -80,10 +81,10 @@
   // Local draft preview: only an explicit submit can upload a file. Reject
   // oversize/overlength clips before any network call. Old selections cannot
   // overwrite a newer draft, and every preview URL is revoked when removed.
-  function draftMedia(input,el){
+  function draftMedia(input,el,statusId='craft-media-status'){
     const host=el('div',{className:'craft-preview craft-draft-preview'});
     const status=el('p',{className:'craft-draft-status',textContent:'Noch keine Datei gewählt.'});
-    status.id='craft-media-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    status.id=statusId;status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     input.setAttribute('aria-describedby',status.id);
     const cancel=el('button',{type:'button',className:'quiet',textContent:'Dateiauswahl entfernen',hidden:true});
     const panel=el('div',{className:'craft-draft'},status,host,cancel);
@@ -129,8 +130,7 @@
     ].map(([value,label])=>el('option',{value,textContent:label})));
     return {select,node:el('label',{},'Grund für Ausblendung',select)};
   }
-  function card(row,{el,button,load,review,remove,edit,withdraw,history,openProfile,favorite,startInquiry,showStatus=false}){
-    const reason=review?reasonControl(el):null;
+  function mediaPreview(row,{el,button,load}){
     const host=el('div',{className:'craft-preview'});
     const previewStatus=el('p',{className:'craft-preview-state',id:'craft-preview-state-'+(++previewSequence)});previewStatus.setAttribute('role','status');previewStatus.setAttribute('aria-live','polite');previewStatus.setAttribute('aria-atomic','true');
     const close=button('Vorschau schließen',async()=>{closeRemote(host);if(open.isConnected)open.focus();return '';});close.hidden=true;
@@ -174,6 +174,11 @@
       }
     });
     open.setAttribute('aria-describedby',previewStatus.id);close.setAttribute('aria-describedby',previewStatus.id);
+    return [host,previewStatus,open,close];
+  }
+  function card(row,{el,button,load,review,remove,edit,withdraw,history,openProfile,favorite,startInquiry,showStatus=false}){
+    const reason=review?reasonControl(el):null;
+    const previews=mediaPreview(row,{el,button,load});
     const label=categories.find(c=>c[0]===row.category)?.[1]??'Eigene Innovation';
     const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
     const facts=[['Materialien',row.materials],['Spezialtechnik',row.technique],['Einsatzmöglichkeiten',row.applications]].filter(([,v])=>typeof v==='string'&&v.trim());
@@ -181,7 +186,7 @@
     return el('article',{className:'craft-card'},el('span',{className:'craft-category',textContent:label}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),
       el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision+(row.rights_withdrawn_at?' · Rechte zurückgezogen':'')}):null,
-      host,previewStatus,open,close,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Intern freigeben',()=>review(row.id,true,row.revision,row.moderation_revision,'reviewed')):null,
+      ...previews,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Intern freigeben',()=>review(row.id,true,row.revision,row.moderation_revision,'reviewed')):null,
       review&&row.status!=='hidden'?reason.node:null,review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision,row.moderation_revision,reason.select.value)):null,
       withdraw&&!row.rights_withdrawn_at?button('Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.moderation_revision)):null,history?history('card',row.id):null,
       remove?button('Beitrag löschen',()=>remove(row.id)):null,edit?edit(row):null);
@@ -202,5 +207,5 @@
       withdraw&&!row.rights_withdrawn_at?button('Galerie-Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.revision)):null,history?history('collection',row.id):null,
       remove?button('Nur Galerie löschen',()=>remove(row.id)):null);
   }
-  window.SpeziellCraft=Object.freeze({categories,card,collection,clear,closePreviews,loadRemote,draftMedia});
+  window.SpeziellCraft=Object.freeze({categories,card,collection,clear,closePreviews,loadRemote,draftMedia,mediaPreview});
 })();

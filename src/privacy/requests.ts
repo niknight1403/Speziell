@@ -67,7 +67,8 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
-  ownUnikateDrafts:'SELECT id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,created_at,updated_at FROM unikate_listings WHERE owner_user_id=$1',
+  ownUnikateDrafts:'SELECT id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,submitted_at,reviewed_at,review_reason,rights_withdrawn_at,created_at,updated_at FROM unikate_listings WHERE owner_user_id=$1',
+  ownUnikateMedia:'SELECT id,listing_id,mime,octet_length(data) AS bytes,created_at FROM unikate_media WHERE owner_user_id=$1',
   ownUnikateCreateReceipts:'SELECT request_id,listing_id,created_at FROM unikate_create_receipts WHERE owner_user_id=$1',
   ownCraftModeration:'SELECT e.entity_type,e.entity_id,e.revision,e.event,e.actor_role,e.reason,e.status,e.created_at FROM craft_moderation_events e JOIN specialist_profiles sp ON sp.id=e.specialist_id WHERE sp.user_id=$1',
   ownCraftFavorites:'SELECT card_id,saved_at FROM craft_favorites WHERE user_id=$1',
@@ -120,6 +121,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
     "(SELECT count(*)::int FROM unikate_listings WHERE updated_at<$1) AS \"oldUnikateDrafts\", "+
+    "(SELECT count(*)::int FROM unikate_media WHERE created_at<$1) AS \"oldUnikateMedia\", "+
     "(SELECT count(*)::int FROM unikate_create_receipts WHERE created_at<$1) AS \"oldUnikateCreateReceipts\", "+
     "(SELECT count(*)::int FROM craft_cards WHERE submitted_at<$1) AS \"oldCraftCards\", "+
     "(SELECT count(*)::int FROM craft_collections WHERE submitted_at<$1) AS \"oldCraftCollections\", "+

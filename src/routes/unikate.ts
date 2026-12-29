@@ -5,11 +5,13 @@ import type {Actor} from '../marketplace/marketplaceService.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {UnikateDraftService,createDraftSchema,editDraftSchema,revisionSchema} from '../unikate/drafts.js';
+import {UnikateMediaReviewService,uploadSchema,submitSchema,reviewSchema} from '../unikate/mediaReview.js';
+import {MAX_INPUT} from '../craft/media.js';
 const ById=z.object({id:z.string().uuid()}).strict();
 const empty=z.object({}).strict();
 const RevisionQuery=z.object({revision:z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(revisionSchema)}).strict();
 export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
-  const service=new UnikateDraftService(opts.db),read=createRateLimiter(120,60000),write=createRateLimiter(30,60000);
+  const service=new UnikateDraftService(opts.db),media=new UnikateMediaReviewService(opts.db),read=createRateLimiter(120,60000),write=createRateLimiter(30,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actors=new WeakMap<FastifyRequest,Actor>();
   app.addHook('onRequest',async(req,reply)=>{
@@ -25,6 +27,15 @@ export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts
     if(code&&code>=400&&code<500)return reply.code(code).send({error:'BAD_REQUEST'});
     req.log.error('Unikate draft error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
   });
+  app.get('/unikate/catalog',async req=>{parse(empty,req.query);return media.catalog(current(req));});
+  app.get('/unikate/review',async req=>{parse(empty,req.query);return media.reviewList(current(req));});
+  app.post('/unikate/listings/:id/media',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await media.upload(current(req),parse(ById,req.params).id,parse(uploadSchema,req.body))));
+  app.delete('/unikate/listings/:id/media/:mediaId',async req=>{const p=parse(ById.extend({mediaId:z.string().uuid()}),req.params);return media.removeMedia(current(req),p.id,p.mediaId,parse(RevisionQuery,req.query).revision);});
+  app.post('/unikate/listings/:id/submit',async req=>media.submit(current(req),parse(ById,req.params).id,parse(submitSchema,req.body).revision));
+  app.post('/unikate/listings/:id/withdraw',async req=>media.withdraw(current(req),parse(ById,req.params).id,parse(z.object({revision:revisionSchema}).strict(),req.body).revision));
+  app.post('/unikate/listings/:id/review',async req=>media.review(current(req),parse(ById,req.params).id,parse(reviewSchema,req.body)));
+  app.get('/unikate/media/:id',{exposeHeadRoute:false},async(req,reply)=>{const file=await media.media(current(req),parse(ById,req.params).id,parse(RevisionQuery,req.query).revision);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
+  app.head('/unikate/media/:id',async(req,reply)=>{await media.mediaAccess(current(req),parse(ById,req.params).id,parse(RevisionQuery,req.query).revision);return reply.code(204).send();});
   app.get('/unikate/listings',async req=>{parse(empty,req.query);return service.list(current(req));});
   app.get('/unikate/listings/:id',async req=>{parse(empty,req.query);return service.get(current(req),parse(ById,req.params).id);});
   app.post('/unikate/listings',{bodyLimit:8192},async(req,reply)=>{const result=await service.create(current(req),parse(createDraftSchema,req.body));return reply.code(result.replayed?200:201).send(result);});

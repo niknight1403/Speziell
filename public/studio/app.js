@@ -3,6 +3,7 @@ const ERRORS = {
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
   COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  UNIKATE_REVISION_CONFLICT:'Das Unikat wurde geändert. Bitte Studio neu laden.', UNIKATE_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen.', UNIKATE_NOT_READY:'Das Unikat ist nicht prüfbereit.',
   CRAFT_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen. Eine neue Rechtebestätigung ist erforderlich.',
   CRAFT_REVISION_CONFLICT:'Dieser Beitrag wurde geändert. Lade die aktuelle Fassung neu, bevor du prüfst oder speicherst.',
   CRAFT_INVALID_MEDIA:'Bitte ein echtes Foto oder kurzes MP4 (max. 4 MB, 12 Sekunden) wählen.', CRAFT_LIMIT:'Das kostenlose Galerie-Limit ist erreicht. Lösche einen eigenen Beitrag.', CRAFT_DUPLICATE:'Dieses Medium ist bereits eingereicht.', CRAFT_VIDEO_UNAVAILABLE:'Videoprüfung ist auf diesem Server noch nicht verfügbar.',
@@ -171,11 +172,11 @@ function showLogin(moveFocus=false) {
   if(moveFocus)a11y.focusHeading(main);
 }
 
-async function craftMedia(row,signal){
+async function craftMedia(row,signal,kind='craft'){
   const epoch=sessionEpoch,requestToken=token;
   return window.SpeziellCraft.loadRemote(row,signal,requestToken,()=>assertSession(epoch),()=>{
     if(epoch===sessionEpoch&&token===requestToken){clearLocalSession();say('Sitzung beendet. Bitte neu anmelden.',true);}
-  });
+  },kind);
 }
 function mediaBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Datei ist nicht lesbar.'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(blob);});}
 async function craftOwnCollections(cards,reload){
@@ -526,9 +527,13 @@ async function showPilot() {
 
 async function showAdmin() {
   const data = await api('GET', '/studio/admin');
-  const [craft,collections]=await Promise.all([craftAdminSection(),craftReviewCollections()]);
+  const [craft,collections,unikate]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review')]);
+  const unikateReview=window.SpeziellUnikate.reviewSection(unikate,{el,button,load:(row,signal)=>craftMedia(row,signal,'unikate'),review:async(row,approved,reason)=>{
+    if(!confirm(approved?'Dieses Stück ausschließlich intern freigeben?':'Dieses Unikat ausblenden?'))return '';
+    window.SpeziellCraft.closePreviews();await api('POST','/unikate/listings/'+row.id+'/review',{revision:row.revision,approved,reason});await showAdmin();return 'Unikat-Prüfung gespeichert.';
+  }});
   show(
-    craft,collections,
+    craft,collections,unikateReview,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),

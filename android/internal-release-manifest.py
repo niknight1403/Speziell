@@ -50,6 +50,7 @@ for number in (1, 2):
     assert "PASS S29 original quiesced source canonical fingerprint unchanged" in report_text
     assert "PASS S41 actual integrated customer-specialist-admin" in report_text
     assert "PASS M01 actual PostgreSQL authenticated private Unikate drafts" in report_text
+    assert "PASS M02 actual PostgreSQL owner media and internal revision-bound review" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})
@@ -70,6 +71,8 @@ fixture = out / "media-fixture.txt"
 guest = out / "media-guest.txt"
 assert guest.read_text().startswith("PASS S40 dedicated fresh Android guest booted after browser-heavy E2Es; actual DocumentsUI intent resolves.")
 assert fixture.read_text().startswith("PASS S33 real Android system picker,")
+unikate_fixture=out / "unikate-media-fixture.txt"
+assert unikate_fixture.read_text().startswith("PASS M02 real Android Unikate system picker,")
 manifest = {
     "schema": 1, "source_revision": expected, "source_tree": tree,
     "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test", "candidate_only": True,
@@ -81,7 +84,7 @@ manifest = {
     "backend_acceptance": backend, "android_emulator_acceptance": android,
     "prior_preview_coexistence": {"source_proof": prior.name, "source_sha256": digest(prior), "baseline_sha256": digest(prior_baseline), "checks": prior_checks, "actual_user_device_or_signer_verified": False},
     "candidate_backend_scope": "actual isolated loopback E2E; signed guest uses unchanged read-only live service",
-    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False},
+    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False, "unikate_media_proof": unikate_fixture.name, "unikate_media_sha256": digest(unikate_fixture)},
     "public_signup": False, "imprint_configured": False, "privacy_configured": False,
     "production_data_mutated": False, "physical_device_tested": False
 }
