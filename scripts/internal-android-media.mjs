@@ -223,8 +223,10 @@ async function runAndroidMediaFixture({db,base,accounts},expectedSerial){
     check(unikatePosts===0,'M02_ANDROID_OVERSIZE_NETWORK');
     await selectFile(good,fileSelector);
     await waitFor(()=>evaluate("document.getElementById("+JSON.stringify(status)+").dataset.phase==='ready'&&document.querySelector("+JSON.stringify(item+' .craft-draft-preview video')+")?.videoHeight>0"),'M02_ANDROID_PREVIEW',25000);
-    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+unikateId+'"]')+");f.elements.mediaRights.checked=true;f.querySelector('button').click();return true})()",true);
-    await waitFor(()=>evaluate("document.querySelectorAll("+JSON.stringify(item+' [data-unikate-media]')+").length===1"),'M02_ANDROID_UPLOAD',35000);
+    await evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+unikateId+'"]')+");f.elements.mediaRights.checked=true;f.querySelector('button[type=submit]').click();return true})()",true);
+    try{await waitFor(()=>evaluate("document.querySelectorAll("+JSON.stringify(item+' [data-unikate-media]')+").length===1"),'M02_ANDROID_UPLOAD',35000);}
+    catch(error){const flags=await evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+unikateId+'"]')+"),s=document.getElementById("+JSON.stringify(status)+");return {phase:s?.dataset.phase??null,fileSelected:!!f?.elements.media?.files?.length,rights:!!f?.elements.mediaRights?.checked,invalid:!!f?.querySelector(':invalid')}})()").catch(()=>null);console.log('M02 safe native upload diagnostic '+JSON.stringify({unikatePosts,unikatePostStatus,flags}));throw error;}
+
     check(unikatePosts===1&&unikatePostStatus===201,'M02_ANDROID_REAL_UPLOAD_STATUS');
     let urow=(await call('/unikate/listings/'+unikateId,'GET',specialistToken)).draft;
     check(urow.media.length===1&&urow.media[0].mime==='video/mp4'&&urow.state==='draft','M02_ANDROID_DB_MEDIA');

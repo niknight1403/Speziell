@@ -23,7 +23,7 @@ export async function withInternalBrowser(base,work) {
   let ws,spawnFailed=false,externalRequests=0,runtimeErrors=0,interceptErrors=0,failLogoutOnce=false,proxyLogoutOnce=false,holdLogoutOnce=false,holdProtectedPath=null;
   const heldSessionRequests=new Map(),sessionNetworkIds=new Map(),heldSessionResponses=new Map();
   // Only status codes and request ids, never the request body/credentials.
-  const loginRequests=[];
+  const loginRequests=[],unikateMediaRequests=[];
   let craftPosts=0,craftMediaGets=0,craftMediaChecks=0;
   child.on('error',()=>{spawnFailed=true;});
   let id=0;const pending=new Map();
@@ -51,6 +51,8 @@ export async function withInternalBrowser(base,work) {
       const msg=JSON.parse(e.data);
       if(msg.method==='Runtime.exceptionThrown')runtimeErrors++;
       if(msg.method==='Network.requestWillBeSent'){const request=msg.params.request;if(request.url===origin.origin+'/craft/cards'&&request.method==='POST')craftPosts++;if(request.url.startsWith(origin.origin+'/craft/cards/')&&new URL(request.url).pathname.endsWith('/media')){if(request.method==='GET')craftMediaGets++;if(request.method==='HEAD')craftMediaChecks++;}}
+      if(msg.method==='Network.requestWillBeSent'&&msg.params.request.method==='POST'&&msg.params.request.url.startsWith(origin.origin+'/unikate/listings/')&&/^\/unikate\/listings\/[0-9a-f-]{36}\/media$/.test(new URL(msg.params.request.url).pathname))unikateMediaRequests.push({id:msg.params.requestId,status:null});
+      if(msg.method==='Network.responseReceived'){const entry=unikateMediaRequests.find(x=>x.id===msg.params.requestId);if(entry)entry.status=msg.params.response.status;}
       if(msg.method==='Network.requestWillBeSent'&&msg.params.request.url===origin.origin+'/auth/login'&&msg.params.request.method==='POST')loginRequests.push({id:msg.params.requestId,status:null});
       if(msg.method==='Network.responseReceived'){const entry=loginRequests.find(x=>x.id===msg.params.requestId);if(entry)entry.status=msg.params.response.status;}
       if(msg.method==='Network.responseReceived'&&sessionNetworkIds.has(msg.params.requestId))heldSessionResponses.set(sessionNetworkIds.get(msg.params.requestId),msg.params.response.status);
@@ -179,7 +181,7 @@ export async function withInternalBrowser(base,work) {
       const {nodes}=await cdp('Accessibility.getFullAXTree');
       return nodes.some(x=>!x.ignored&&x.role?.value===role&&x.name?.value===name);
     };
-    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks}),keyboard,reflow,offline,axNamed,evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
+    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

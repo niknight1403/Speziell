@@ -41,15 +41,22 @@ export async function testUnikateMedia({db,base,accounts,fakeAccount}){
       const setFile=file=>browser.setFixtureFile(selector,file);
       await openUpload();await setFile(large);
       await waitFor(()=>browser.evaluate("document.getElementById("+JSON.stringify('unikate-media-status-'+draft.id)+").dataset.phase==='error'"),'M02_OVERSIZE_UI');
-      check((await get()).media.length===0,'M02_OVERSIZE_STORED');
+      check((await get()).media.length===0&&browser.craftTraffic().unikateMediaPosts===0,'M02_OVERSIZE_STORED');
       await setFile(photo);
       await waitFor(()=>browser.evaluate("document.getElementById("+JSON.stringify('unikate-media-status-'+draft.id)+").dataset.phase==='ready'"),'M02_PHOTO_PREVIEW');
-      const upload=()=>browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+draft.id+'"]')+");f.elements.mediaRights.checked=true;f.querySelector('button').click();return true})()");
+      const upload=()=>browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+draft.id+'"]')+");f.elements.mediaRights.checked=true;f.querySelector('button[type=submit]').click();return true})()");
       await upload();
-      await waitFor(()=>browser.evaluate("document.querySelectorAll("+JSON.stringify(card+' [data-unikate-media]')+").length===1"),'M02_PHOTO_UPLOAD');
+      try{
+        await waitFor(()=>browser.evaluate("document.querySelectorAll("+JSON.stringify(card+' [data-unikate-media]')+").length===1"),'M02_PHOTO_UPLOAD',35000);
+        check(browser.craftTraffic().unikateMediaPosts===1&&browser.craftTraffic().unikateMediaStatuses[0]===201,'M02_PHOTO_ACTUAL_HTTP');
+      }catch(error){
+        const flags=await browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify('form[data-unikate-upload="'+draft.id+'"]')+"),s=document.getElementById("+JSON.stringify('unikate-media-status-'+draft.id)+");return {phase:s?.dataset.phase??null,fileSelected:!!f?.elements.media?.files?.length,rights:!!f?.elements.mediaRights?.checked,invalid:!!f?.querySelector(':invalid'),busy:!!f?.querySelector('button[type=submit]:disabled')}})()").catch(()=>null);
+        console.log('M02 safe actual photo upload diagnostic '+JSON.stringify({traffic:browser.craftTraffic(),flags}));throw error;
+      }
       await openUpload();await setFile(clip);
       await waitFor(()=>browser.evaluate("document.getElementById("+JSON.stringify('unikate-media-status-'+draft.id)+").dataset.phase==='ready'&&document.querySelector("+JSON.stringify(card+' .craft-draft-preview video')+")?.videoHeight>0"),'M02_REAL_CLIP_PREVIEW');
-      await upload();await waitFor(()=>browser.evaluate("document.querySelectorAll("+JSON.stringify(card+' [data-unikate-media]')+").length===2"),'M02_REAL_CLIP_UPLOAD');
+      await upload();await waitFor(()=>browser.evaluate("document.querySelectorAll("+JSON.stringify(card+' [data-unikate-media]')+").length===2"),'M02_REAL_CLIP_UPLOAD',35000);
+      check(browser.craftTraffic().unikateMediaPosts===2&&browser.craftTraffic().unikateMediaStatuses.every(x=>x===201),'M02_CLIP_ACTUAL_HTTP');
       await browser.evaluate("(()=>{const f=document.querySelector("+JSON.stringify(card+' .unikate-submit-review')+");f.elements.submitRights.checked=true;f.querySelector('button').click();return true})()");
       await waitFor(()=>browser.evaluate("document.querySelector("+JSON.stringify(card)+").innerText.includes('Interne Prüfung ausstehend')"),'M02_OWNER_SUBMIT_UI');
       for(const size of [[320,844],[390,844],[844,390]]){await browser.reflow(...size,true);check(await browser.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'M02_OWNER_REFLOW');}
