@@ -15,6 +15,8 @@ const ERRORS = {
   NOT_FOUND: 'Nicht gefunden.', FORBIDDEN: 'Dafür fehlt die Berechtigung.', INVALID_TRANSITION: 'Dieser Schritt ist gerade nicht möglich.',
   STALE_QUOTE:'Dieses Angebot wurde geändert. Bitte prüfe die aktuelle Fassung.', NO_VALID_QUOTE:'Dieses Angebot ist nicht mehr verfügbar.', MISSING_QUOTE:'Bitte lade das Angebot neu und prüfe den aktuellen Betrag.',
   DETAILS_REQUIRED:'Bitte speichere zuerst die Projektdetails.', CONTACT_CONSENT_REQUIRED:'Dieser Betrieb hat noch keine Kontaktfreigabe.', LOCKED:'Die Kontaktdaten sind nicht freigegeben.',
+  CRAFT_INSPIRATION_UNAVAILABLE:'Dieses Meisterstück wurde geändert oder ist nicht mehr verfügbar. Bitte lade die Galerie neu und wähle erneut.',
+  CRAFT_INSPIRATION_CONFLICT:'Diese Anfrage wurde möglicherweise bereits angelegt. Prüfe deine Anfragen, bevor du eine neue startest.',
   CRAFT_CURSOR_INVALID:'Die Ergebnisliste hat sich geändert. Bitte wende den Filter erneut an.',
   BAD_CURSOR:'Nachrichtenliste hat sich geändert. Bitte neu laden.', DUPLICATE_MESSAGE_ID:'Diese Nachrichtenkennung wurde bereits verwendet. Bitte prüfe die Nachrichten.',
   NOT_ALLOWED_NOW: 'Dieser Schritt ist gerade nicht möglich.', NO_ACTIVE_SUBSCRIPTION: 'Dafür ist ein aktives Abo nötig.',
@@ -369,6 +371,24 @@ function craftFavoriteControls(initialIds,onChange){
     if(!controls.has(row.id))controls.set(row.id,[]);controls.get(row.id).push({node,title:row.title});update(row.id);return node;
   };
 }
+async function showInspiredInquiry(me,row){
+  if(me.role!=='CUSTOMER'||row.status!=='approved')throw new Error('Diese Inspiration ist nicht verfügbar.');
+  const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
+  const {niches}=await api('GET','/niches');assertSession(epoch);
+  if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
+  const clientRequestId=crypto.randomUUID(),confirmed=el('input',{type:'checkbox',required:true,className:'craft-checkbox',id:'craft-inspiration-confirm'});
+  const control=form([['nicheId','Fachbereich für dein Projekt','select','',[['','Bitte auswählen'],...niches.map(n=>[n.id,n.name_de])]],['intent','Was möchtest du für dein Projekt übernehmen oder verändern? (ohne Kontaktdaten)','textarea','']], 'Anfrage als Inspiration starten',async input=>{
+    if(!confirmed.checked)throw new Error('Bitte bestätige die Verwendung als Inspiration.');
+    const result=await api('POST','/inquiries',{nicheId:input.nicheId,inspiration:{cardId:row.id,revision:row.revision,clientRequestId,intent:input.intent,confirmed:true}});
+    await showInquiry(result.inquiryId,me);
+  });
+  control.id='craft-inspiration-form';control.elements.nicheId.required=true;control.elements.intent.minLength=10;control.elements.intent.maxLength=500;
+  const submit=control.querySelector('button[type=submit]');submit.disabled=niches.length===0;
+  submit.insertAdjacentElement('beforebegin',el('label',{className:'craft-rights',htmlFor:confirmed.id},confirmed,'Dieses Meisterstück ist nur meine Inspiration. Ich erteile keine Kontaktfreigabe und beauftrage keinen Betrieb.'));
+  const panel=box('Projekt aus Meisterstück starten',el('div',{className:'craft-inspiration-summary'},el('span',{className:'craft-category',textContent:'Deine Inspiration'}),el('h3',{textContent:row.title}),el('p',{textContent:'Du wählst selbst einen Fachbereich. Passende Betriebe werden später anhand deiner Projektdetails und Standortdaten gesucht. Der Betrieb des Meisterstücks wird nicht automatisch bevorzugt.'})),button('Zurück zu Meisterstücken',()=>showCraftGallery(me)),control);
+  if(!niches.length)panel.append(el('p',{textContent:'Derzeit kein Fachbereich verfügbar.'}));
+  view.className='account-layout';view.replaceChildren(panel);a11y.prepare(view);a11y.focusHeading(view);
+}
 async function showCraftFavorites(me){
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const {cards}=await api('GET','/craft/favorites');assertSession(epoch);
@@ -377,7 +397,7 @@ async function showCraftFavorites(me){
   const items=new Map();const updateCount=()=>{count.textContent=items.size?items.size+' gemerkt':'Deine Merkliste ist leer.';};
   const content=box('Meine Merkliste',el('p',{textContent:'Nur für dich sichtbar. Zurückgezogene oder gelöschte Meisterstücke werden automatisch entfernt.'}),button('Zurück zu Meisterstücken',()=>showCraftGallery(me)),count,grid);
   const favorite=craftFavoriteControls(cards.map(c=>c.id),(id,saved)=>{if(!saved&&content.isConnected){items.get(id)?.remove();items.delete(id);updateCount();a11y.focus(count,true);}});
-  for(const row of cards){const item=window.SpeziellCraft.card(row,{el,button,load:craftGalleryMedia,openProfile:id=>showCraftGallery(me,{specialist:id}),favorite});items.set(row.id,item);grid.append(item);}
+  for(const row of cards){const item=window.SpeziellCraft.card(row,{el,button,load:craftGalleryMedia,openProfile:id=>showCraftGallery(me,{specialist:id}),favorite,startInquiry:me.role==='CUSTOMER'?r=>showInspiredInquiry(me,r):null});items.set(row.id,item);grid.append(item);}
   updateCount();view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
 async function showCraftGallery(me,filters={category:'',q:''}) {
@@ -396,6 +416,7 @@ async function showCraftGallery(me,filters={category:'',q:''}) {
   a11y.bindForm(controls,'Handwerksideen entdecken');
   const load=craftGalleryMedia,favorite=craftFavoriteControls(favorites.ids);
   const openProfile=specialist?null:id=>showCraftGallery(me,{specialist:id});
+  const startInquiry=me.role==='CUSTOMER'?r=>showInspiredInquiry(me,r):null;
   const profileHero=profile?el('div',{id:'craft-profile-hero',className:'craft-profile-hero'},
     el('p',{className:'eyebrow',textContent:'Werkstattprofil · interner Einblick'}),el('h3',{textContent:profile.company_name}),
     el('p',{textContent:'Region: '+profile.region}),
@@ -421,8 +442,8 @@ async function showCraftGallery(me,filters={category:'',q:''}) {
     });more.hidden=!cursor;
     return el('div',{className:'craft-discovery-results'},el('h3',{textContent:label}),count,grid,more);
   }
-  content.append(resultSection('collections','Projektgalerien',groups,'collections',r=>window.SpeziellCraft.collection(r,{el,button,load,openProfile,favorite}),'Noch keine passenden intern freigegebenen Projektgalerien.','Mehr Projektgalerien'));
-  content.append(resultSection('cards','Einzelne Meisterstücke',data,'cards',r=>window.SpeziellCraft.card(r,{el,button,load,openProfile,favorite}),'Noch keine passenden intern freigegebenen Meisterstücke.','Mehr Meisterstücke'));
+  content.append(resultSection('collections','Projektgalerien',groups,'collections',r=>window.SpeziellCraft.collection(r,{el,button,load,openProfile,favorite,startInquiry}),'Noch keine passenden intern freigegebenen Projektgalerien.','Mehr Projektgalerien'));
+  content.append(resultSection('cards','Einzelne Meisterstücke',data,'cards',r=>window.SpeziellCraft.card(r,{el,button,load,openProfile,favorite,startInquiry}),'Noch keine passenden intern freigegebenen Meisterstücke.','Mehr Meisterstücke'));
   if(me.role==='SPECIALIST')content.append(el('a',{href:'/studio',textContent:'Eigene Arbeit einreichen'}));
   view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
@@ -547,13 +568,20 @@ async function showInquiry(id, me, openThreadId=null) {
     }));
   }
   const parts = [head];
-  const intake=me.role==='CUSTOMER'?await api('GET','/inquiries/'+id+'/details'):null;
+  const [intake,origin]=me.role==='CUSTOMER'?await Promise.all([api('GET','/inquiries/'+id+'/details'),api('GET','/inquiries/'+id+'/inspiration')]):[null,null];
+  const inspiration=origin?.inspiration;
+  if(inspiration){
+    const category=window.SpeziellCraft.categories.find(c=>c[0]===inspiration.category)?.[1]??'Handwerksidee';
+    const panel=box('Deine Inspiration',el('p',{textContent:inspiration.available?inspiration.title:'Ursprüngliche Arbeitsprobe nicht mehr sichtbar.'}),
+      el('p',{className:'craft-byline',textContent:category+' · Fassung '+inspiration.revision}),el('p',{textContent:inspiration.intent}),el('p',{textContent:'Nur für dich. Kein Kontakt, kein Auftrag und keine automatische Bevorzugung.'}));panel.id='inquiry-inspiration';
+    panel.append(button('Inspiration entfernen',async()=>{if(!confirm('Diese Inspiration entfernen? Deine Projektdetails bleiben unverändert.'))return;await api('DELETE','/inquiries/'+id+'/inspiration');panel.remove();a11y.focusHeading(head);notice('Inspiration entfernt. Deine Projektdetails bleiben unverändert.');}));parts.push(panel);
+  }
   if (me.role==='CUSTOMER' && inquiry.status==='SUBMITTED') {
     const d=intake.details;
     const detailsForm=form([
       ['tags','Stichworte, mit Komma getrennt (z. B. mikrozement)','text',d?.tags.join(', ')],
       ['region','Region (z. B. heinsberg)','text',d?.region],
-      ['description','Beschreibung (mind. 80 Zeichen, ohne persönliche Kontaktdaten)','textarea',d?.description],
+      ['description','Beschreibung (mind. 80 Zeichen, ohne persönliche Kontaktdaten)','textarea',d?.description??inspiration?.intent],
       ['contactName','Name','text',d?.contactName],['contactEmail','E-Mail','email',d?.contactEmail],
       ['contactPhone','Telefon','tel',d?.contactPhone]
     ],'Projektdetails speichern',async data=>{

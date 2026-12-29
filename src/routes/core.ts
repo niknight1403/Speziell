@@ -6,6 +6,8 @@ import type { Actor } from '../marketplace/marketplaceService.js';
 import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
 import { readSpecialistReadiness } from '../studio/readiness.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
+import {CraftInspirationService} from '../craft/inspiration.js';
+import {ShowcaseError} from '../showcase/showcaseService.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
   return async (request: { headers: Record<string, unknown> }): Promise<Actor | null> => {
@@ -23,7 +25,9 @@ export function createGetAuthUser(db: DbExecutor, secret: string) {
 const email = z.string().trim().toLowerCase().email().max(200);
 const Register = z.object({ email, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
 const Login = z.object({ email, password: z.string().min(1).max(200) }).strict();
-const Inquiry = z.object({ nicheId: z.string().uuid() }).strict();
+const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:z.string().trim().min(10).max(500),confirmed:z.literal(true)}).strict();
+const Inquiry = z.object({ nicheId: z.string().uuid(),inspiration:Inspiration.optional() }).strict();
+const InquiryId=z.object({id:z.string().uuid()}).strict();
 const Profile = z.object({
   companyName: z.string().trim().min(2).max(120), postalCode: z.string().regex(/^[0-9]{4,5}$/), city: z.string().trim().min(2).max(80),
   latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), serviceRadiusKm: z.number().int().min(1).max(500),
@@ -36,7 +40,8 @@ export interface CoreRouteOptions { db: DbExecutor; secret: string; legalEnv?: L
 
 export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: FastifyInstance, { db, secret, legalEnv }) => {
   const getAuthUser = createGetAuthUser(db, secret);
-  const allowAuth = createRateLimiter(10, 60_000);
+  const allowAuth = createRateLimiter(10, 60_000),allowInspired=createRateLimiter(12,60_000);
+  const inspirations=new CraftInspirationService(db);
   // Fastify derives request.ip from the socket unless trusted proxy CIDRs were explicitly configured.
 
 
@@ -95,17 +100,32 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   });
 
   app.post('/inquiries', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const user = await getAuthUser(request);
     if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
     if (user.role !== 'CUSTOMER') return reply.code(403).send({ error: 'FORBIDDEN' });
     const body = Inquiry.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
+    if(body.data.inspiration){
+      if(!allowInspired(user.userId))return reply.code(429).send({error:'RATE_LIMITED'});
+      try{const result=await inspirations.create(user,body.data.nicheId,body.data.inspiration);return reply.code(result.replayed?200:201).send(result);}
+      catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});request.log.error('Craft inspiration creation failed');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});}
+    }
     const { rows } = await db.query<{ id: string }>(
       'INSERT INTO inquiries (customer_id, niche_id) SELECT $1::uuid, id FROM niches WHERE id = $2 AND is_active = TRUE RETURNING id',
       [user.userId, body.data.nicheId]);
     if (!rows[0]) return reply.code(404).send({ error: 'NOT_FOUND' });
     return reply.code(201).send({ inquiryId: rows[0].id });
   });
+
+  for(const method of ['GET','DELETE'] as const)app.route({method,url:'/inquiries/:id/inspiration',handler:async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const user=await getAuthUser(request);if(!user)return reply.code(401).send({error:'UNAUTHORIZED'});
+    if(user.role!=='CUSTOMER')return reply.code(403).send({error:'FORBIDDEN'});
+    const id=InquiryId.safeParse(request.params);if(!id.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
+    try{return method==='GET'?await inspirations.get(user,id.data.id):await inspirations.remove(user,id.data.id);}
+    catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});request.log.error('Craft inspiration access failed');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});}
+  }});
 
   app.get('/specialist/readiness',async (request,reply)=>{
     reply.header('cache-control','private, no-store');

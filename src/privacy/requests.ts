@@ -55,6 +55,7 @@ const SECTIONS: Record<string,string> = {
   travel:'SELECT t.free_km,t.eur_per_km FROM specialist_travel t JOIN specialist_profiles sp ON sp.id=t.specialist_id WHERE sp.user_id=$1',
   proofs:'SELECT p.id,p.kind,p.title,p.file_key,p.verified_at FROM specialist_proofs p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   subscriptions:'SELECT ss.plan_code,ss.status FROM specialist_subscriptions ss JOIN specialist_profiles sp ON sp.id=ss.specialist_id WHERE sp.user_id=$1',
+  ownInquiryCraftOrigins:'SELECT inquiry_id,original_card_id,source_revision,source_category,source_intent,created_at,revoked_at FROM inquiry_craft_origins WHERE customer_id=$1',
   ownInquiries:'SELECT i.id,n.slug,i.status,i.billing_mode_used,i.created_at,i.updated_at FROM inquiries i JOIN niches n ON n.id=i.niche_id WHERE i.customer_id=$1',
   ownMessageReadMarkers:'SELECT r.inquiry_id,r.specialist_id,r.reader_role,r.updated_at,m.id AS last_read_message_id FROM inquiry_message_read_markers r JOIN inquiries i ON i.id=r.inquiry_id JOIN specialist_profiles sp ON sp.id=r.specialist_id JOIN inquiry_messages m ON m.message_seq=r.last_read_seq WHERE (r.reader_role=\'CUSTOMER\' AND i.customer_id=$1) OR (r.reader_role=\'SPECIALIST\' AND sp.user_id=$1)',
   contactConsentRecords:'SELECT c.inquiry_id,c.specialist_id,c.granted_at,c.revoked_at FROM inquiry_contact_consents c JOIN inquiries i ON i.id=c.inquiry_id JOIN specialist_profiles sp ON sp.id=c.specialist_id WHERE i.customer_id=$1 OR sp.user_id=$1',
@@ -116,6 +117,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM craft_cards WHERE submitted_at<$1) AS \"oldCraftCards\", "+
     "(SELECT count(*)::int FROM craft_collections WHERE submitted_at<$1) AS \"oldCraftCollections\", "+
     "(SELECT count(*)::int FROM craft_favorites WHERE saved_at<$1) AS \"oldCraftFavorites\", "+
+    "(SELECT count(*)::int FROM inquiry_craft_origins WHERE created_at<$1) AS \"oldCraftInquiryOrigins\", "+
     "(SELECT count(*)::int FROM media_files f WHERE f.created_at<$1 AND NOT EXISTS (SELECT 1 FROM portfolio_items p WHERE p.image_key=f.key) AND NOT EXISTS (SELECT 1 FROM showcase_projects p WHERE f.key IN(p.before_key,p.after_key)) AND NOT EXISTS (SELECT 1 FROM specialist_proofs p WHERE p.file_key=f.key)) AS \"oldUnreferencedMedia\", "+
     "(SELECT count(*)::int FROM credit_ledger WHERE created_at<$1) AS \"oldCreditRecords\", "+
     "(SELECT count(*)::int FROM billing_events WHERE received_at<$1) AS \"oldBillingEvents\", "+
