@@ -147,6 +147,7 @@ const section = (title, ...children) => el('section', {}, el('h2', { textContent
 const hint = (text) => el('p', { className: 'hint', textContent: text });
 const listOr = (items, empty) => (items.length ? items : [hint(empty)]);
 function show(...nodes) {
+  window.SpeziellCraft.closePreviews();
   objectUrls.forEach((url)=>URL.revokeObjectURL(url));
   objectUrls=[];
   logout.hidden=!token;
@@ -170,9 +171,11 @@ function showLogin(moveFocus=false) {
   if(moveFocus)a11y.focusHeading(main);
 }
 
-async function craftMedia(id){
-  const epoch=sessionEpoch;
-  const blob=await (await request('GET','/craft/cards/'+encodeURIComponent(id)+'/media')).blob();assertSession(epoch);return blob;
+async function craftMedia(row,signal){
+  const epoch=sessionEpoch,requestToken=token;
+  return window.SpeziellCraft.loadRemote(row,signal,requestToken,()=>assertSession(epoch),()=>{
+    if(epoch===sessionEpoch&&token===requestToken){clearLocalSession();say('Sitzung beendet. Bitte neu anmelden.',true);}
+  });
 }
 function mediaBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Datei ist nicht lesbar.'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(blob);});}
 async function craftOwnCollections(cards,reload){
@@ -190,8 +193,8 @@ async function craftOwnCollections(cards,reload){
   });
   submit.id='craft-collection-form';submit.querySelector('button').disabled=cards.length<2;
   return section('Projektgalerien',hint('Kombiniere zwei bis sechs vorhandene Foto- und Videobeiträge zu einem Projekt. Dateien werden nicht kopiert und bleiben beim Löschen einer Galerie erhalten. Fehlende oder widerrufene Beiträge blenden die Galerie aus.'),submit,
-    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,revision)=>{if(!confirm('Darstellungsrechte für die Galerie zurückziehen? Eine erneute Freigabe erfordert eine neue Galerie.'))return '';await api('POST','/craft/collections/'+id+'/withdraw',{revision});return reload('Darstellungsrechte zurückgezogen.');},remove:async id=>{
-      if(!confirm('Nur die Galerie löschen, einzelne Arbeitsproben behalten?'))return '';await api('DELETE','/craft/collections/'+id);return reload('Galerie gelöscht, Arbeitsproben bleiben erhalten.');
+    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,revision)=>{if(!confirm('Darstellungsrechte für die Galerie zurückziehen? Eine erneute Freigabe erfordert eine neue Galerie.'))return '';window.SpeziellCraft.closePreviews();await api('POST','/craft/collections/'+id+'/withdraw',{revision});return reload('Darstellungsrechte zurückgezogen.');},remove:async id=>{
+      if(!confirm('Nur die Galerie löschen, einzelne Arbeitsproben behalten?'))return '';window.SpeziellCraft.closePreviews();await api('DELETE','/craft/collections/'+id);return reload('Galerie gelöscht, Arbeitsproben bleiben erhalten.');
     }})),'Noch keine Projektgalerien.'));
 }
 async function craftReviewCollections(){
@@ -199,7 +202,7 @@ async function craftReviewCollections(){
   return section('Projektgalerien intern prüfen',hint('Eine Galerie wird erst nach individueller Freigabe sämtlicher ursprünglicher Arbeitsproben sichtbar.'),
     ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,review:async(id,approved,revision,reason)=>{
       if(!confirm(approved?'Diese zusammengehörige Projektgalerie im internen Test freigeben?':'Diese Projektgalerie ausblenden?'))return '';
-      await api('POST','/craft/collections/'+id+'/review',{approved,revision,reason});await showAdmin();return 'Galerieprüfung gespeichert.';
+      window.SpeziellCraft.closePreviews();await api('POST','/craft/collections/'+id+'/review',{approved,revision,reason});await showAdmin();return 'Galerieprüfung gespeichert.';
     }})),'Keine Projektgalerien.'));
 }
 const craftHistoryLabels={submitted:'Eingereicht',edited:'Neue Fassung',approved:'Freigegeben',hidden:'Ausgeblendet',rights_withdrawn:'Darstellungsrechte zurückgezogen',member_changed:'Arbeitsprobe geändert – Galerie erneut prüfen',deleted:'Gelöscht'};
@@ -231,7 +234,7 @@ function craftEdit(row,reload){
   const details=craftDetailsFields(row);
   const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
   const edit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},...details.fields,{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich bestätige, dass diese Angaben keine Kunden- oder Kontaktdaten enthalten und ich die Rechte zur internen Darstellung besitze.')}], 'Änderungen speichern & erneut prüfen',async()=>{
-    await api('PUT','/craft/cards/'+row.id,{category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true,revision:row.revision,moderationRevision:row.moderation_revision});
+    window.SpeziellCraft.closePreviews();await api('PUT','/craft/cards/'+row.id,{category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true,revision:row.revision,moderationRevision:row.moderation_revision});
     return reload('Details gespeichert. Eine neue interne Freigabe ist erforderlich.');
   });
   edit.dataset.craftEdit=row.id;
@@ -270,8 +273,8 @@ async function craftOwnSection(reload){
   submit.id='craft-submit';
   const projectCollections=await craftOwnCollections(cards,reload);
   const own=section('Mein Handwerks-Atelier',hint('Zeige eigene Ideen als Foto oder kurzen stummen MP4-Clip (höchstens 12 Sekunden, 4 MB). Jeder Beitrag wird separat geprüft; keine öffentliche Veröffentlichung. Maximal 8 Beiträge und 8 MB gespeicherte Medien pro Betrieb.'),submit,craftHistory(null,null,'own'),
-    ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,moderationRevision)=>{if(!confirm('Darstellungsrechte zurückziehen? Bis zu deiner neuen Rechtebestätigung bleibt der Beitrag gesperrt.'))return '';await api('POST','/craft/cards/'+id+'/withdraw',{moderationRevision});return reload('Darstellungsrechte zurückgezogen.');},edit:card=>craftEdit(card,reload),remove:async id=>{
-      if(!confirm('Diesen Beitrag und seine Datei endgültig löschen?'))return '';await api('DELETE','/craft/cards/'+id);return reload('Beitrag gelöscht.');
+    ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,moderationRevision)=>{if(!confirm('Darstellungsrechte zurückziehen? Bis zu deiner neuen Rechtebestätigung bleibt der Beitrag gesperrt.'))return '';window.SpeziellCraft.closePreviews();await api('POST','/craft/cards/'+id+'/withdraw',{moderationRevision});return reload('Darstellungsrechte zurückgezogen.');},edit:card=>craftEdit(card,reload),remove:async id=>{
+      if(!confirm('Diesen Beitrag und seine Datei endgültig löschen?'))return '';window.SpeziellCraft.closePreviews();await api('DELETE','/craft/cards/'+id);return reload('Beitrag gelöscht.');
     }})),'Noch keine Meisterstücke.'));
   return [own,projectCollections];
 }
@@ -279,7 +282,7 @@ async function craftAdminSection(){
   const {cards}=await api('GET','/craft/cards?scope=review');
   return section('Meisterstücke intern prüfen',hint('Prüfe echte Arbeitsproben, Rechte und Datenschutz. Freigabe gilt ausschließlich im angemeldeten Testbetrieb.'),craftHistory(null,null,'review'),...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,review:async(id,approved,revision,moderationRevision,reason)=>{
     if(!confirm(approved?'Diesen Beitrag für angemeldete interne Tester freigeben?':'Diesen Beitrag nicht freigeben?'))return '';
-    await api('POST','/craft/cards/'+id+'/review',{approved,revision,moderationRevision,reason});await showAdmin();return 'Prüfung gespeichert.';
+    window.SpeziellCraft.closePreviews();await api('POST','/craft/cards/'+id+'/review',{approved,revision,moderationRevision,reason});await showAdmin();return 'Prüfung gespeichert.';
   }})),'Noch keine Meisterstücke zur Prüfung.'));
 }
 

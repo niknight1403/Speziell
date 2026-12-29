@@ -8,17 +8,75 @@
     ['bewegliche-boeden','Bewegliche Böden','Verwandelbare und kinetische Raumideen'],
     ['eigene-innovation','Eigene Innovation','Erfindungen und ungewöhnliche Handwerkstechniken'],
   ]);
-  const urls=new Map();
-  // Release media decoders explicitly before removing a preview or changing
-  // views. This also bounds resource use on mobile WebViews.
+  const urls=new Map(),remote=new Map();
+  const MAX_REMOTE=2,MAX_BYTES=3*1024*1024,LOAD_TIMEOUT=15000,DISPLAY_TIMEOUT=90000,RECHECK_INTERVAL=15000,RECHECK_TIMEOUT=5000;
+  let previewSequence=0;
+  // Release actual decoders and object URLs on close, eviction or view change.
   function release(host){
     const url=urls.get(host);if(!url)return;urls.delete(host);
     for(const video of host.querySelectorAll('video')){video.pause();video.removeAttribute('src');video.load();}
+    for(const img of host.querySelectorAll('img'))img.removeAttribute('src');
     URL.revokeObjectURL(url);host.replaceChildren();
   }
-  const observer=new MutationObserver(()=>{for(const node of urls.keys()){if(!node.isConnected)release(node);}});
+  function closeRemote(host,message='Vorschau geschlossen. Du kannst sie erneut öffnen.'){
+    const entry=remote.get(host);if(!entry)return;
+    remote.delete(host);clearTimeout(entry.timer);clearTimeout(entry.validationTimer);clearTimeout(entry.deadline);entry.controller.abort();release(host);
+    entry.status.textContent=message;entry.status.dataset.phase='closed';entry.close.hidden=true;
+  }
+  function closePreviews(message){
+    for(const host of [...remote.keys()])closeRemote(host,message);
+  }
+  const observer=new MutationObserver(()=>{
+    for(const host of remote.keys())if(!host.isConnected)closeRemote(host,'');
+    for(const node of urls.keys())if(!node.isConnected)release(node);
+  });
   observer.observe(document.documentElement,{childList:true,subtree:true});
-  function clear(){for(const host of urls.keys())release(host);}
+  // Closing a project gallery must not leave a hidden video decoder playing.
+  document.addEventListener('toggle',event=>{
+    if(event.target instanceof HTMLDetailsElement&&!event.target.open){
+      for(const host of remote.keys())if(event.target.contains(host))closeRemote(host);
+    }
+  },true);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')closePreviews('Aus Datenschutzgründen geschlossen. Bitte erneut öffnen.');});
+  window.addEventListener('pagehide',()=>clear());
+  window.addEventListener('offline',()=>closePreviews('Verbindung unterbrochen. Bitte bei Bedarf erneut öffnen.'));
+  function clear(){closePreviews('');for(const host of urls.keys())release(host);}
+  // An exact content revision is checked twice: once for the actual bytes
+  // and again without media bytes before decode/display. This closes the
+  // in-flight withdrawal window up to the last authorization check.
+  async function loadRemote(row,signal,requestToken,assertCurrent,onUnauthorized){
+    if(!requestToken)throw new Error('Bitte neu anmelden.');
+    const path='/craft/cards/'+encodeURIComponent(row.id)+'/media?revision='+encodeURIComponent(row.revision);
+    const request=async method=>{
+      let response;
+      try{response=await fetch(path,{method,headers:{authorization:'Bearer '+requestToken},cache:'no-store',signal});}
+      catch(error){assertCurrent();if(signal.aborted)throw error;throw new Error('Keine Verbindung. Bitte erneut versuchen.');}
+      assertCurrent();
+      if(response.status===401){onUnauthorized();throw new Error('Sitzung beendet. Bitte neu anmelden.');}
+      if(response.status===404)throw new Error('Medium nicht mehr verfügbar. Bitte lade die Galerie neu.');
+      if(response.status===429)throw new Error('Zu viele Vorschauen. Warte kurz und versuche es erneut.');
+      if(!response.ok)throw new Error('Vorschau nicht verfügbar. Bitte erneut versuchen.');
+      return response;
+    };
+    const response=await request('GET');
+    const blob=await response.blob();assertCurrent();
+    if(signal.aborted)throw new Error('Vorschau geschlossen.');
+    if(blob.type!==row.mime||!blob.size||blob.size>MAX_BYTES)throw new Error('Das Medium entspricht nicht der Vorschau.');
+    const validate=async()=>{await request('HEAD');assertCurrent();if(signal.aborted)throw new Error('Vorschau geschlossen.');};
+    await validate();
+    return {blob,validate};
+  }
+  function decoded(media,event,signal){
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const finish=error=>{if(done)return;done=true;media.removeEventListener(event,onload);media.removeEventListener('error',onerror);signal.removeEventListener('abort',onabort);error?reject(error):resolve();};
+      const onload=()=>finish();
+      const onerror=()=>finish(new Error('Medium ist nicht lesbar. Bitte erneut versuchen.'));
+      const onabort=()=>finish(new Error('Vorschau geschlossen.'));
+      if(signal.aborted){onabort();return;}
+      media.addEventListener(event,onload,{once:true});media.addEventListener('error',onerror,{once:true});signal.addEventListener('abort',onabort,{once:true});
+    });
+  }
   // Local draft preview: only an explicit submit can upload a file. Reject
   // oversize/overlength clips before any network call. Old selections cannot
   // overwrite a newer draft, and every preview URL is revoked when removed.
@@ -74,17 +132,48 @@
   function card(row,{el,button,load,review,remove,edit,withdraw,history,openProfile,favorite,startInquiry,showStatus=false}){
     const reason=review?reasonControl(el):null;
     const host=el('div',{className:'craft-preview'});
+    const previewStatus=el('p',{className:'craft-preview-state',id:'craft-preview-state-'+(++previewSequence)});previewStatus.setAttribute('role','status');previewStatus.setAttribute('aria-live','polite');previewStatus.setAttribute('aria-atomic','true');
+    const close=button('Vorschau schließen',async()=>{closeRemote(host);if(open.isConnected)open.focus();return '';});close.hidden=true;
     const open=button(row.mime==='video/mp4'?'Video ansehen (stumm)':'Foto ansehen',async()=>{
-      if(!host.isConnected)return;
-      const blob=await load(row.id);
-      if(!host.isConnected)return;
-      if(blob.type!==row.mime)throw new Error('Das Medium entspricht nicht der Vorschau.');
-      release(host);
-      const url=URL.createObjectURL(blob);urls.set(host,url);
-      const media=row.mime==='video/mp4'?el('video',{src:url,controls:true,playsInline:true,muted:true,preload:'metadata'}):el('img',{src:url,alt:row.title});
-      if(row.mime==='video/mp4')media.setAttribute('aria-label','Stummes Video: '+row.title);
-      host.replaceChildren(media);return 'Vorschau geladen.';
+      if(!host.isConnected)return '';
+      closeRemote(host,'');
+      for(const [prior,entry] of remote)if(row.mime==='video/mp4'&&entry.mime==='video/mp4')closeRemote(prior,'Andere Videovorschau geöffnet.');
+      while(remote.size>=MAX_REMOTE)closeRemote(remote.keys().next().value,'Älteste Vorschau geschlossen. Du kannst sie erneut öffnen.');
+      const controller=new AbortController(),entry={controller,status:previewStatus,close,mime:row.mime,timer:null};
+      remote.set(host,entry);const current=()=>remote.get(host)===entry&&host.isConnected&&!controller.signal.aborted;
+      previewStatus.textContent='Vorschau wird geladen …';previewStatus.dataset.phase='loading';close.hidden=false;
+      entry.timer=setTimeout(()=>{if(current())closeRemote(host,'Zeitlimit erreicht. Bitte erneut versuchen.');},LOAD_TIMEOUT);
+      try{
+        const {blob,validate}=await load(row,controller.signal);if(!current())return '';
+        if(blob.type!==row.mime||!blob.size||blob.size>MAX_BYTES)throw new Error('Das Medium entspricht nicht der Vorschau.');
+        const url=URL.createObjectURL(blob);urls.set(host,url);
+        const video=row.mime==='video/mp4';
+        const media=video?el('video',{controls:true,playsInline:true,muted:true,preload:'metadata'}):el('img',{alt:row.title});
+        if(video)media.setAttribute('aria-label','Stummes Video: '+row.title);
+        const ready=decoded(media,video?'loadedmetadata':'load',controller.signal);
+        host.replaceChildren(media);media.src=url;await ready;
+        if(!current())return '';
+        if(video?!media.videoWidth:!media.naturalWidth)throw new Error('Medium ist nicht lesbar. Bitte erneut versuchen.');
+        clearTimeout(entry.timer);entry.timer=setTimeout(()=>{if(current())closeRemote(host,'Vorschau aus Datenschutzgründen geschlossen. Bitte bei Bedarf erneut öffnen.');},DISPLAY_TIMEOUT);
+        // Reconfirm still-open previews without fetching bytes. A disconnected
+        // or denied check fails closed rather than displaying stale media.
+        const recheck=async()=>{
+          if(!current())return;
+          entry.deadline=setTimeout(()=>{if(current())closeRemote(host,'Verfügbarkeit konnte nicht bestätigt werden. Bitte erneut öffnen.');},RECHECK_TIMEOUT);
+          try{await validate();if(current())entry.validationTimer=setTimeout(recheck,RECHECK_INTERVAL);}
+          catch(error){if(current()){closeRemote(host,error.message||'Verfügbarkeit konnte nicht bestätigt werden.');previewStatus.dataset.phase='error';}}
+          finally{clearTimeout(entry.deadline);}
+        };
+        entry.validationTimer=setTimeout(recheck,RECHECK_INTERVAL);
+        previewStatus.textContent='Vorschau geladen.';previewStatus.dataset.phase='ready';
+        return 'Vorschau geladen.';
+      }catch(error){
+        if(!current())return '';
+        closeRemote(host,error.message||'Vorschau nicht verfügbar. Bitte erneut versuchen.');previewStatus.dataset.phase='error';
+        return '';
+      }
     });
+    open.setAttribute('aria-describedby',previewStatus.id);close.setAttribute('aria-describedby',previewStatus.id);
     const label=categories.find(c=>c[0]===row.category)?.[1]??'Eigene Innovation';
     const status={pending:'Wartet auf interne Prüfung',approved:'Für internen Test freigegeben',hidden:'Nicht freigegeben'}[row.status];
     const facts=[['Materialien',row.materials],['Spezialtechnik',row.technique],['Einsatzmöglichkeiten',row.applications]].filter(([,v])=>typeof v==='string'&&v.trim());
@@ -92,7 +181,7 @@
     return el('article',{className:'craft-card'},el('span',{className:'craft-category',textContent:label}),
       el('h3',{textContent:row.title}),el('p',{className:'craft-byline',textContent:row.company_name}),
       el('p',{textContent:row.description}),details,showStatus?el('p',{className:'craft-byline',textContent:status+' · Fassung '+row.revision+(row.rights_withdrawn_at?' · Rechte zurückgezogen':'')}):null,
-      host,open,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Intern freigeben',()=>review(row.id,true,row.revision,row.moderation_revision,'reviewed')):null,
+      host,previewStatus,open,close,openProfile&&row.profile_id?button('Werkstatt ansehen',()=>openProfile(row.profile_id)):null,favorite?favorite(row):null,startInquiry&&row.status==='approved'?button('Projekt anfragen',()=>startInquiry(row)):null,review&&row.status!=='approved'&&!row.rights_withdrawn_at?button('Intern freigeben',()=>review(row.id,true,row.revision,row.moderation_revision,'reviewed')):null,
       review&&row.status!=='hidden'?reason.node:null,review&&row.status!=='hidden'?button(row.status==='approved'?'Interne Freigabe zurückziehen':'Nicht freigeben',()=>review(row.id,false,row.revision,row.moderation_revision,reason.select.value)):null,
       withdraw&&!row.rights_withdrawn_at?button('Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.moderation_revision)):null,history?history('card',row.id):null,
       remove?button('Beitrag löschen',()=>remove(row.id)):null,edit?edit(row):null);
@@ -113,5 +202,5 @@
       withdraw&&!row.rights_withdrawn_at?button('Galerie-Darstellungsrechte zurückziehen',()=>withdraw(row.id,row.revision)):null,history?history('collection',row.id):null,
       remove?button('Nur Galerie löschen',()=>remove(row.id)):null);
   }
-  window.SpeziellCraft=Object.freeze({categories,card,collection,clear,draftMedia});
+  window.SpeziellCraft=Object.freeze({categories,card,collection,clear,closePreviews,loadRemote,draftMedia});
 })();

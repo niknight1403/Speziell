@@ -15,6 +15,7 @@ const Category=z.enum(categories);
 const List=z.object({scope:z.enum(['feed','own','review']).default('feed'),category:Category.optional(),q:z.string().max(100).optional(),limit:z.string().regex(/^(?:[1-9]|1[0-9]|2[0-4])$/).transform(Number).optional(),cursor:z.string().min(1).max(350).optional(),specialist:z.string().uuid().optional()}).strict();
 const CollectionCreate=z.object({title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),cardIds:z.array(z.string().uuid()).min(2).max(6).refine(v=>new Set(v).size===v.length),rights:z.literal(true)}).strict();
 const Revision=z.number().int().positive().max(2147483647);
+const QueryRevision=z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(Revision);
 const details={category:Category,title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),materials:z.string().trim().max(200).optional(),technique:z.string().trim().max(240).optional(),applications:z.string().trim().max(320).optional(),rights:z.literal(true)};
 const Create=z.object({...details,mime:z.enum(['image/jpeg','video/mp4']),base64:z.string().max(Math.ceil(MAX_INPUT / 3)*4)}).strict();
 const Edit=z.object({...details,revision:Revision,moderationRevision:Revision}).strict();
@@ -26,7 +27,7 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actor=async(req:FastifyRequest,writeAction=false)=>{const a=await opts.getAuthUser(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');if(!(writeAction?write:read)(a.userId))throw new ShowcaseError(429,'RATE_LIMITED');return a;};
   const authenticated=new WeakMap<FastifyRequest,Actor>();
-  app.addHook('onRequest',async(req,reply)=>{reply.header('cache-control','private, no-store');authenticated.set(req,await actor(req,req.method!=='GET'));});
+  app.addHook('onRequest',async(req,reply)=>{reply.header('cache-control','private, no-store');authenticated.set(req,await actor(req,req.method!=='GET'&&req.method!=='HEAD'));});
   const current=(req:FastifyRequest)=>{const a=authenticated.get(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');return a;};
   app.setErrorHandler((err,req,reply)=>{
     if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});
@@ -47,7 +48,8 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
   app.delete('/craft/collections/:id',async(req)=>collections.remove(current(req),parse(ById,req.params).id));
   app.get('/craft/cards',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return service.list(a,scope,q);});
   app.post('/craft/cards',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await service.create(current(req),parse(Create,req.body))));
-  app.get('/craft/cards/:id/media',async(req,reply)=>{const file=await service.media(current(req),parse(ById,req.params).id);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
+  app.get('/craft/cards/:id/media',{exposeHeadRoute:false},async(req,reply)=>{const query=parse(z.object({revision:QueryRevision.optional()}).strict(),req.query);const file=await service.media(current(req),parse(ById,req.params).id,query.revision??null);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
+  app.head('/craft/cards/:id/media',async(req,reply)=>{const query=parse(z.object({revision:QueryRevision}).strict(),req.query);await service.mediaAccess(current(req),parse(ById,req.params).id,query.revision);return reply.code(204).send();});
   app.put('/craft/cards/:id',async(req)=>service.edit(current(req),parse(ById,req.params).id,parse(Edit,req.body)));
   app.post('/craft/cards/:id/review',async(req)=>{const review=parse(CardReview,req.body);return service.review(current(req),parse(ById,req.params).id,review.approved,review.revision,review.moderationRevision,review.reason);});
   app.post('/craft/cards/:id/withdraw',async(req)=>service.withdraw(current(req),parse(ById,req.params).id,parse(z.object({moderationRevision:Revision}).strict(),req.body).moderationRevision));

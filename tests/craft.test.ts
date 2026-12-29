@@ -57,6 +57,23 @@ describe('Meisterstücke',()=>{
     expect((await app.inject({method:'POST',url:'/craft/collections/'+card+'/review',payload:{approved:false,revision:1,reason:'unbounded personal text'}})).statusCode).toBe(400);
     expect(db.query).not.toHaveBeenCalled();await app.close();
   });
+  it('revalidates exact media revisions without selecting media bytes and uses private read limits',async()=>{
+    const db={query:vi.fn(async(_sql:string,_params?:unknown[])=>({rows:[{ok:1}],rowCount:1}))};
+    let allowed=false;
+    const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>allowed?{userId:user,role:'CUSTOMER'}:null});
+    const path='/craft/cards/'+card+'/media';
+    expect((await app.inject({method:'HEAD',url:path+'?revision=1'})).statusCode).toBe(401);
+    allowed=true;
+    for(const query of ['', '?revision=0','?revision=1.5','?revision=2147483648','?revision=1&extra=x'])expect((await app.inject({method:'HEAD',url:path+query})).statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+    for(let i=0;i<12;i++){
+      const res=await app.inject({method:'HEAD',url:path+'?revision=2'});
+      expect(res.statusCode).toBe(204);expect(res.body).toBe('');expect(res.headers['cache-control']).toBe('private, no-store');
+    }
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining('SELECT 1 FROM craft_cards'),[user,card,false,2]);
+    expect(db.query.mock.calls.every(([sql])=>!String(sql).includes('c.data'))).toBe(true);
+    await app.close();
+  });
   it('authenticates before accepting uploads and protects reviews',async()=>{
     const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
     let role: 'CUSTOMER'|'SPECIALIST'|'ADMIN'|null=null;

@@ -87,10 +87,16 @@ export class CraftService {
       return {id,status:'pending',revision:row.revision,moderationRevision:row.moderation_revision};
     });
   }
-  async media(actor:Actor,id:string) {
-    const {rows}=await this.db.query<{mime:string;data:Buffer}>(`SELECT c.mime,c.data FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved')`,[actor.userId,id,actor.role==='ADMIN']);
+  async media(actor:Actor,id:string,revision:number|null=null) {
+    const {rows}=await this.db.query<{mime:string;data:Buffer}>(`SELECT c.mime,c.data FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND ($4::integer IS NULL OR c.revision=$4)`,[actor.userId,id,actor.role==='ADMIN',revision]);
     if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
     return rows[0];
+  }
+  async mediaAccess(actor:Actor,id:string,revision:number){
+    // Revalidate after a body transfer, without reading or transferring its
+    // bytes again. Stale or hidden cards are indistinguishable from missing.
+    const {rows}=await this.db.query(`SELECT 1 FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND c.revision=$4`,[actor.userId,id,actor.role==='ADMIN',revision]);
+    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
   }
   async review(actor:Actor,id:string,approved:boolean,revision:number,moderationRevision:number,reason:ReviewReason) {
     if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');

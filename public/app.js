@@ -236,7 +236,8 @@ function form(fields, label, submit) {
   return a11y.bindForm(node,label);
 }
 
-function clearLocalSession(){window.SpeziellCraft.clear();sessionEpoch++;token=null;localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
+function clearLocalSession(preserveStored=false){window.SpeziellCraft.clear();sessionEpoch++;token=null;if(!preserveStored)localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
+window.addEventListener('storage',event=>{if(event.key==='token'&&token&&event.newValue!==token){clearLocalSession(true);notice('Sitzung in einem anderen Tab gewechselt. Bitte neu anmelden.',true);}});
 async function signOut(){
   const previous=token;
   const epoch=clearLocalSession();msg.dataset.logoutStatus='pending';notice('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
@@ -295,6 +296,7 @@ function showRecovery(){
   a11y.prepare(view);
 }
 async function showHome(moveFocus=true) {
+  window.SpeziellCraft.closePreviews();
   craftGalleryRequest++;
   if (!token) return showLogin(moveFocus);
   const me = await api('GET', '/me');
@@ -344,9 +346,11 @@ async function showHome(moveFocus=true) {
   if(moveFocus)a11y.focusHeading(view);
 }
 
-async function craftGalleryMedia(id){
-  const epoch=sessionEpoch,res=await fetch('/craft/cards/'+encodeURIComponent(id)+'/media',{headers:{authorization:'Bearer '+token},cache:'no-store'});
-  assertSession(epoch);if(!res.ok)throw new Error('Medium nicht mehr verfügbar.');const blob=await res.blob();assertSession(epoch);return blob;
+async function craftGalleryMedia(row,signal){
+  const epoch=sessionEpoch,requestToken=token;
+  return window.SpeziellCraft.loadRemote(row,signal,requestToken,()=>assertSession(epoch),()=>{
+    if(epoch===sessionEpoch&&token===requestToken){clearLocalSession();notice('Sitzung beendet. Bitte neu anmelden.',true);}
+  });
 }
 function craftFavoriteControls(initialIds,onChange){
   const saved=new Set(initialIds),controls=new Map(),busy=new Set();
@@ -372,6 +376,7 @@ function craftFavoriteControls(initialIds,onChange){
   };
 }
 async function showInspiredInquiry(me,row){
+  window.SpeziellCraft.closePreviews();
   if(me.role!=='CUSTOMER'||row.status!=='approved')throw new Error('Diese Inspiration ist nicht verfügbar.');
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const {niches}=await api('GET','/niches');assertSession(epoch);
@@ -390,6 +395,7 @@ async function showInspiredInquiry(me,row){
   view.className='account-layout';view.replaceChildren(panel);a11y.prepare(view);a11y.focusHeading(view);
 }
 async function showCraftFavorites(me){
+  window.SpeziellCraft.closePreviews();
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const {cards}=await api('GET','/craft/favorites');assertSession(epoch);
   if(requestId!==craftGalleryRequest||view.firstElementChild!==oldView)return;
@@ -401,6 +407,7 @@ async function showCraftFavorites(me){
   updateCount();view.className='account-layout';view.replaceChildren(content);a11y.prepare(view);a11y.focusHeading(view);
 }
 async function showCraftGallery(me,filters={category:'',q:''}) {
+  window.SpeziellCraft.closePreviews();
   const epoch=sessionEpoch,requestId=++craftGalleryRequest,oldView=view.firstElementChild;
   const {category='',q='',specialist=''}=filters;
   const path=(kind,cursor)=>{const p=new URLSearchParams({scope:'feed'});if(category)p.set('category',category);if(q)p.set('q',q);if(specialist)p.set('specialist',specialist);if(cursor)p.set('cursor',cursor);return '/craft/'+kind+'?'+p.toString();};
@@ -452,6 +459,7 @@ const pairs = (data) => el('ul', null, ...Object.entries(data).map(([k, v]) =>
   el('li', { textContent: k + ': ' + (v !== null && typeof v === 'object' ? JSON.stringify(v) : v) })));
 
 async function showMessageInbox(){
+  window.SpeziellCraft.closePreviews();
   craftGalleryRequest++;
   const me=await api('GET','/me');
   if(me.role==='ADMIN'){await showHome();return;}
@@ -540,6 +548,7 @@ function threadPanel(chat,me,writable){
 }
 
 async function showInquiry(id, me, openThreadId=null) {
+  window.SpeziellCraft.closePreviews();
   craftGalleryRequest++;
   let selectedThread=null;
   const inquiry = await api('GET', '/inquiries/' + id);

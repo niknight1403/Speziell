@@ -173,3 +173,7 @@ select{white-space:normal}
 .craft-history-event { min-width:0; border:1px solid currentColor; border-radius:.6rem; padding:.55rem; }
 .craft-history-event p { margin:.25rem 0; }
 .craft-review-reason { width:100%; min-width:0; max-width:100%; }
+.craft-preview-state { min-width:0; overflow-wrap:anywhere; margin:.25rem 0; font-size:.9em; }
+.craft-preview-state:empty { display:none; }
+.craft-preview-state[data-phase=error] { color:var(--danger,#7c2d12); font-weight:600; }
+.craft-card button[hidden] { display:none; }
