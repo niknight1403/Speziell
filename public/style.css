@@ -177,3 +177,34 @@ select{white-space:normal}
 .craft-preview-state:empty { display:none; }
 .craft-preview-state[data-phase=error] { color:var(--danger,#7c2d12); font-weight:600; }
 .craft-card button[hidden] { display:none; }
+
+/* Unikate, same Atelier Signal palette and honest draft-only state. */
+.unikate-layout{display:flex;flex-direction:column;max-width:760px;gap:1rem}
+.unikate-layout>*{width:100%;min-width:0}
+.unikate-hero{background:var(--green);color:var(--surface);padding:clamp(1rem,3.8vw,1.65rem);border:0}
+.unikate-hero h1{font:700 clamp(1.7rem,6vw,2.4rem)/1.12 var(--serif);margin:.35rem 0 .65rem}
+.unikate-hero>p{color:#e1eadb}
+.unikate-categories{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}
+.unikate-categories span{color:var(--ink);background:var(--pale);border-radius:1rem;padding:.3rem .6rem;font-weight:650;font-size:.8rem;overflow-wrap:anywhere;max-width:100%}
+.unikate-hero .unikate-scope{border:1px solid #abb8a5;border-radius:.65rem;padding:.7rem;overflow-wrap:anywhere}
+.unikate-hero button{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+.unikate-hero button:focus-visible{outline-color:white}
+.unikate-own{min-width:0}
+.unikate-edit{min-width:0;border:1px solid var(--line);border-radius:.7rem;padding:.7rem;margin:.75rem 0}
+.unikate-edit summary{cursor:pointer;min-height:44px;font-weight:700;overflow-wrap:anywhere;align-content:center}
+.unikate-editor{min-width:0;padding:.3rem 0}
+.unikate-editor-grid,.unikate-dimensions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:0 .7rem}
+.unikate-dimensions label{min-width:0}
+.unikate-fieldset{min-width:0;border:1px solid var(--line);padding:.7rem;border-radius:.7rem;margin:.6rem 0}
+.unikate-fieldset legend{font-weight:750;max-width:100%;overflow-wrap:anywhere}
+.unikate-primary{background:var(--green);width:100%;margin-right:0}
+.unikate-grid{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));align-items:start}
+.unikate-card{background:var(--paper);border:1px solid var(--line);border-radius:1rem;padding:.9rem;min-width:0;overflow-wrap:anywhere}
+.unikate-card h3{font:700 1.25rem/1.2 var(--serif);margin:.7rem 0}
+.unikate-card-labels{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.unikate-draft-badge{background:#ffedc5;color:#644613;font-size:.82rem;font-weight:700;border-radius:.6rem;padding:.25rem .5rem}
+.unikate-price{font:700 1.45rem/1.2 var(--serif);color:var(--green)}
+.unikate-facts{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:.35rem .7rem;min-width:0}
+.unikate-facts dt{color:var(--muted);font-size:.82rem;font-weight:650}
+.unikate-facts dd{margin:0;min-width:0}
+@media(max-width:360px){.unikate-facts{grid-template-columns:minmax(0,1fr);gap:.15rem}.unikate-facts dd{margin-bottom:.4rem}}

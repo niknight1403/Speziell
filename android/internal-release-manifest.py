@@ -49,6 +49,7 @@ for number in (1, 2):
     assert archive and restored
     assert "PASS S29 original quiesced source canonical fingerprint unchanged" in report_text
     assert "PASS S41 actual integrated customer-specialist-admin" in report_text
+    assert "PASS M01 actual PostgreSQL authenticated private Unikate drafts" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})

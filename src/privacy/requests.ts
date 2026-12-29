@@ -17,12 +17,14 @@ const REFERENCES = {
   sentMessages: 'SELECT 1 FROM inquiry_messages WHERE sender_user_id=$1',
   ownedMedia: 'SELECT 1 FROM media_files WHERE owner_user_id=$1',
   craftFavorites: 'SELECT 1 FROM craft_favorites WHERE user_id=$1',
+  unikateDrafts: 'SELECT 1 FROM unikate_listings WHERE owner_user_id=$1',
+  unikateCreateReceipts: 'SELECT 1 FROM unikate_create_receipts WHERE owner_user_id=$1',
   pilotAudit: 'SELECT 1 FROM pilot_audit WHERE actor_id=$1',
   pilotInquiryLinks: 'SELECT 1 FROM pilot_inquiries WHERE operator_id=$1',
   pilotAttestations: 'SELECT 1 FROM speziell_pilot WHERE legal_verified_by=$1',
 } as const;
 type Reference = keyof typeof REFERENCES;
-const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id',
+const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_create_receipts.owner_user_id',
   'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by']);
 async function unknownUserReferences(db:Reader) {
   const {rows}=await db.query<{table: string; column: string; local: boolean; single: boolean}>(
@@ -65,6 +67,8 @@ const SECTIONS: Record<string,string> = {
   ownSentMessages:'SELECT id,inquiry_id,body,created_at FROM inquiry_messages WHERE sender_user_id=$1',
   involvedIncomingMessageMetadata:'SELECT m.id,m.inquiry_id,m.created_at FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles sp ON sp.id=m.specialist_id WHERE m.sender_user_id<>$1 AND (i.customer_id=$1 OR sp.user_id=$1)',
   ownMediaMetadata:'SELECT key,mime,octet_length(data) AS bytes,created_at FROM media_files WHERE owner_user_id=$1',
+  ownUnikateDrafts:'SELECT id,category,title,description,materials,width_mm,height_mm,depth_mm,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping,state,revision,rights_confirmed_at,created_at,updated_at FROM unikate_listings WHERE owner_user_id=$1',
+  ownUnikateCreateReceipts:'SELECT request_id,listing_id,created_at FROM unikate_create_receipts WHERE owner_user_id=$1',
   ownCraftModeration:'SELECT e.entity_type,e.entity_id,e.revision,e.event,e.actor_role,e.reason,e.status,e.created_at FROM craft_moderation_events e JOIN specialist_profiles sp ON sp.id=e.specialist_id WHERE sp.user_id=$1',
   ownCraftFavorites:'SELECT card_id,saved_at FROM craft_favorites WHERE user_id=$1',
   ownCraftCollections:'SELECT g.id,g.title,g.description,g.expected_count,g.status,g.revision,g.rights_confirmed_at,g.rights_withdrawn_at,g.submitted_at,g.reviewed_at,ARRAY(SELECT i.card_id FROM craft_collection_items i WHERE i.collection_id=g.id ORDER BY i.position) AS card_ids FROM craft_collections g JOIN specialist_profiles sp ON sp.id=g.specialist_id WHERE sp.user_id=$1',
@@ -115,6 +119,8 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM inquiry_messages WHERE created_at<$1) AS \"oldMessages\", "+
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
+    "(SELECT count(*)::int FROM unikate_listings WHERE updated_at<$1) AS \"oldUnikateDrafts\", "+
+    "(SELECT count(*)::int FROM unikate_create_receipts WHERE created_at<$1) AS \"oldUnikateCreateReceipts\", "+
     "(SELECT count(*)::int FROM craft_cards WHERE submitted_at<$1) AS \"oldCraftCards\", "+
     "(SELECT count(*)::int FROM craft_collections WHERE submitted_at<$1) AS \"oldCraftCollections\", "+
     "(SELECT count(*)::int FROM craft_moderation_events WHERE created_at<$1) AS \"oldCraftModeration\", "+
