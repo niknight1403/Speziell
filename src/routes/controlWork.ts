@@ -2,7 +2,7 @@ import type {FastifyPluginAsync,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {StudioRouteOptions} from './studio.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
-import {ControlWorkService,createWorkSchema,workActionSchema} from '../control-center/work.js';
+import {ControlWorkService,createWorkSchema,workActionSchema,servicePrepareSchema} from '../control-center/work.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 const empty=z.object({}).strict(),byId=z.object({id:z.string().uuid()}).strict();
@@ -20,5 +20,6 @@ export const controlWorkRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,
   app.get('/studio/control-work/sources',async req=>{parse(empty,req.query);return service.sources(current(req));});
   app.get('/studio/control-work/:id',async req=>{parse(empty,req.query);return service.get(current(req),parse(byId,req.params).id);});
   app.post('/studio/control-work',{bodyLimit:8192},async(req,reply)=>{const r=await service.create(current(req),parse(createWorkSchema,req.body));return reply.code(r.replayed?200:201).send(r);});
+  app.post('/studio/control-work/:id/service-prepare',{bodyLimit:1024},async req=>service.servicePrepare(current(req),parse(byId,req.params).id,parse(servicePrepareSchema,req.body)));
   app.post('/studio/control-work/:id/action',{bodyLimit:8192},async req=>service.action(current(req),parse(byId,req.params).id,parse(workActionSchema,req.body)));
 };

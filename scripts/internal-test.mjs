@@ -30,6 +30,7 @@ import {testUnikateDiscovery} from './internal-unikate-discovery.mjs';
 import {testUnikateModeration} from './internal-unikate-moderation.mjs';
 import {testUnikateIntegrated} from './internal-unikate-integrated.mjs';
 import {testControlCenter} from './internal-control-center.mjs';
+import {testControlAdapter} from './internal-control-adapter.mjs';
 import {testControlWork} from './internal-control-work.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
@@ -213,7 +214,7 @@ try{
   await testPilotEvidence({db,base,accounts});
   stage='S27-session-hardening';
   const startSibling=async(extra={})=>{
-    check(Object.entries(extra).every(([key,value])=>/^SPEZIELL_CAPABILITY_(CONTENT|ENGINEERING|BUILD|ROUTING|REVENUE)_(ENABLED|ENDPOINT|TOKEN|COST_POLICY)$/.test(key)&&typeof value==='string'),'I01_FIXTURE_CONFIGURATION_GUARD');
+    check(Object.entries(extra).every(([key,value])=>/^SPEZIELL_CAPABILITY_(CONTENT|ENGINEERING|BUILD|ROUTING|REVENUE)_(ENABLED|ENDPOINT|TOKEN|COST_POLICY|LOCAL_APPROVED)$/.test(key)&&typeof value==='string'),'I01_FIXTURE_CONFIGURATION_GUARD');
     // Reuse only the verified isolated DSN and generated secret, never ambient config.
     const siblingPort=await pickPort(),siblingBase='http://127.0.0.1:'+siblingPort;
     const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,PORT:String(siblingPort),
@@ -272,6 +273,8 @@ try{
   await runIsolatedStage(stageBase=>testControlCenter({db,base:stageBase,accounts,fakeAccount,startSibling}));
   stage='I02-control-work';
   await runIsolatedStage(stageBase=>testControlWork({db,base:stageBase,accounts,fakeAccount}));
+  stage='I03-control-adapter';
+  await runIsolatedStage(stageBase=>testControlAdapter({db,base:stageBase,accounts,fakeAccount,startSibling}));
   if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
     stage='S33-android-media-fixture';
     await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));

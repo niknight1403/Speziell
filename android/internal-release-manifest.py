@@ -55,6 +55,7 @@ for number in (1, 2):
     assert "PASS M04 actual PostgreSQL exact safety declarations" in report_text
     assert "PASS M05 actual integrated owner-admin-buyer Unikate lifecycle" in report_text
     assert "PASS I01 actual admin-only PostgreSQL overview" in report_text
+    assert "PASS I03 actual authenticated local service" in report_text
     assert "PASS I02 actual owner-bound PostgreSQL queue" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
