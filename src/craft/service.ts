@@ -5,6 +5,7 @@ import {ShowcaseError} from '../showcase/showcaseService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {cleanCraftMedia,decodeMedia} from './media.js';
 import {discovery,cursorPage,cursorTime,type DiscoveryInput,type CursorRow} from './discovery.js';
+import {safeCard} from './profiles.js';
 
 export const categories = ['besondere-boeden','fugenlos-stein-marmor','led-licht','wasser-glas','bewegliche-boeden','eigene-innovation'] as const;
 export type Category = typeof categories[number];
@@ -22,7 +23,7 @@ function cleanDetails(input:Details){
   return {category:input.category,title,description,materials:normalize(input.materials,200),technique:normalize(input.technique,240),applications:normalize(input.applications,320)};
 }
 const OWN = 'sp.user_id=$1';
-const COLS = 'c.id,c.category,c.title,c.description,c.materials,c.technique,c.applications,c.revision,c.mime,c.status,c.submitted_at,sp.company_name';
+const COLS = 'c.id,c.category,c.title,c.description,c.materials,c.technique,c.applications,c.revision,c.mime,c.status,c.submitted_at,sp.company_name,sp.id AS profile_id';
 const SOURCE = 'craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id';
 export const GLOBAL_BYTES = 24 * 1024 * 1024;
 export const USER_BYTES = 8 * 1024 * 1024;
@@ -35,15 +36,15 @@ export class CraftService {
     // cursors never broaden their scopes, or grant access to hidden cards.
     if(scope!=='feed'){
       const where=scope==='own'?OWN:'TRUE';
-      const {rows}=await this.db.query(`SELECT ${COLS} FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,page.category]);
-      return {cards:rows,nextCursor:null};
+      const {rows}=await this.db.query<Record<string,unknown>>(`SELECT ${COLS} FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,page.category]);
+      return {cards:rows.map(safeCard),nextCursor:null};
     }
     const {rows}=await this.db.query<CursorRow>(`SELECT ${COLS},${cursorTime('c.submitted_at')} AS cursor_at FROM ${SOURCE}
-      WHERE ($1::uuid IS NOT NULL) AND c.status='approved' AND ($2::text IS NULL OR c.category=$2)
-      AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(term) WHERE strpos(lower(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category,sp.company_name)),lower(q.term))=0)
+      WHERE ($1::uuid IS NOT NULL) AND c.status='approved' AND ($2::text IS NULL OR c.category=$2) AND ($7::uuid IS NULL OR c.specialist_id=$7)
+      AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(term) WHERE strpos(lower(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category)),lower(q.term))=0)
       AND ($4::timestamptz IS NULL OR c.submitted_at<$4::timestamptz OR (c.submitted_at=$4::timestamptz AND c.id>$5::uuid))
-      ORDER BY c.submitted_at DESC,c.id LIMIT $6`,[actor.userId,page.category,page.terms,page.time,page.id,page.limit+1]);
-    const result=cursorPage(rows,page);return {cards:result.items,nextCursor:result.nextCursor};
+      ORDER BY c.submitted_at DESC,c.id LIMIT $6`,[actor.userId,page.category,page.terms,page.time,page.id,page.limit+1,page.specialist]);
+    const result=cursorPage(rows,page);return {cards:result.items.map(safeCard),nextCursor:result.nextCursor};
   }
   async create(actor:Actor,input:Input) {
     if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');

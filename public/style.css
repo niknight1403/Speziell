@@ -143,3 +143,14 @@ select{white-space:normal}
 .craft-discovery-results>h3{margin:.5rem 0 .1rem;font-family:var(--serif)}
 .craft-discovery-results>.craft-byline{margin:0 0 .5rem}
 .craft-discovery-results>button{width:100%;margin:.65rem 0 0}
+
+/* S36: individual workshop profile, no contact details or fake scores. */
+.craft-profile-hero{background:var(--green);color:var(--surface);padding:1rem;border-radius:16px;min-width:0;overflow-wrap:anywhere;margin:.55rem 0 1rem}
+.craft-profile-hero h3{font:700 clamp(1.35rem,5vw,2rem)/1.2 var(--serif);margin:.4rem 0}
+.craft-profile-hero>p:last-child{font-size:.85rem;color:#e1eadb;margin:.7rem 0 0}
+.craft-profile-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:.5rem;margin:.75rem 0}
+.craft-profile-stats>div{background:var(--surface);color:var(--ink);border-radius:11px;padding:.65rem;display:grid;gap:.2rem;min-width:0}
+.craft-profile-stats strong{font:700 1.4rem/1.1 var(--serif);color:var(--green)}
+.craft-profile-stats span{font-size:.8rem;overflow-wrap:anywhere}
+.craft-profile-categories{display:flex;flex-wrap:wrap;gap:.4rem;min-width:0}
+.craft-profile-categories .craft-category{max-width:100%;overflow-wrap:anywhere}

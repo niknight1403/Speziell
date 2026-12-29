@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {cursorPage,discovery} from '../src/craft/discovery.js';
+import {safeRegion,safeMerchantLabel} from '../src/craft/profiles.js';
 const time='2027-01-01T10:00:00.123456Z',id='11111111-1111-4111-8111-111111111111';
 describe('craft discovery cursor',()=>{
   it('uses exact microseconds and binds normalized terms/category/kind, without exposing cursor internals in rows',()=>{
@@ -11,6 +12,15 @@ describe('craft discovery cursor',()=>{
     expect(restored.time).toBe(time);expect(restored.id).toBe(id);
     for(const input of [{q:'other',category:'wasser-glas'}, {q:'licht glas',category:'led-licht'}] as const)expect(()=>discovery('feed',{...input,cursor:token},'cards')).toThrow('CRAFT_CURSOR_INVALID');
     expect(()=>discovery('feed',{q:'licht glas',category:'wasser-glas',cursor:token},'collections')).toThrow('CRAFT_CURSOR_INVALID');
+  });
+  it('binds specialist filters and masks contact or location-like region values',()=>{
+    const request=discovery('feed',{specialist:id,limit:1},'cards');
+    const token=cursorPage([{id,cursor_at:time},{id:'22222222-2222-4222-8222-222222222222',cursor_at:time}],request).nextCursor!;
+    expect(discovery('feed',{specialist:id,cursor:token},'cards').id).toBe(id);
+    expect(()=>discovery('feed',{cursor:token},'cards')).toThrow('CRAFT_CURSOR_INVALID');
+    expect(safeRegion('Mönchengladbach')).toBe('Mönchengladbach');
+    expect(safeRegion('Straße 12, 52525')).toBe('Region nicht angegeben');
+    expect(safeMerchantLabel('Werkstatt test@example.invalid')).toContain('[Kontakt verborgen]');
   });
   it('rejects invalid format, impossible date and nonfeed pagination',()=>{
     const key=discovery('feed',{},'cards').filter;

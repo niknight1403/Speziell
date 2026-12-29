@@ -3,6 +3,7 @@ import type {Actor} from '../marketplace/marketplaceService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {discovery,cursorPage,cursorTime,type DiscoveryInput,type CursorRow} from './discovery.js';
+import {safeCollection} from './profiles.js';
 const canModerate=(actor:Actor)=>{if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');};
 const complete='count(c.id)=g.expected_count AND COALESCE(bool_and(c.status=\'approved\'),false)';
 const source=`craft_collections g JOIN specialist_profiles sp ON sp.id=g.specialist_id
@@ -14,27 +15,27 @@ export class CraftCollectionService{
     if(scope==='review')canModerate(actor);
     if(scope==='own'&&actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');
     const page=discovery(scope,input,'collections');
-    const fields=`g.id,g.title,g.description,g.expected_count,g.status,g.submitted_at,sp.company_name,
+    const fields=`g.id,g.title,g.description,g.expected_count,g.status,g.submitted_at,sp.company_name,g.specialist_id AS profile_id,
        (${complete}) AS members_ready,
-       COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'description',c.description,'materials',c.materials,'technique',c.technique,'applications',c.applications,'revision',c.revision,'category',c.category,'mime',c.mime,'status',c.status,'company_name',sp.company_name) ORDER BY i.position) FILTER(WHERE c.id IS NOT NULL),'[]'::jsonb) AS members`;
+       COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'description',c.description,'materials',c.materials,'technique',c.technique,'applications',c.applications,'revision',c.revision,'category',c.category,'mime',c.mime,'status',c.status,'company_name',sp.company_name,'profile_id',sp.id) ORDER BY i.position) FILTER(WHERE c.id IS NOT NULL),'[]'::jsonb) AS members`;
     if(scope!=='feed'){
       if(input.category!==undefined)throw new ShowcaseError(400,'VALIDATION_FAILED');
       const where=scope==='own'?'sp.user_id=$1':'TRUE';
-      const {rows}=await this.db.query(`SELECT ${fields} FROM ${source} WHERE ($1::uuid IS NOT NULL) AND ${where} GROUP BY g.id,sp.company_name ORDER BY g.submitted_at DESC,g.id LIMIT 60`,[actor.userId]);
-      return {collections:rows,nextCursor:null};
+      const {rows}=await this.db.query<Record<string,unknown>>(`SELECT ${fields} FROM ${source} WHERE ($1::uuid IS NOT NULL) AND ${where} GROUP BY g.id,sp.company_name ORDER BY g.submitted_at DESC,g.id LIMIT 60`,[actor.userId]);
+      return {collections:rows.map(safeCollection),nextCursor:null};
     }
     // First prove the whole exact collection is approved. Only then search
     // member metadata. An unpublished member cannot influence an internal feed result.
     const {rows}=await this.db.query<CursorRow>(`WITH visible AS (
       SELECT ${fields},${cursorTime('g.submitted_at')} AS cursor_at,
-        concat_ws(' ',g.title,g.description,sp.company_name,string_agg(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category),' ')) AS search_text
-      FROM ${source} WHERE ($1::uuid IS NOT NULL) AND g.status='approved'
+        concat_ws(' ',g.title,g.description,string_agg(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category),' ')) AS search_text
+      FROM ${source} WHERE ($1::uuid IS NOT NULL) AND g.status='approved' AND ($7::uuid IS NULL OR g.specialist_id=$7)
       AND ($4::timestamptz IS NULL OR g.submitted_at<$4::timestamptz OR (g.submitted_at=$4::timestamptz AND g.id>$5::uuid))
       GROUP BY g.id,sp.company_name HAVING ${complete} AND ($2::text IS NULL OR bool_or(c.category=$2))
-    ) SELECT id,title,description,expected_count,status,submitted_at,company_name,members_ready,members,cursor_at FROM visible
+    ) SELECT id,title,description,expected_count,status,submitted_at,company_name,profile_id,members_ready,members,cursor_at FROM visible
       WHERE NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(term) WHERE strpos(lower(search_text),lower(q.term))=0)
-      ORDER BY submitted_at DESC,id LIMIT $6`,[actor.userId,page.category,page.terms,page.time,page.id,page.limit+1]);
-    const result=cursorPage(rows,page);return {collections:result.items,nextCursor:result.nextCursor};
+      ORDER BY submitted_at DESC,id LIMIT $6`,[actor.userId,page.category,page.terms,page.time,page.id,page.limit+1,page.specialist]);
+    const result=cursorPage(rows,page);return {collections:result.items.map(safeCollection),nextCursor:result.nextCursor};
   }
   async create(actor:Actor,input:{title:string;description:string;cardIds:string[];rights:true}){
     if(actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');

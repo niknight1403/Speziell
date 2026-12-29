@@ -3,13 +3,14 @@ import {z} from 'zod';
 import type {StudioRouteOptions} from './studio.js';
 import {CraftCollectionService} from '../craft/collections.js';
 import {CraftService,categories} from '../craft/service.js';
+import {CraftProfileService} from '../craft/profiles.js';
 import {MAX_INPUT} from '../craft/media.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 const ById=z.object({id:z.string().uuid()}).strict();
 const Category=z.enum(categories);
-const List=z.object({scope:z.enum(['feed','own','review']).default('feed'),category:Category.optional(),q:z.string().max(100).optional(),limit:z.string().regex(/^(?:[1-9]|1[0-9]|2[0-4])$/).transform(Number).optional(),cursor:z.string().min(1).max(350).optional()}).strict();
+const List=z.object({scope:z.enum(['feed','own','review']).default('feed'),category:Category.optional(),q:z.string().max(100).optional(),limit:z.string().regex(/^(?:[1-9]|1[0-9]|2[0-4])$/).transform(Number).optional(),cursor:z.string().min(1).max(350).optional(),specialist:z.string().uuid().optional()}).strict();
 const CollectionCreate=z.object({title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),cardIds:z.array(z.string().uuid()).min(2).max(6).refine(v=>new Set(v).size===v.length),rights:z.literal(true)}).strict();
 const Revision=z.number().int().positive().max(2147483647);
 const details={category:Category,title:z.string().trim().min(3).max(100),description:z.string().trim().min(15).max(1200),materials:z.string().trim().max(200).optional(),technique:z.string().trim().max(240).optional(),applications:z.string().trim().max(320).optional(),rights:z.literal(true)};
@@ -17,7 +18,7 @@ const Create=z.object({...details,mime:z.enum(['image/jpeg','video/mp4']),base64
 const Edit=z.object({...details,revision:Revision}).strict();
 const CardReview=z.object({approved:z.boolean(),revision:Revision}).strict();
 export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
-  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
+  const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
   const actor=async(req:FastifyRequest,writeAction=false)=>{const a=await opts.getAuthUser(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');if(!(writeAction?write:read)(a.userId))throw new ShowcaseError(429,'RATE_LIMITED');return a;};
   const authenticated=new WeakMap<FastifyRequest,Actor>();
@@ -30,6 +31,7 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
     // Never log media bytes or user-entered descriptions.
     req.log.error('Craft gallery error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
   });
+  app.get('/craft/specialists/:id',async(req)=>profiles.get(current(req),parse(ById,req.params).id));
   app.get('/craft/collections',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return collections.list(a,scope,q);});
   app.post('/craft/collections',async(req,reply)=>reply.code(201).send(await collections.create(current(req),parse(CollectionCreate,req.body))));
   app.post('/craft/collections/:id/review',async(req)=>collections.review(current(req),parse(ById,req.params).id,parse(z.object({approved:z.boolean()}).strict(),req.body).approved));
