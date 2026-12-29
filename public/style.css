@@ -163,3 +163,10 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
 .piece-body .save-piece[aria-pressed=true]{background:var(--green);color:white}
 .piece-body h2{clear:both}
 .stars{font-weight:650;font-size:.92rem;color:#77470b}
+.gallery-head h1{font-size:clamp(2rem,7vw,4.7rem);overflow-wrap:anywhere}
+.wish-card h2,.portfolio h2{margin:.65rem 0;font:600 1.65rem/1.12 var(--serif)}
+.wish-card small{display:block;color:var(--muted)}
+.wish-card .reply{padding:1rem;background:var(--pale);margin:.8rem 0;border-radius:12px}
+.portfolio{padding:1rem 0;overflow-wrap:anywhere}
+.portfolio img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-bottom:.6rem}
+@media(max-width:390px){.section-nav{gap:0}.section-nav .nav-action{font-size:.64rem}}

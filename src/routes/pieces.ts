@@ -115,7 +115,7 @@ export const piecesRoutes:FastifyPluginAsync<MarketplaceRouteOptions>=async(app,
   const u=await opts.getAuthUser(req);
   if(!u)return reply.code(401).send({error:'UNAUTHORIZED'});
   const {rows}=await opts.db.query(`
-    SELECT p.id,visibility,title,details,category,cents,s.city,s.company_name,s.user_id=$1 AS mine,
+    SELECT p.id,p.maker,visibility,title,details,category,cents,s.city,s.company_name,s.user_id=$1 AS mine,
       EXISTS(SELECT 1 FROM piece_favorites f WHERE f.account=$1 AND f.piece=p.id) AS saved,
       ratings.stars,ratings.total,
       coalesce((SELECT json_agg(json_build_object('message',r.message,'email',r.email))

@@ -1,3 +1,4 @@
+import { wishesRoutes } from "./routes/wishes.js";
 import { piecesRoutes } from "./routes/pieces.js";
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +38,7 @@ await app.register(coreRoutes, { db, secret });
 await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
 await app.register(marketplaceRoutes, { db, getAuthUser });
 await app.register(piecesRoutes, { db, getAuthUser });
+await app.register(wishesRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
 await app.register(pilotRoutes, { db, getAuthUser });
 await app.register(speziellRoutes, {

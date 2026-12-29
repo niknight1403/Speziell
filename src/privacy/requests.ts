@@ -12,6 +12,7 @@ export function cutoffDate(value: string) {
   return date;
 }
 const REFERENCES = {
+  wishes:'SELECT 1 FROM wishes WHERE customer=$1',
   specialistProfiles: 'SELECT 1 FROM specialist_profiles WHERE user_id=$1',
   customerInquiries: 'SELECT 1 FROM inquiries WHERE customer_id=$1',
   sentMessages: 'SELECT 1 FROM inquiry_messages WHERE sender_user_id=$1',
@@ -23,7 +24,7 @@ const REFERENCES = {
   pilotAttestations: 'SELECT 1 FROM speziell_pilot WHERE legal_verified_by=$1',
 } as const;
 type Reference = keyof typeof REFERENCES;
-const KNOWN_USER_FKS = new Set(['piece_favorites.account','piece_requests.buyer','specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id',
+const KNOWN_USER_FKS = new Set(['wishes.customer','piece_favorites.account','piece_requests.buyer','specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id',
   'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by']);
 async function unknownUserReferences(db:Reader) {
   const {rows}=await db.query<{table: string; column: string; local: boolean; single: boolean}>(
@@ -52,6 +53,8 @@ const SECTIONS: Record<string,string> = {
   specialties:'SELECT sn.id,n.slug,sn.is_enabled,sn.method_summary_de,sn.custom_price_eur FROM specialist_niches sn JOIN specialist_profiles sp ON sp.id=sn.specialist_id JOIN niches n ON n.id=sn.niche_id WHERE sp.user_id=$1',
   favorites:'SELECT piece FROM piece_favorites WHERE account=$1',
   submittedReviews:'SELECT r.inquiry_id,r.rating FROM niche_reviews r JOIN inquiries i ON i.id=r.inquiry_id WHERE i.customer_id=$1',
+  wishes:'SELECT id,title,description,region,budget,status,created_at,expires_at FROM wishes WHERE customer=$1',
+  wishResponses:'SELECT r.wish,r.message,r.email FROM wish_responses r JOIN specialist_profiles s ON s.id=r.maker WHERE s.user_id=$1',
   ownPieces:'SELECT p.id,p.title,p.details,p.category,p.cents,p.visibility,p.created_at FROM pieces p JOIN specialist_profiles s ON s.id=p.maker WHERE s.user_id=$1',
   ownPieceRequests:'SELECT piece,message,email FROM piece_requests WHERE buyer=$1',
   portfolio:'SELECT pi.id,pi.specialist_niche_id,pi.title,pi.image_key FROM portfolio_items pi JOIN specialist_niches sn ON sn.id=pi.specialist_niche_id JOIN specialist_profiles sp ON sp.id=sn.specialist_id WHERE sp.user_id=$1',
