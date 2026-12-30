@@ -29,6 +29,7 @@ import { withInternalBrowser, waitFor } from './internal-browser.mjs';
 import { syntheticJpeg } from './synthetic-jpeg.mjs';
 import { testCraftQuality } from './internal-craft-quality.mjs';
 import { testContrast } from './internal-contrast.mjs';
+import { testReflowLayout } from './internal-reflow.mjs';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -2657,6 +2658,34 @@ try {
           });
           console.log('PASS S102 Chromium: actual Tab traversal matches visible DOM order on app/Studio login and authenticated App/Studio screens; keyboard navigation returns focus to destination headings, and the real synthetic Craft preview keyboard-close regression restores focus to its opener.');
           await testContrast(browser, s100AdminA, waitFor);
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/');
+          await waitFor(() => browser.visible('#entry input[type=email]'), 'S104_APP_LOGIN_MISSING');
+          await testReflowLayout(browser, 'APP_LOGIN');
+          const s104Customer = await s92CreateAccount('s104-customer', 'CUSTOMER');
+          await browser.login(s104Customer);
+          await waitFor(() => browser.visible('.atelier-hero'), 'S104_CUSTOMER_HOME_MISSING');
+          await testReflowLayout(browser, 'CUSTOMER_HOME');
+          await browser.evaluate("(()=>{const radio=document.querySelector('input[name=nicheId]');if(radio&&!radio.checked){radio.checked=true;radio.dispatchEvent(new Event('change',{bubbles:true}));}document.querySelector('.niche-submit')?.click();return true})()");
+          await waitFor(() => browser.visible('#inquiry-details'), 'S104_CUSTOMER_DETAILS_FORM_MISSING');
+          await testReflowLayout(browser, 'CUSTOMER_DETAILS_FORM');
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/');
+          await waitFor(() => browser.visible('#entry input[type=email]'), 'S104_ADMIN_LOGIN_MISSING');
+          await browser.login(s100AdminA);
+          await waitFor(() => browser.visible('.inquiry-list'), 'S104_ADMIN_HOME_MISSING');
+          await testReflowLayout(browser, 'ADMIN_HOME');
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/studio');
+          await waitFor(() => browser.visible('#main input[type=email]'), 'S104_STUDIO_LOGIN_MISSING');
+          await testReflowLayout(browser, 'STUDIO_LOGIN');
+          await browser.login(s100AdminA);
+          await waitFor(() => browser.visible('#control-work-section'), 'S104_STUDIO_ADMIN_MISSING');
+          await testReflowLayout(browser, 'STUDIO_ADMIN');
+          await browser.evaluate("Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='Pilot öffnen')?.click();true");
+          await waitFor(() => browser.visible('#pilot-audit-history'), 'S104_STUDIO_PILOT_MISSING');
+          await testReflowLayout(browser, 'STUDIO_PILOT');
+          console.log('PASS S104 Chromium reflow: no clipped forms, controls, or actions at 100%/200% text sizing across 320/390 px portrait and 844 px landscape on App/Studio login, customer, admin, and Pilot views.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {

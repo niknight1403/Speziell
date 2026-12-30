@@ -1,5 +1,6 @@
 // S28: real keyboard, DOM/AX and text/reflow checks inside S21's loopback fixture only.
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {testReflowLayout} from './internal-reflow.mjs';
 export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
   const customer=await fakeAccount('CUSTOMER'),specialist=accounts.find(a=>a.role==='SPECIALIST'),admin=accounts.find(a=>a.role==='ADMIN');
   let phase='PRECHECK';
@@ -25,16 +26,7 @@ export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
   async function setFields(b,selector,values){
     await b.evaluate("(()=>{const form=Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(f=>f.querySelector('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)'));if(!form)throw Error('form');const values="+JSON.stringify(values)+";for(const [name,value] of Object.entries(values)){const input=form.elements.namedItem(name)||Array.from(form.querySelectorAll('input,textarea,select')).find(e=>e.type===name);if(!input)throw Error('field');input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}return true})()");
   }
-  async function layout(b,label){
-    for(const [w,h,big] of [[320,844,false],[390,844,false],[844,390,false],[320,844,true]]){
-      await b.reflow(w,h,big);
-      const issues=await b.evaluate("(()=>{const root=document.documentElement;const controls=Array.from(document.querySelectorAll('button,a,input,select,textarea,summary')).filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&!e.classList.contains('skip-link'));return {overflow:root.scrollWidth>root.clientWidth+1,clipped:controls.filter(e=>{const r=e.getBoundingClientRect();return r.left< -2||r.right>root.clientWidth+2||(e.tagName==='BUTTON'&&(e.scrollWidth>e.clientWidth+2||e.scrollHeight>e.clientHeight+2));}).map(e=>e.tagName).slice(0,5),unlabelled:controls.filter(e=>e.matches('input:not([type=hidden]),select,textarea')&&!e.labels?.length&&!e.getAttribute('aria-label')&&!e.getAttribute('aria-labelledby')).length}})()");
-      check(!issues.overflow,'S28_'+label+'_DOCUMENT_OVERFLOW_'+w);
-      check(!issues.clipped.length,'S28_'+label+'_CLIPPED_CONTROL_'+w+'_'+issues.clipped.join('_'));
-      check(issues.unlabelled===0,'S28_'+label+'_MISSING_LABEL');
-    }
-    await b.reflow(390,844);
-  }
+  async function layout(b,label){await testReflowLayout(b,label);}
   async function keyboardLogin(b,account,studio=false,probe=false){
     const status=studio?'message':'msg',root=studio?'main':'view';
     await waitFor(()=>b.visible('input[type=email]:not(:disabled)'),'S28_LOGIN_MISSING');
@@ -202,6 +194,7 @@ export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
     check(JSON.stringify(initial)===JSON.stringify(await counters()),'S28_CONTACT_CREDIT_PILOT_STATE_CHANGED');
     const status=await legal();check(!status.imprintConfigured&&!status.privacyConfigured&&!status.publicSignupAllowed,'S28_LEGAL_GATES_CHANGED');
     check((await db.query("SELECT status FROM inquiries WHERE id=$1",[inquiryId])).rows[0].status==='BOOKED','S28_BOOKING_NOT_PERSISTED');
-    console.log('PASS S28 real Chromium Tab/Enter/radio arrows, visible focus, native skip/main, AX labels and validation errors, offline login and retained message retry, consent/quote/inbox/Studio/Pilot/logout; 320/390 px, 844 landscape, 200% text; actual PG inquiry/offer/book/message, contact grants revoked, credit and Pilot state unchanged, closed gates.');
+    console.log('PASS S28 real Chromium Tab/Enter/radio arrows, visible focus, native skip/main, AX labels and validation errors, offline login and retained message retry, consent/quote/inbox/Studio/Pilot/logout; actual PG inquiry/offer/book/message, contact grants revoked, credit and Pilot state unchanged, closed gates.');
+    console.log('PASS S104 real Chromium reflow: forms and visible actions fit at 100% and 200% text sizing on 320/390 px portrait and 844 px landscape across App and Studio screens.');
   }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S28_'+phase+'_'+code);}
 }
