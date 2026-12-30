@@ -12,9 +12,12 @@ export function cutoffDate(value: string) {
   return date;
 }
 const REFERENCES = {
+  wishes:'SELECT 1 FROM wishes WHERE customer=$1',
   specialistProfiles: 'SELECT 1 FROM specialist_profiles WHERE user_id=$1',
   customerInquiries: 'SELECT 1 FROM inquiries WHERE customer_id=$1',
   sentMessages: 'SELECT 1 FROM inquiry_messages WHERE sender_user_id=$1',
+  favorites:'SELECT 1 FROM piece_favorites WHERE account=$1',
+  pieceRequests: 'SELECT 1 FROM piece_requests WHERE buyer=$1',
   ownedMedia: 'SELECT 1 FROM media_files WHERE owner_user_id=$1',
   craftFavorites: 'SELECT 1 FROM craft_favorites WHERE user_id=$1',
   controlFollowups:'SELECT 1 FROM control_followups WHERE owner_user_id=$1',
@@ -34,8 +37,16 @@ const REFERENCES = {
   pilotAttestations: 'SELECT 1 FROM speziell_pilot WHERE legal_verified_by=$1',
 } as const;
 type Reference = keyof typeof REFERENCES;
-const KNOWN_USER_FKS = new Set(['specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id','craft_favorites.user_id','unikate_listings.owner_user_id','unikate_audit_events.owner_user_id','control_work_items.owner_user_id','control_followups.owner_user_id','unikate_reports.reporter_user_id','unikate_create_receipts.owner_user_id','unikate_seller_profiles.owner_user_id','unikate_favorites.user_id','unikate_inquiries.buyer_user_id','unikate_inquiries.seller_user_id',
-  'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by']);
+const KNOWN_USER_FKS = new Set([
+  'wishes.customer','piece_favorites.account','piece_requests.buyer',
+  'specialist_profiles.user_id','inquiries.customer_id','media_files.owner_user_id',
+  'craft_favorites.user_id','unikate_listings.owner_user_id','unikate_audit_events.owner_user_id',
+  'control_work_items.owner_user_id','control_followups.owner_user_id',
+  'unikate_reports.reporter_user_id','unikate_create_receipts.owner_user_id',
+  'unikate_seller_profiles.owner_user_id','unikate_favorites.user_id',
+  'unikate_inquiries.buyer_user_id','unikate_inquiries.seller_user_id',
+  'pilot_audit.actor_id','pilot_inquiries.operator_id','speziell_pilot.legal_verified_by',
+]);
 async function unknownUserReferences(db:Reader) {
   const {rows}=await db.query<{table: string; column: string; local: boolean; single: boolean}>(
     "SELECT r.relname AS \"table\",a.attname AS \"column\",n.nspname=current_schema() AS \"local\",cardinality(c.conkey)=1 AS \"single\" FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid JOIN pg_namespace n ON n.oid=r.relnamespace JOIN pg_attribute a ON a.attrelid=r.oid AND a.attnum=ANY(c.conkey) WHERE c.contype='f' AND c.confrelid='users'::regclass");
@@ -61,6 +72,12 @@ const SECTIONS: Record<string,string> = {
   account:'SELECT id,email,role,created_at FROM users WHERE id=$1',
   specialistProfile:'SELECT id,company_name,postal_code,city,latitude,longitude,service_radius_km,verified_master,response_hours_avg FROM specialist_profiles WHERE user_id=$1',
   specialties:'SELECT sn.id,n.slug,sn.is_enabled,sn.method_summary_de,sn.custom_price_eur FROM specialist_niches sn JOIN specialist_profiles sp ON sp.id=sn.specialist_id JOIN niches n ON n.id=sn.niche_id WHERE sp.user_id=$1',
+  favorites:'SELECT piece FROM piece_favorites WHERE account=$1',
+  submittedReviews:'SELECT r.inquiry_id,r.rating FROM niche_reviews r JOIN inquiries i ON i.id=r.inquiry_id WHERE i.customer_id=$1',
+  wishes:'SELECT id,title,description,region,budget,status,created_at,expires_at FROM wishes WHERE customer=$1',
+  wishResponses:'SELECT r.wish,r.message,r.email FROM wish_responses r JOIN specialist_profiles s ON s.id=r.maker WHERE s.user_id=$1',
+  ownPieces:'SELECT p.id,p.title,p.details,p.category,p.cents,p.visibility,p.created_at FROM pieces p JOIN specialist_profiles s ON s.id=p.maker WHERE s.user_id=$1',
+  ownPieceRequests:'SELECT piece,message,email FROM piece_requests WHERE buyer=$1',
   portfolio:'SELECT pi.id,pi.specialist_niche_id,pi.title,pi.image_key FROM portfolio_items pi JOIN specialist_niches sn ON sn.id=pi.specialist_niche_id JOIN specialist_profiles sp ON sp.id=sn.specialist_id WHERE sp.user_id=$1',
   reviews:'SELECT nr.id,nr.niche_id,nr.rating FROM niche_reviews nr JOIN specialist_profiles sp ON sp.id=nr.specialist_id WHERE sp.user_id=$1',
   tags:'SELECT st.tag FROM specialist_tags st JOIN specialist_profiles sp ON sp.id=st.specialist_id WHERE sp.user_id=$1',
@@ -97,6 +114,7 @@ const SECTIONS: Record<string,string> = {
   ownCraftCards:'SELECT c.id,c.category,c.title,c.description,c.materials,c.technique,c.applications,c.revision,c.moderation_revision,c.rights_withdrawn_at,c.mime,octet_length(c.data) AS bytes,c.status,c.rights_confirmed_at,c.submitted_at,c.reviewed_at FROM craft_cards c JOIN specialist_profiles sp ON sp.id=c.specialist_id WHERE sp.user_id=$1',
   ownShowcaseProjects:'SELECT p.id,p.inquiry_id,p.tag,p.region,p.title,p.room_type,p.budget_min_eur,p.budget_max_eur,p.duration_days,p.before_key,p.after_key,p.consent_at,p.created_at FROM showcase_projects p JOIN specialist_profiles sp ON sp.id=p.specialist_id WHERE sp.user_id=$1',
   customerProjectConsent:'SELECT p.id,p.inquiry_id,p.title,p.consent_at,p.created_at FROM showcase_projects p JOIN inquiries i ON i.id=p.inquiry_id WHERE i.customer_id=$1',
+  testCheckouts:'SELECT t.id,t.credits,t.cents,t.created_at,t.paid_at FROM test_checkouts t JOIN specialist_profiles s ON s.id=t.specialist_id WHERE s.user_id=$1',
   ownCredits:'SELECT l.id::text,l.delta,l.reason,l.ref_key,l.created_at FROM credit_ledger l JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1',
   ownLeadUnlocks:'SELECT l.inquiry_id,l.credits,l.unlocked_at,l.refunded_at FROM lead_unlocks l JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1',
   ownPaymentEventMetadata:"SELECT e.event_id,e.type,e.received_at FROM billing_events e JOIN credit_ledger l ON l.ref_key='purchase:'||e.event_id AND l.reason='PURCHASE' JOIN specialist_profiles sp ON sp.id=l.specialist_id WHERE sp.user_id=$1",

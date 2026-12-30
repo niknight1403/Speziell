@@ -14,6 +14,7 @@ export interface WebRouteOptions {
 }
 
 const FILES: Array<[url: string, file: string, type: string]> = [
+  ['/atelier.webp', 'atelier.webp', 'image/webp'],
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/anfrage', 'index.html', 'text/html; charset=utf-8'],
   ['/craft.js', 'craft.js', 'text/javascript; charset=utf-8'],

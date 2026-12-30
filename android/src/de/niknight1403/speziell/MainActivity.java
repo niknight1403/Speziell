@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback cb){
                 if(!OriginPolicy.allowed(origin)||!OriginPolicy.allowed(web.getUrl())){cb.invoke(origin,false,false);return;}
                 cancelGeo();geo=cb;geoOrigin=origin;
-                new AlertDialog.Builder(MainActivity.this).setTitle("Standort verwenden?").setMessage("Speziell verwendet den Standort nur für deine aktuelle Suche nach Fachbetrieben.")
+                new AlertDialog.Builder(MainActivity.this).setTitle("Standort verwenden?").setMessage("Speziell nutzt deinen Standort für die aktuelle Suche nach Betrieben oder Unikaten. Für Unikate werden gerundete Koordinaten übertragen. Du kannst auch einen ungefähren Standort zulassen.")
                     .setPositiveButton("Zulassen",(d,b)->{if(hasLocation())finishGeo(true);else requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION);})
                     .setNegativeButton("Ablehnen",(d,b)->finishGeo(false)).setOnCancelListener(d->finishGeo(false)).show();
             }

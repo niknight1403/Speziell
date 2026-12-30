@@ -1,4 +1,5 @@
 const ERRORS = {
+  CHECKOUT_UNAVAILABLE:'Der Stripe-Test ist gerade nicht erreichbar. Bitte versuche es später erneut.',
   INVALID_CREDENTIALS: 'E-Mail oder Passwort stimmt nicht.', UNAUTHORIZED: 'Bitte neu anmelden.',
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
@@ -176,6 +177,63 @@ function showLogin(moveFocus=false) {
   if(moveFocus)a11y.focusHeading(main);
 }
 
+const euros=value=>Number(value).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+const bookingDate=value=>new Date(value).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});
+
+function balancePanel(balance){
+  const rows=el('div',{className:'statement'});
+  const labels={PURCHASE:'Kauf',UNLOCK:'Kontakt freigeschaltet',REFUND:'Gutschrift',BOOST:'Projekt hervorgehoben'};
+  const refresh=button('Buchungen anzeigen',async()=>{
+    const data=await api('GET','/studio/billing');
+    refresh.textContent='Buchungen aktualisieren';
+    rows.replaceChildren(...listOr(data.history.map(entry=>el('div',{},
+      el('span',{},bookingDate(entry.created_at)+' · '+(labels[entry.reason]||entry.reason)),
+      el('strong',{},(entry.delta>0?'+':'')+entry.delta))),'Noch keine Buchungen.'));
+    if(Object.keys(data.packs).length){
+      rows.append(el('h3',{},'Stripe-Testbereich'),hint('Nur Testdaten verwenden. Keine Abbuchung und keine nutzbaren Credits.'));
+      if(/; wv\)/i.test(navigator.userAgent))rows.append(hint('Öffne das Studio für den Test im Browser.'));
+      else for(const [credits,cents] of Object.entries(data.packs)){
+        const id=crypto.randomUUID();
+        rows.append(button(credits+' Test-Credits · '+euros(cents/100),async()=>{
+          if(!confirm('Stripe im Testmodus öffnen? Verwende ausschließlich Testdaten.'))return;
+          const session=await api('POST','/studio/test-checkout',{id,credits:Number(credits)});
+          if(new URL(session.url).origin!=='https://checkout.stripe.com')throw new Error('Ungültiges Checkout-Ziel.');
+          location.assign(session.url);
+        }));
+      }
+    }
+    if(data.tests.length)rows.append(el('h3',{},'Testvorgänge'),...data.tests.map(t=>el('div',{},
+      el('span',{},bookingDate(t.created_at)+' · '+t.credits+' Test-Credits'),
+      el('strong',{},t.paid_at?'Test bestätigt':'Unbestätigt'))));
+  },true);
+  const panel=section('Guthaben',el('strong',{className:'balance'},balance+' Credits'),
+    hint('Eine Kontaktfreischaltung kostet 2 Credits, eine Hervorhebung 10 Credits. Hier findest du die letzten 20 Buchungen.'),refresh,rows);
+  const result=new URLSearchParams(location.search).get('checkout');
+  if(result==='return'||result==='cancel'){
+    panel.prepend(hint(result==='cancel'?'Test abgebrochen.':'Zurück von Stripe. Den Teststatus findest du unter Buchungen.'));
+    history.replaceState(null,'','/studio');
+    queueMicrotask(()=>{if(panel.isConnected){panel.scrollIntoView();refresh.click();}});
+  }
+  return panel;
+}
+
+function monthlyFees(){
+  const berlin=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit'}).format(new Date());
+  const month=field('Abrechnungsmonat',{type:'month',value:berlin,min:'2000-01',max:'9999-12',pattern:'[0-9]{4}-[0-9]{2}'});
+  const result=el('div',{className:'statement'});
+  let revision=0;
+  month.input.addEventListener('input',()=>{revision++;result.replaceChildren();});
+  const query=form([month],'Monat auswerten',async()=>{
+    const version=++revision;
+    const data=await api('GET','/reports/platform-fees?month='+encodeURIComponent(month.input.value));
+    if(version!==revision)return;
+    const total=data.rows.reduce((sum,row)=>sum+row.orders,0);
+    result.replaceChildren(el('strong',{className:'balance'},euros(data.totalFeeEur)),
+      hint(data.month+' · '+total+' abgeschlossene Aufträge · '+data.rows.length+' Betriebe'),
+      ...data.rows.map(row=>el('div',{},el('span',{},row.company_name+' · '+row.orders+'×'),el('strong',{},euros(row.fee_eur)))));
+  });
+  return section('Plattformgebühren',hint('Berechnete Provisionen aus abgeschlossenen Aufträgen nach Berliner Zeit. Zahlungseingänge werden hier nicht erfasst.'),query,result);
+}
 async function craftMedia(row,signal,kind='craft'){
   const epoch=sessionEpoch,requestToken=token;
   return window.SpeziellCraft.loadRemote(row,signal,requestToken,()=>assertSession(epoch),()=>{
@@ -373,6 +431,7 @@ async function showSpecialist() {
     ...craft,
     section(data.profile.company_name, hint(`Credits: ${data.credits}`), profileForm),
     section('Vorstellungsfoto und Referenzen', hint('Nur eigene, technisch geprüfte Fotos verwenden. Ein Foto ist im internen Test privat; öffentlich erst bei rechtlicher und öffentlicher Freigabe. Alte Platzhalter zählen nicht.'),...readyItems,coverForm),
+    balancePanel(data.credits),
     section('Projekte', ...listOr(projects, 'Noch keine Projekte.')),
     section('Neues Projekt', projectForm),
     section('Nachweise', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
@@ -628,6 +687,7 @@ async function showAdmin() {
   show(
     controlCenter(center),businessPanel(business),controlWorkPanel(work,sources?.sources),craft,collections,unikateReview,reports,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
+    monthlyFees(),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },
       el('h3', { textContent: `${p.company_name}: ${p.title}` }), hint(KINDS[p.kind]),
       button('Datei herunterladen', () => download(p.file_key), true),

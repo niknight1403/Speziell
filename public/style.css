@@ -100,6 +100,77 @@ button,select{overflow-wrap:anywhere}
 select{white-space:normal}
 @media (max-width:42rem){.section-nav .nav-action{flex-basis:min(100%,4rem)}}
 
+/* Werkstatt */
+:root{--ink:#172e29;--green:#164b40;--paper:#f8f6f1;--surface:#fffefa;--line:#deded4;--gold:#ffcf8d;--pale:#dcece4}
+.brand{font-size:2rem}
+.brand-mark{width:34px;height:34px;background:var(--ink);color:var(--gold);padding:6px;border-radius:11px}
+section,.editor{padding:clamp(1rem,3vw,1.65rem);box-shadow:0 6px 24px #172e2907}
+.auth-layout .welcome-panel,.atelier-hero,.gallery-head{
+ background:linear-gradient(95deg,#071d19f7,#0b211bbb 40%,#09171211 90%),url('/atelier.webp') center 53%/cover;
+ color:white;border-radius:22px;padding:clamp(1.3rem,5vw,3rem)
+}
+.welcome-panel h1,.gallery-head h1{font:500 clamp(3.2rem,7vw,5rem)/.97 var(--serif);letter-spacing:-.055em;margin:1.2rem 0}
+.welcome-panel em,.eyebrow{color:var(--gold)}
+.welcome-panel p:not(.eyebrow),.gallery-head p:last-child{max-width:23rem;line-height:1.55;text-wrap:pretty;margin-bottom:1rem}
+.welcome-panel button{background:var(--gold);border-color:transparent;color:var(--ink);padding:.8rem 1rem}
+.welcome-panel button+button{background:#10241fa3;color:white;border-color:#ffffff92}
+.auth-layout h2,.account-layout h2,.piece h2{font:600 1.55rem/1.16 var(--serif)}
+.auth-layout button[type=submit]{width:100%}
+.auth-layout section:not(.welcome-panel) p,.piece small,.gallery>p{font-size:.92rem;color:var(--muted)}
+.atelier-hero .atelier-art{display:none}
+.atelier-hero .hero-content{grid-column:1/-1;max-width:21rem}
+.section-nav{position:sticky;bottom:0;z-index:3;background:var(--surface);padding-bottom:max(.45rem,env(safe-area-inset-bottom));box-shadow:0 -8px 26px #13291e09}
+.section-nav .nav-action{flex:1 1 0;padding:.1rem;font-size:clamp(.65rem,2.7vw,.8rem)}
+main{scroll-padding-bottom:6rem}
+input,textarea,select,button,summary{scroll-margin-bottom:7rem}
+.gallery{display:block}
+.gallery-head,.filters,.piece-grid,.piece{min-width:0;overflow-wrap:anywhere}
+.filters,.piece-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}
+.filters{grid-template-columns:2fr 1fr auto;align-items:end;margin-top:1rem}
+.filters>*{margin:0;min-width:0}
+.piece{overflow:hidden;padding:0}
+.piece img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#ebe6da}
+.piece-body{padding:1.25rem}
+.piece h2{margin:.5rem 0}
+.piece strong{color:var(--green)}
+.description{white-space:pre-line}
+.editor{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin-top:1rem}
+summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;padding:.65rem 0}
+.consent input{display:inline;width:20px;height:20px;min-height:0;vertical-align:middle;accent-color:var(--green)}
+@media(max-width:620px){
+ .auth-layout .welcome-panel,.atelier-hero,.gallery-head{background-image:linear-gradient(15deg,#061915 2%,#091c18ba 49%,#08161233),url('/atelier.webp');background-position:66% center}
+ .welcome-panel button{width:100%;margin-right:0}
+ .filters{grid-template-columns:1fr;gap:.45rem}
+ .section-nav .nav-action{flex-basis:0}
+}
+.finder{grid-column:1/-1}
+.ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.8rem}
+.ideas button{display:grid;grid-template-columns:auto 1fr;align-content:start;gap:.45rem .7rem;text-align:left;background:var(--paper);color:var(--ink);border-color:var(--line);margin:0;padding:1.1rem}
+.ideas button:hover{border-color:var(--green)}
+.ideas span{grid-column:2;font-weight:400;font-size:.92rem;color:var(--muted)}
+.ideas .ui-icon{color:var(--green);width:1.45rem;height:1.45rem}
+.filters button,.piece-body button+button{background:var(--surface);color:var(--green)}
+@media(max-width:620px){
+ .gallery .filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .gallery .filters button{grid-column:1/-1;margin:0}
+ .gallery .filters select{padding-inline:.4rem}
+}
+.discovery-controls{display:flex;align-items:center;gap:.45rem 1.3rem;flex-wrap:wrap;margin:1rem 0 .45rem}
+.discovery-controls label{display:flex;align-items:center;gap:.55rem;margin:0;min-height:44px}
+.discovery-controls select{width:auto;margin:0}
+.gallery>small{color:var(--muted)}
+.piece-body .save-piece{float:right;margin:0 0 .6rem .5rem;background:var(--paper);color:var(--green);font-size:.87rem;border-radius:2rem;padding:.45rem .8rem}
+.piece-body .save-piece[aria-pressed=true]{background:var(--green);color:white}
+.piece-body h2{clear:both}
+.stars{font-weight:650;font-size:.92rem;color:#77470b}
+.gallery-head h1{font-size:clamp(2rem,7vw,4.7rem);overflow-wrap:anywhere}
+.wish-card h2,.portfolio h2{margin:.65rem 0;font:600 1.65rem/1.12 var(--serif)}
+.wish-card small{display:block;color:var(--muted)}
+.wish-card .reply{padding:1rem;background:var(--pale);margin:.8rem 0;border-radius:12px}
+.portfolio{padding:1rem 0;overflow-wrap:anywhere}
+.portfolio img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-bottom:.6rem}
+@media(max-width:390px){.section-nav{gap:0}.section-nav .nav-action{font-size:.64rem}}
+
 /* Craft innovation gallery: Atelier Signal, no fabricated sample work. */
 .craft-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.75rem;margin-top:.7rem;align-items:start}
 .craft-card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:.9rem;margin:.75rem 0;min-width:0;overflow-wrap:anywhere}

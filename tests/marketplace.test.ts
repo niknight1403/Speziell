@@ -158,8 +158,8 @@ describe('Routen und Sprint 20', () => {
 describe('Speziell: Monetarisierung und Schaufenster', () => {
   const secret = 'whsec_test';
   const event = (amount: number) => ({
-    id: 'evt_1', type: 'checkout.session.completed',
-    data: { object: { payment_status: 'paid', currency: 'eur', amount_subtotal: amount, metadata: { credits: '10', specialist_id: SPEC } } },
+    id: 'evt_1', livemode:true, type: 'checkout.session.completed',
+    data: { object: { id:'cs_live_fixture',mode:'payment',livemode:true,amount_total:amount,payment_status: 'paid', currency: 'eur', amount_subtotal: amount, metadata: { credits: '10', specialist_id: SPEC } } },
   });
   it('maskiert Kontaktdaten, aber keine Daten und Maße', () => {
     const out = maskContacts('Ruf 0171 2345678, +49 (0)30 1234567, a.b@firma.de, www.firma.de');

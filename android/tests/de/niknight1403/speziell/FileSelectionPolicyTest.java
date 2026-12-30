@@ -6,6 +6,10 @@ import java.util.Arrays;
 public final class FileSelectionPolicyTest {
     private static void check(boolean value,String name){if(!value)throw new AssertionError(name);}
     public static void main(String[] args) {
+        EnumSet<FileSelectionPolicy.Kind> pieces=FileSelectionPolicy.accepted(new String[]{"image/jpeg,image/png,image/webp"});
+        check(pieces.equals(EnumSet.of(FileSelectionPolicy.Kind.IMAGE)),"Unikate gallery accepts images only");
+        check(FileSelectionPolicy.allowedResult(pieces,"image/webp","unikat.webp"),"gallery WebP");
+        check(!FileSelectionPolicy.allowedResult(pieces,"application/pdf","unikat.jpg"),"gallery rejects disguised PDF");
         EnumSet<FileSelectionPolicy.Kind> generic=FileSelectionPolicy.accepted(new String[] {""});
         check(generic.contains(FileSelectionPolicy.Kind.IMAGE)&&generic.contains(FileSelectionPolicy.Kind.PDF),"legacy image/PDF");
         check(!generic.contains(FileSelectionPolicy.Kind.JSON),"generic JSON forbidden");

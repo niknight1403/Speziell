@@ -1,3 +1,6 @@
+import { checkoutRoutes } from "./routes/checkout.js";
+import { wishesRoutes } from "./routes/wishes.js";
+import { piecesRoutes } from "./routes/pieces.js";
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
 import { purgeExpiredRevocations } from './auth/revocations.js';
@@ -40,7 +43,11 @@ await app.register(webRoutes, { db, getAuthUser, publicDir: fileURLToPath(new UR
 await app.register(coreRoutes, { db, secret });
 await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
 await app.register(marketplaceRoutes, { db, getAuthUser });
+await app.register(piecesRoutes, { db, getAuthUser });
+await app.register(wishesRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
+await app.register(checkoutRoutes,{db,getAuthUser,publicUrl,enabled:process.env.SPEZIELL_TEST_CHECKOUT==="true"&&process.env.NODE_ENV!=="production",
+  testKey:process.env.STRIPE_TEST_SECRET_KEY,testSecret:process.env.STRIPE_TEST_WEBHOOK_SECRET});
 await app.register(controlCenterRoutes, { db, getAuthUser });
 await app.register(controlWorkRoutes, { db, getAuthUser });
 await app.register(controlBusinessRoutes, { db, getAuthUser });

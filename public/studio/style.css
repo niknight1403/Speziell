@@ -27,6 +27,10 @@ section ul,section ol{padding-inline-start:1.25rem}
 #pilot-evidence code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:.82rem;margin:.5rem 0}
 
 #message[data-kind=error]{color:var(--danger)}
+.balance{display:block;color:var(--green);font:600 clamp(1.65rem,5vw,2.4rem)/1.2 var(--serif);margin:.8rem 0;overflow-wrap:anywhere}
+.statement>div{border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45rem;padding:.8rem 0;overflow-wrap:anywhere}
+.statement>div strong{color:var(--green)}
+.statement:not(:empty){margin-top:1rem}
 
 /* I01: operator-only system dashboard, no synthetic metrics or remote health. */
 .center-shell{min-width:0;display:grid;gap:.8rem}
