@@ -15,6 +15,7 @@ import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
+import { collectReviewExport } from '../dist/privacy/requests.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -568,6 +569,97 @@ try {
   await restoredClient.end();
   restoredClient = undefined;
   console.log('PASS S49 local PostgreSQL 16 custom archive restored into a fresh database; post-restore UUIDs, foreign keys, history bigserial, and message sequence advanced without cleanup.');
+
+  const s62CustomerHash = 'S62_SYNTHETIC_CUSTOMER_PASSWORD_HASH_CANARY';
+  const s62SellerHash = 'S62_SYNTHETIC_SELLER_PASSWORD_HASH_CANARY';
+  const s62CustomerBody = 'S62_SYNTHETIC_CUSTOMER_OWN_MESSAGE_BODY';
+  const s62SellerBody = 'S62_SYNTHETIC_SELLER_FOREIGN_MESSAGE_BODY';
+  const s62CustomerBytes = Buffer.from('S62_SYNTHETIC_CUSTOMER_PRIVATE_MEDIA_BYTES');
+  const s62SellerBytes = Buffer.from('S62_SYNTHETIC_SELLER_PRIVATE_MEDIA_BYTES');
+  const s62Customer = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id,email',
+    [`s62-customer-${suffix}@example.invalid`, s62CustomerHash, 'CUSTOMER'],
+  )).rows[0];
+  const s62Seller = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id,email',
+    [`s62-seller-${suffix}@example.invalid`, s62SellerHash, 'SPECIALIST'],
+  )).rows[0];
+  const s62CustomerBaseline = await collectReviewExport(client, s62Customer.id);
+  const s62SellerBaseline = await collectReviewExport(client, s62Seller.id);
+  const s62Sections = Object.keys(s62CustomerBaseline.records);
+  check(s62Sections.length > 40 && s62Sections.length === Object.keys(s62SellerBaseline.records).length
+      && s62Sections.every((section) => Array.isArray(s62CustomerBaseline.records[section]) && Array.isArray(s62SellerBaseline.records[section])
+        && (section === 'account' || (s62CustomerBaseline.records[section].length === 0 && s62SellerBaseline.records[section].length === 0)))
+      && Object.values(s62CustomerBaseline.inventory.references).every((count) => count === 0)
+      && Object.values(s62SellerBaseline.inventory.references).every((count) => count === 0),
+    'S62_BASELINE_FOREIGN_OR_UNSCOPED_RECORD_EXPORTED');
+  const s62Profile = (await client.query(
+    'INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [s62Seller.id, 'S62 Synthetic Studio', '10115', 'Berlin', 52.53, 13.38, 30],
+  )).rows[0].id;
+  const s62Inquiry = (await client.query(
+    'INSERT INTO inquiries(customer_id,niche_id) VALUES ($1,$2) RETURNING id',
+    [s62Customer.id, nicheId],
+  )).rows[0].id;
+  await client.query("INSERT INTO inquiry_matches(inquiry_id,specialist_id,status) VALUES ($1,$2,'PENDING')", [s62Inquiry, s62Profile]);
+  await client.query(
+    'INSERT INTO inquiry_messages(inquiry_id,specialist_id,sender_user_id,body,client_message_id) VALUES ($1,$2,$3,$4,$5),($1,$2,$6,$7,$8)',
+    [s62Inquiry, s62Profile, s62Customer.id, s62CustomerBody, randomUUID(), s62Seller.id, s62SellerBody, randomUUID()],
+  );
+  const s62CustomerMediaKey = `${randomUUID()}.jpg`;
+  const s62SellerMediaKey = `${randomUUID()}.jpg`;
+  await client.query(
+    'INSERT INTO media_files(key,owner_user_id,mime,data) VALUES ($1,$2,$3,$4),($5,$6,$3,$7)',
+    [s62CustomerMediaKey, s62Customer.id, 'image/jpeg', s62CustomerBytes, s62SellerMediaKey, s62Seller.id, s62SellerBytes],
+  );
+  const s62Token = createToken(s62Customer.id, randomBytes(32).toString('hex'));
+  const s62TokenDigest = tokenDigest(s62Token);
+  await client.query('INSERT INTO revoked_sessions(token_hash,expires_at) VALUES ($1,to_timestamp($2))',
+    [s62TokenDigest, Math.floor(Date.now() / 1000) + 3600]);
+
+  const s62CustomerExport = await collectReviewExport(client, s62Customer.id);
+  const s62SellerExport = await collectReviewExport(client, s62Seller.id);
+  const s62CustomerJson = JSON.stringify(s62CustomerExport);
+  const s62SellerJson = JSON.stringify(s62SellerExport);
+  check(s62Sections.length === Object.keys(s62CustomerExport.records).length && s62Sections.length === Object.keys(s62SellerExport.records).length
+      && s62Sections.every((section) => Array.isArray(s62CustomerExport.records[section]) && Array.isArray(s62SellerExport.records[section])),
+    'S62_EXPORT_SECTION_INVENTORY_INCOMPLETE');
+  check(s62CustomerExport.accountId === s62Customer.id && s62CustomerExport.records.account[0]?.email === s62Customer.email
+      && s62SellerExport.accountId === s62Seller.id && s62SellerExport.records.account[0]?.email === s62Seller.email
+      && !s62CustomerJson.includes(s62Seller.email) && !s62SellerJson.includes(s62Customer.email),
+    'S62_FOREIGN_ACCOUNT_DATA_EXPORTED');
+  check(s62CustomerExport.records.ownInquiries.some((row) => row.id === s62Inquiry)
+      && s62SellerExport.records.ownInquiries.every((row) => row.id !== s62Inquiry),
+    'S62_CUSTOMER_INQUIRY_OWNER_SCOPE_WRONG');
+  check(s62CustomerExport.records.ownSentMessages.some((row) => row.body === s62CustomerBody)
+      && s62CustomerExport.records.ownSentMessages.every((row) => row.body !== s62SellerBody)
+      && s62SellerExport.records.ownSentMessages.some((row) => row.body === s62SellerBody)
+      && s62SellerExport.records.ownSentMessages.every((row) => row.body !== s62CustomerBody)
+      && s62CustomerExport.records.involvedIncomingMessageMetadata.length === 1
+      && s62CustomerExport.records.involvedIncomingMessageMetadata[0]?.inquiry_id === s62Inquiry
+      && s62SellerExport.records.involvedIncomingMessageMetadata.length === 1
+      && s62SellerExport.records.involvedIncomingMessageMetadata[0]?.inquiry_id === s62Inquiry
+      && s62CustomerExport.records.involvedIncomingMessageMetadata.every((row) => !('body' in row))
+      && s62SellerExport.records.involvedIncomingMessageMetadata.every((row) => !('body' in row))
+      && !s62CustomerJson.includes(s62SellerBody) && !s62SellerJson.includes(s62CustomerBody),
+    'S62_FOREIGN_MESSAGE_BODY_EXPORTED');
+  check(s62CustomerExport.records.involvedOfferRecords.some((row) => row.inquiry_id === s62Inquiry && row.status === 'PENDING')
+      && s62SellerExport.records.involvedOfferRecords.some((row) => row.inquiry_id === s62Inquiry && row.status === 'PENDING'),
+    'S62_ALLOWED_PARTICIPATION_METADATA_MISSING');
+  check(s62CustomerExport.records.ownMediaMetadata.length === 1 && s62CustomerExport.records.ownMediaMetadata[0]?.key === s62CustomerMediaKey
+      && s62SellerExport.records.ownMediaMetadata.length === 1 && s62SellerExport.records.ownMediaMetadata[0]?.key === s62SellerMediaKey
+      && s62CustomerExport.records.ownMediaMetadata.every((row) => !('data' in row))
+      && s62SellerExport.records.ownMediaMetadata.every((row) => !('data' in row))
+      && !s62CustomerJson.includes(s62SellerMediaKey) && !s62SellerJson.includes(s62CustomerMediaKey)
+      && !s62CustomerJson.includes(s62CustomerBytes.toString()) && !s62CustomerJson.includes(s62SellerBytes.toString())
+      && !s62SellerJson.includes(s62CustomerBytes.toString()) && !s62SellerJson.includes(s62SellerBytes.toString()),
+    'S62_FOREIGN_OR_RAW_MEDIA_EXPORTED');
+  check(!s62CustomerJson.includes(s62CustomerHash) && !s62CustomerJson.includes(s62SellerHash)
+      && !s62SellerJson.includes(s62CustomerHash) && !s62SellerJson.includes(s62SellerHash)
+      && !s62CustomerJson.includes(s62Token) && !s62CustomerJson.includes(s62TokenDigest)
+      && !s62SellerJson.includes(s62Token) && !s62SellerJson.includes(s62TokenDigest),
+    'S62_CREDENTIAL_OR_TOKEN_EXPORTED');
+  console.log(`PASS S62 synthetic two-account PostgreSQL export: ${s62Sections.length} sections returned arrays; own account/inquiry/message/media data scoped correctly, only participation metadata shared, password hashes, token/digest, foreign message bodies, and media bytes omitted.`);
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
