@@ -32,6 +32,28 @@ npm run privacy -- export --user-id <UUID> --execute --confirm-user <DIESELBE-UU
 
 Der JSON-Entwurf enthält ausdrücklich ausgewählte eigene Kontodaten und vorhandene Profil-/Referenz-/Anfragen-/Angebots-/Status-/Freigabe-/Abrechnungsdaten sowie Metadaten eigener Medien/zugehöriger Nachrichten und ggf. verknüpfter Pilotdaten. Er enthält **keine Passwort-Hashes, Zugriffstokens, fremden Nachrichtenkörper, Rohzahlungsereignisse oder Bild-/PDF-Dateiinhalte**. Kontaktdaten aus selbst eingegebenen Anfragen und eigene freie Texte können trotzdem Drittdaten enthalten. Mehr als 10.000 Zeilen je Abschnitt lösen einen manuellen Batch-Prüfblocker aus, keine stille Kürzung.
 
+Der aktuelle, interne JSON-Vertrag wird lokal gegen Implementierungstests geprüft:
+
+**JSON-Umschlagfelder (exakter Vertrag)**
+
+```text
+format accountId generatedAt reviewRequired scope omitted inventory records
+```
+
+**JSON-Abschnittsschlüssel (exakte `records`-Keys)**
+
+```text
+account specialistProfile specialties favorites submittedReviews wishes wishResponses ownPieces ownPieceRequests portfolio reviews tags travel proofs subscriptions ownInquiryCraftOrigins ownInquiries ownMessageReadMarkers contactConsentRecords ownInquiryDetails involvedOfferRecords involvedInquiryStatusHistory ownSentMessages involvedIncomingMessageMetadata ownMediaMetadata relatedControlFollowupMetadata ownControlFollowups ownControlWork ownControlServiceRuns ownControlWorkEvents ownUnikateAudit ownUnikateReports ownUnikateSellerProfile ownUnikateFavorites ownUnikateInquiries involvedUnikateInquiryMetadata ownUnikateDrafts ownUnikateMedia ownUnikateCreateReceipts ownCraftModeration ownCraftFavorites ownCraftCollections ownCraftCards ownShowcaseProjects customerProjectConsent testCheckouts ownCredits ownLeadUnlocks ownPaymentEventMetadata ownProjectBoosts ownLinkedPilotCandidate ownPilotOperatorMetadata ownPilotInquiryLinkMetadata ownPilotAttestationMetadata
+```
+
+**Exportierte `omitted`-Liste**
+
+- Passwort-Hash, Tokens und technische Geheimnisse
+- Nachrichteninhalte anderer Sender (manuelle Relevanz-/Drittrechte-Prüfung erforderlich)
+- Dateiinhalte (nur eigene Metadaten: gezielte sichere Kopien nach Prüfung)
+- Hosting-/Proxy-/Support-Logs, Sicherungen und externe Empfänger
+- Öffentlich recherchierte Pilotdaten ohne eindeutige Kontoverknüpfung, weitere Fälle zur manuellen Prüfung
+
 Vor jeder Weitergabe ist eine verantwortliche Person verpflichtet, die Vollständigkeit des Entwurfs, ggf. relevante empfangene Nachrichten und zugehörige Datei-/Foto-/PDF-Inhalte, Drittpersonenrechte, gesetzliche Ausnahmen, Logs/Sicherungen, externe Empfänger und nicht eindeutig verknüpfte Kandidaten-/Supportdaten gezielt zu prüfen. Auskunft und Datenübertragbarkeit können unterschiedliche Umfänge haben. Kein direkter Versand durch die CLI. Erst die geprüfte, erforderlichenfalls redigierte Kopie über einen sicheren verifizierten Kanal freigeben. Temporäre lokale Entwürfe anschließend entsprechend geprüfter interner Regel entfernen; Ticketabschluss dokumentieren.
 
 ### Löschung / Einschränkung

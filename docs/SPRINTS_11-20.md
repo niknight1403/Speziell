@@ -24,6 +24,6 @@ await app.register(marketplaceRoutes, { db, getAuthUser });
 
 ## Grenzen
 
-- Der Export enthält nur Anfragen, Betriebe, Matches und gesendete Nachrichten; er ist keine vollständige DSGVO-Auskunft.
+- `/me/export` liefert genau `userId`, `inquiries`, `businesses`, `matches`, `sentMessages` und `readMarkers`; es ist keine vollständige DSGVO-Auskunft.
 - Der Gebührenbericht ist keine Rechnung.
 - Ob ein abgelehnter Betrieb erneut anbieten darf, entscheidet der bestehende Angebotsweg; hier wird das nicht gesperrt.
