@@ -164,6 +164,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "SELECT "+
     "(SELECT count(*)::int FROM users WHERE created_at<$1) AS \"oldAccountCreations\", "+
     "(SELECT count(*)::int FROM inquiries WHERE updated_at<$1 AND status IN ('COMPLETED','CANCELED')) AS \"oldClosedInquiries\", "+
+    "(SELECT count(*)::int FROM wishes WHERE created_at<$1) AS \"oldWishes\", "+
     "(SELECT count(*)::int FROM inquiry_messages WHERE created_at<$1) AS \"oldMessages\", "+
     "(SELECT count(*)::int FROM inquiry_status_history WHERE changed_at<$1) AS \"oldStatusHistory\", "+
     "(SELECT count(*)::int FROM media_files WHERE created_at<$1) AS \"oldMedia\", "+
@@ -188,6 +189,7 @@ export async function retentionInventory(db:Reader, cutoff:Date) {
     "(SELECT count(*)::int FROM credit_ledger WHERE created_at<$1) AS \"oldCreditRecords\", "+
     "(SELECT count(*)::int FROM billing_events WHERE received_at<$1) AS \"oldBillingEvents\", "+
     "(SELECT count(*)::int FROM pilot_candidates WHERE created_at<$1) AS \"oldPilotCandidates\", "+
+    "(SELECT count(*)::int FROM pilot_inquiries WHERE linked_at<$1) AS \"oldPilotInquiryLinks\", "+
     "(SELECT count(*)::int FROM pilot_audit WHERE created_at<$1) AS \"oldPilotAudit\"",
     [cutoff])).rows[0];
   return {cutoff:cutoff.toISOString(),readOnly:true,counts:q,

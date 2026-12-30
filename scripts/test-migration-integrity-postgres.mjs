@@ -15,7 +15,7 @@ import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
-import { collectReviewExport } from '../dist/privacy/requests.js';
+import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -713,6 +713,66 @@ try {
       && s63ActualMessages.some((row) => row.body === s63NewMessage),
     'S63_CONCURRENT_UPDATE_NOT_COMMITTED');
   console.log('PASS S63 PostgreSQL repeatable-read export: concurrent email/message commit appeared in live state but not in the held snapshot; inventory and rows stayed consistent.');
+
+  const s64Operator = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s64-operator-${suffix}@example.invalid`, s62CustomerHash, 'CUSTOMER'],
+  )).rows[0];
+  const s64OldDate = new Date(Date.now() - 86_400_000);
+  await client.query(
+    'INSERT INTO wishes(customer,title,region,description,budget,created_at) VALUES ($1,$2,$3,$4,$5,$6)',
+    [s64Operator.id, 'S64 synthetic wish', 'Synthetic region', 'Synthetic retention fixture', 100, s64OldDate],
+  );
+  await client.query(
+    'INSERT INTO pilot_inquiries(inquiry_id,operator_id,evidence,linked_at) VALUES ($1,$2,$3,$4)',
+    [s62Inquiry, s64Operator.id, 'S64 synthetic operator link evidence', s64OldDate],
+  );
+  const s64KnownInventory = await accountInventory(client, s64Operator.id);
+  const s64Retention = await retentionInventory(client, new Date(Date.now() + 60_000));
+  check(s64KnownInventory.unknownForeignKeys === 0
+      && s64KnownInventory.references.wishes === 1
+      && s64KnownInventory.references.pilotInquiryLinks === 1
+      && s64KnownInventory.blockers.includes('pilotInquiryLinks')
+      && !s64KnownInventory.eligibleForUnusedAccountRowErasure
+      && s64Retention.counts.oldWishes >= 1
+      && s64Retention.counts.oldPilotInquiryLinks >= 1,
+    'S64_KNOWN_USER_FK_OR_RETENTION_INVENTORY_MISSING');
+  await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+  let s64KnownEraseCode = 'NO_ERROR';
+  try { await eraseUnusedAccount(client, s64Operator.id); }
+  catch (error) { s64KnownEraseCode = error?.code; }
+  await client.query('ROLLBACK');
+  check(s64KnownEraseCode === 'ERASURE_MANUAL_REVIEW_REQUIRED'
+      && (await client.query('SELECT id FROM users WHERE id=$1', [s64Operator.id])).rows.length === 1
+      && (await client.query('SELECT inquiry_id FROM pilot_inquiries WHERE inquiry_id=$1 AND operator_id=$2', [s62Inquiry, s64Operator.id])).rows.length === 1,
+    'S64_KNOWN_USER_FK_ERASURE_NOT_BLOCKED');
+
+  const s64UnreviewedUser = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s64-unreviewed-${suffix}@example.invalid`, s62CustomerHash, 'CUSTOMER'],
+  )).rows[0];
+  const s64UnknownTable = `s64_unknown_user_fk_${suffix}`;
+  await client.query(`CREATE TABLE ${quoteIdentifier(s64UnknownTable)} (user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE)`);
+  try {
+    await client.query(`INSERT INTO ${quoteIdentifier(s64UnknownTable)}(user_id) VALUES ($1)`, [s64UnreviewedUser.id]);
+    const s64UnknownInventory = await accountInventory(client, s64UnreviewedUser.id);
+    check(s64UnknownInventory.unknownForeignKeys === 1
+        && s64UnknownInventory.blockers.includes('schemaReviewRequired')
+        && !s64UnknownInventory.eligibleForUnusedAccountRowErasure,
+      'S64_UNKNOWN_USER_FK_NOT_DETECTED');
+    await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+    let s64UnknownEraseCode = 'NO_ERROR';
+    try { await eraseUnusedAccount(client, s64UnreviewedUser.id); }
+    catch (error) { s64UnknownEraseCode = error?.code; }
+    await client.query('ROLLBACK');
+    check(s64UnknownEraseCode === 'ERASURE_MANUAL_REVIEW_REQUIRED'
+        && (await client.query('SELECT id FROM users WHERE id=$1', [s64UnreviewedUser.id])).rows.length === 1
+        && (await client.query(`SELECT user_id FROM ${quoteIdentifier(s64UnknownTable)} WHERE user_id=$1`, [s64UnreviewedUser.id])).rows.length === 1,
+      'S64_UNKNOWN_USER_FK_ERASURE_CASCADE_OR_DELETE');
+  } finally {
+    await client.query(`DROP TABLE ${quoteIdentifier(s64UnknownTable)}`);
+  }
+  console.log('PASS S64 PostgreSQL user-FK and retention inventory: old wishes and pilot links are counted; known and newly introduced unknown user FKs both block unused-account erasure without cascading or deleting rows.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
