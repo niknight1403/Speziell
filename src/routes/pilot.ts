@@ -20,6 +20,7 @@ const action = z.object({ action: z.enum(['opt_in','approve','feedback','activat
   evidence: note, confirmed: z.literal(true), profileId: id.optional() }).strict();
 const inquiry = z.object({ inquiryId: id, evidence: note, confirmed: z.literal(true) }).strict();
 const decision = z.object({ decision: z.enum(['continue','revise','stop']), evidence: note, confirmed: z.literal(true) }).strict();
+const auditQuery = z.object({cursor:z.string().regex(/^[1-9][0-9]{0,18}$/).refine(value=>BigInt(value)<=9_223_372_036_854_775_807n).optional()}).strict();
 const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   const result = schema.safeParse(value);
   if (!result.success) throw new PilotError(400,'VALIDATION_FAILED');
@@ -29,7 +30,7 @@ const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
 export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions & { legalEnv?: LegalEnv }> = async (app,opts) => {
   const service = new PilotService(opts.db,()=>legalRevision(readLegalConfig(opts.legalEnv ?? process.env)));
   const allow = createRateLimiter(40,60_000);
-  type Req = { headers: Record<string,unknown>; body: unknown; params: unknown };
+  type Req = { headers: Record<string,unknown>; body: unknown; params: unknown; query: unknown };
   const authorized = async (req: Req, reply: FastifyReply, run: (actor: string) => Promise<unknown>) => {
     reply.header('cache-control','private, no-store');
     try {
@@ -45,6 +46,7 @@ export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions & { legalEnv?: L
     }
   };
   app.get('/studio/pilot',(req,reply) => authorized(req as Req,reply,()=>service.overview()));
+  app.get('/studio/pilot/audit',(req,reply) => authorized(req as Req,reply,actor=>service.auditPage(actor,parse(auditQuery,(req as Req).query).cursor)));
   app.get('/studio/pilot/evidence',(req,reply)=>authorized(req as Req,reply,()=>service.evidence()));
   app.post('/studio/pilot/control',(req,reply) => authorized(req as Req,reply,actor=>service.control(actor,parse(control,req.body).action)));
   app.post('/studio/pilot/legal',(req,reply) => authorized(req as Req,reply,actor=>{

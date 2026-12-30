@@ -498,6 +498,21 @@ async function showPilotEvidence(){
       ...Object.entries(r.currentCandidateStages).map(([stage,count])=>hint(PILOT_CANDIDATES[stage]+': '+count))));
 }
 
+const pilotAuditLabels={legal_notice_revision_invalidated:'Rechtstexte geändert',pilot_finished:'Pilot beendet',plan_reconciled:'Plan abgeglichen',control_start:'Pilot gestartet',control_pause:'Pilot pausiert',control_resume:'Pilot fortgesetzt',legal_attested:'Rechtliche Prüfung bestätigt',legal_revoked:'Rechtliche Freigabe widerrufen',candidate_imported:'Kandidat intern eingetragen',candidate_opt_in:'Einwilligung dokumentiert',candidate_approve:'Interne Freigabe dokumentiert',candidate_feedback:'Feedback dokumentiert',candidate_activate:'Profil intern verknüpft',candidate_withdraw:'Eintrag widerrufen',inquiry_linked:'Anfrage intern zugeordnet',decision_continue:'Ausweiten geprüft',decision_revise:'Überarbeitung dokumentiert',decision_stop:'Pilot gestoppt'};
+function pilotAuditPanel(){
+  const host=el('div',{id:'pilot-audit-history',className:'pilot-audit-history'});
+  const load=async(cursor=null,previous=[])=>{
+    const path='/studio/pilot/audit'+(cursor?'?cursor='+encodeURIComponent(cursor):'');
+    const result=await api('GET',path);if(!host.isConnected)return '';
+    const entries=result.events.map(event=>el('article',{className:'pilot-audit-event'},el('strong',{textContent:pilotAuditLabels[event.event]??'Interne Änderung'}),hint(new Date(event.createdAt).toLocaleString('de-DE'))));
+    host.replaceChildren(...previous,...entries);
+    if(result.nextCursor)host.append(button('Weitere Ereignisse laden',()=>load(result.nextCursor,[...previous,...entries])));
+    return entries.length?'Auditseite geladen.':'Keine eigenen Auditereignisse.';
+  };
+  host.append(button('Auditseite laden',()=>load()));
+  return section('Privates Auditprotokoll',hint('Nur deine Ereignistypen und Zeitpunkte. Keine Kandidaten-IDs, Kontaktdaten oder Freitextbelege.'),host);
+}
+
 async function showPilot() {
   const d = await api('GET', '/studio/pilot');
   const p = d.plan;
@@ -584,7 +599,7 @@ async function showPilot() {
       ...d.availableInquiries.map(i=>button('Zuordnung vorbereiten: '+i.region+' · '+i.id,async()=>{iid.input.value=i.id; return 'Bitte Nachweis eingeben und bestätigen.';},true)),
       links,...listOr(d.linked.map(i=>hint(i.inquiry_id+' · '+i.region+' · '+i.status)),'Noch keine Anfragen im Pilot zugeordnet.')),
     section('Pilotabschluss',d.decision?hint('Vorherige Entscheidung: '+d.decision+' · '+d.decisionEvidence):null,finish),
-    section('Privates Auditprotokoll',...listOr(d.audit.map(e=>hint(new Date(e.created_at).toLocaleString('de-DE')+' · '+e.event+(e.evidence?' · '+e.evidence:''))),'Noch keine Ereignisse.'))
+    pilotAuditPanel()
   );
 }
 

@@ -22,6 +22,7 @@ export class PilotError extends Error {
   constructor(public readonly status: number, public readonly code: string) { super(code); }
 }
 const conflict = (code: string): never => { throw new PilotError(409, code); };
+const AUDIT_PAGE_SIZE=20;
 
 export class PilotService {
   constructor(private readonly db: DbExecutor, private readonly noticeRevision: ()=>string|null = ()=>legalRevision(readLegalConfig(process.env))) {}
@@ -92,13 +93,22 @@ export class PilotService {
       const linked = (await tx.query('SELECT pi.inquiry_id,i.status,d.region,d.qualified_at,pi.linked_at FROM pilot_inquiries pi JOIN inquiry_details d ON d.inquiry_id=pi.inquiry_id JOIN inquiries i ON i.id=pi.inquiry_id ORDER BY pi.linked_at DESC LIMIT 200')).rows;
       const availableInquiries = (await tx.query("SELECT i.id,d.region,d.qualified_at FROM inquiries i JOIN inquiry_details d ON d.inquiry_id=i.id JOIN niches n ON n.id=i.niche_id WHERE i.created_at >= $1 AND i.created_at < $2 AND d.qualified_at >= $1 AND d.qualified_at < $2 AND i.status <> 'CANCELED' AND d.region IN ('heinsberg','52525') AND (n.slug IN ('mikrozement','sonderanfertigung') OR d.tags && ARRAY['mikrozement','sonderanfertigung']) AND NOT EXISTS (SELECT 1 FROM pilot_inquiries pi WHERE pi.inquiry_id=i.id) ORDER BY d.qualified_at DESC LIMIT 100",[p.started_at,p.ends_at])).rows;
       const matchingProfiles = (await tx.query("SELECT DISTINCT c.id AS candidate_id,sp.id AS profile_id,sp.company_name,sp.city,sp.postal_code FROM pilot_candidates c JOIN specialist_profiles sp ON lower(trim(sp.company_name))=lower(trim(c.name)) JOIN specialist_niches sn ON sn.specialist_id=sp.id JOIN niches n ON n.id=sn.niche_id JOIN specialist_niche_readiness r ON r.specialist_niche_id=sn.id AND r.ready WHERE c.status='feedback' AND n.slug=c.niche AND sn.is_enabled AND n.is_active LIMIT 200")).rows;
-      const audit = (await tx.query('SELECT id::text,event,candidate_id,evidence,created_at FROM pilot_audit ORDER BY created_at DESC,id DESC LIMIT 60')).rows;
       return { region: 'Heinsberg', postalCode: '52525', radiusKm: 30, durationDays: 14, start: p.started_at, end: p.ends_at,
         lastTickAt: p.state==='finished' && p.snapshot.state==='finished' ? p.last_tick_at : now, legalEvidence: p.legal_evidence, legalVerified: this.effectiveLegal(p), legalAttested: Boolean(p.legal_verified_at), legalNoticesConfigured: Boolean(p.current_notice_revision),
         canApproveOutreach: p.state === 'running' && this.effectiveLegal(p),
         plan, decision: p.decision, decisionEvidence: p.decision_evidence,
-        candidates, linked, availableInquiries, matchingProfiles, audit };
+        candidates, linked, availableInquiries, matchingProfiles };
     });
+  }
+  async auditPage(actorId:string,cursor?:string){
+    const cursorClause=cursor?' AND a.id<$2::bigint':'';
+    const values=cursor?[actorId,cursor]:[actorId];
+    const {rows}=await this.db.query<{id:string;event:string;createdAt:Date}>(
+      `SELECT a.id::text AS id,a.event,a.created_at AS "createdAt" FROM pilot_audit a WHERE a.actor_id=$1${cursorClause} ORDER BY a.id DESC LIMIT ${AUDIT_PAGE_SIZE+1}`,
+      values,
+    );
+    const page=rows.slice(0,AUDIT_PAGE_SIZE);
+    return {events:page.map(({event,createdAt})=>({event,createdAt})),nextCursor:rows.length>AUDIT_PAGE_SIZE?page.at(-1)!.id:null,limit:AUDIT_PAGE_SIZE};
   }
   /** A true read-only MVCC snapshot. Unlike dashboard GET, this never reconciles or audits. */
   async evidence(){

@@ -2377,6 +2377,142 @@ try {
               && s99AfterRetry[0].state === 'draft' && s99AfterRetry[0].revision === 1,
             'S99_EXPLICIT_RETRY_CREATED_DUPLICATE_OR_CHANGED_DRAFT');
           console.log('PASS S99 PostgreSQL/Chromium: the actual Studio follow-up form committed once before its loopback response was dropped; its focused accessible error restored an enabled submit button, no automatic retry occurred, and an explicit retry replayed HTTP 200 without a second row or revision.');
+
+          const s100AdminA = await s92CreateAccount('s100-owner-a', 'ADMIN');
+          const s100AdminB = await s92CreateAccount('s100-owner-b', 'ADMIN');
+          const s100Canaries = {
+            contact: `S100_CONTACT_${suffix}@example.invalid`,
+            phone: `S100_PHONE_${suffix}`,
+            freeText: `S100_FREE_TEXT_CANARY_${suffix}`,
+            secret: `S100_SECRET_CANARY_${suffix}`,
+          };
+          const s100Evidence = Object.values(s100Canaries).join(' · ');
+          for (let index = 0; index < 25; index += 1) {
+            await client.query(
+              `INSERT INTO pilot_audit(actor_id,event,candidate_id,evidence,created_at)
+               VALUES($1,'candidate_feedback',NULL,$2,clock_timestamp()+($3::int*interval '1 second'))`,
+              [s100AdminA.id, s100Evidence, index],
+            );
+          }
+          await client.query(
+            "INSERT INTO pilot_audit(actor_id,event,candidate_id,evidence) VALUES($1,'pilot_finished',NULL,$2)",
+            [s100AdminB.id, `S100_OWNER_B_${s100Canaries.secret}`],
+          );
+          const s100FixtureCount = (await client.query(
+            'SELECT count(*)::int AS count FROM pilot_audit WHERE actor_id=$1', [s100AdminA.id],
+          )).rows[0].count;
+          check(s100FixtureCount === 25, 'S100_SYNTHETIC_OWNER_FIXTURE_COUNT_WRONG');
+          const s100OwnerIndex = (await client.query(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname=$1 AND indexname='pilot_audit_owner_recent_idx'",
+            [schema],
+          )).rows[0]?.indexdef;
+          check(typeof s100OwnerIndex === 'string' && s100OwnerIndex.includes('(actor_id, id DESC)'),
+            'S100_OWNER_KEYSET_INDEX_MISSING');
+
+          await browser.logout('studio-token');
+          await browser.login(s100AdminA);
+          await waitFor(() => browser.visible('#control-work-section'), 'S100_ADMIN_A_STUDIO_MISSING');
+          const s100SessionOwnerMatches = await browser.evaluate(
+            `(()=>{const token=sessionStorage.getItem('studio-token');if(!token)return false;const encoded=token.split('.')[0].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(atob(encoded)).sub===${JSON.stringify(s100AdminA.id)}})()`,
+          );
+          check(s100SessionOwnerMatches, 'S100_BROWSER_SESSION_OWNER_MISMATCH');
+          const s100Fetch = (session, path) => session.evaluate(
+            `(async()=>{const r=await fetch(${JSON.stringify(path)},{headers:{authorization:'Bearer '+sessionStorage.getItem('studio-token')}});return {status:r.status,cache:r.headers.get('cache-control'),body:await r.json()}})()`,
+          );
+          const s100Overview = await s100Fetch(browser, '/studio/pilot');
+          check(s100Overview.status === 200 && !Object.hasOwn(s100Overview.body, 'audit')
+              && !Object.values(s100Canaries).some((value) => JSON.stringify(s100Overview.body).includes(value)),
+            'S100_OVERVIEW_STILL_EXPOSES_RAW_AUDIT');
+          const s100AfterOverviewCount = (await client.query(
+            'SELECT count(*)::int AS count FROM pilot_audit WHERE actor_id=$1', [s100AdminA.id],
+          )).rows[0].count;
+          check(s100AfterOverviewCount === 25, `S100_OVERVIEW_CHANGED_OWNER_AUDIT_COUNT_${s100AfterOverviewCount}`);
+          const s100First = await s100Fetch(browser, '/studio/pilot/audit');
+          const s100FirstJson = JSON.stringify(s100First.body);
+          check(s100First.status === 200 && s100First.cache === 'private, no-store'
+              && s100First.body.limit === 20 && s100First.body.events.length === 20
+              && typeof s100First.body.nextCursor === 'string'
+              && s100First.body.events.every((event) => event.event === 'candidate_feedback'
+                && Object.keys(event).sort().join(',') === 'createdAt,event')
+              && !Object.values(s100Canaries).some((value) => s100FirstJson.includes(value)),
+            'S100_FIRST_PAGE_BOUND_PROJECTION_OR_PRIVACY_FAILED');
+          const s100ExpectedCursor = (await client.query(
+            'SELECT a.id::text AS id FROM pilot_audit a WHERE a.actor_id=$1 ORDER BY a.id DESC OFFSET 19 LIMIT 1',
+            [s100AdminA.id],
+          )).rows[0]?.id;
+          const s100ExpectedRemaining = (await client.query(
+            'SELECT count(*)::int AS count FROM pilot_audit a WHERE a.actor_id=$1 AND a.id<$2::bigint',
+            [s100AdminA.id, s100ExpectedCursor],
+          )).rows[0].count;
+          check(s100ExpectedRemaining === 5, 'S100_OWNER_DATABASE_REMAINDER_NOT_FIVE');
+          check(s100First.body.nextCursor === s100ExpectedCursor, 'S100_CURSOR_DID_NOT_MATCH_OWNER_DATABASE_PAGE');
+          const s100Second = await s100Fetch(
+            browser, `/studio/pilot/audit?cursor=${encodeURIComponent(s100First.body.nextCursor)}`,
+          );
+          const s100PageTimes = [...s100First.body.events, ...s100Second.body.events].map((event) => event.createdAt);
+          check(s100Second.status === 200 && s100Second.body.limit === 20
+              && s100Second.body.events.length === 5 && s100Second.body.nextCursor === null,
+            'S100_SECOND_PAGE_BOUND_FAILED');
+          check(s100Second.body.events.every((event) => event.event === 'candidate_feedback'
+              && Object.keys(event).sort().join(',') === 'createdAt,event'),
+            'S100_SECOND_PAGE_PROJECTION_OR_OWNER_SCOPE_FAILED');
+          check(new Set(s100PageTimes).size === 25, 'S100_KEYSET_PAGES_OVERLAPPED_OR_SKIPPED');
+          check(Date.parse(s100First.body.events.at(-1).createdAt) > Date.parse(s100Second.body.events[0].createdAt),
+            'S100_KEYSET_PAGE_ORDER_NOT_CONTINUOUS');
+          const s100BadCursor = await s100Fetch(browser, '/studio/pilot/audit?cursor=9223372036854775808');
+          check(s100BadCursor.status === 400 && s100BadCursor.body.error === 'VALIDATION_FAILED',
+            'S100_OVERFLOW_CURSOR_NOT_REJECTED');
+
+          await browser.evaluate("(()=>{const button=Array.from(document.querySelectorAll('button')).find(node=>node.textContent.trim()==='Pilot öffnen');if(!button)throw Error('pilot');button.click();return true})()");
+          await waitFor(() => browser.visible('#pilot-audit-history'), 'S100_PILOT_AUDIT_PANEL_MISSING');
+          const s100UnloadedUi = await browser.evaluate(
+            "(()=>({events:document.querySelectorAll('#pilot-audit-history .pilot-audit-event').length,button:Array.from(document.querySelectorAll('#pilot-audit-history button')).some(node=>node.textContent.trim()==='Auditseite laden')}))()",
+          );
+          check(s100UnloadedUi.events === 0 && s100UnloadedUi.button, 'S100_AUDIT_DID_NOT_LOAD_ON_DEMAND');
+          await browser.evaluate("(()=>{const button=Array.from(document.querySelectorAll('#pilot-audit-history button')).find(node=>node.textContent.trim()==='Auditseite laden');if(!button)throw Error('load');button.click();return true})()");
+          await waitFor(() => browser.evaluate(
+            "document.querySelectorAll('#pilot-audit-history .pilot-audit-event').length===20",
+          ), 'S100_FIRST_UI_PAGE_NOT_RENDERED');
+          const s100UiFirst = await browser.evaluate(
+            "(()=>({text:document.querySelector('#main')?.innerText||'',more:Array.from(document.querySelectorAll('#pilot-audit-history button')).some(node=>node.textContent.trim()==='Weitere Ereignisse laden')}))()",
+          );
+          check(s100UiFirst.more && !Object.values(s100Canaries).some((value) => s100UiFirst.text.includes(value)),
+            'S100_UI_FIRST_PAGE_LEAKED_OR_MORE_BUTTON_MISSING');
+          await browser.evaluate("(()=>{const button=Array.from(document.querySelectorAll('#pilot-audit-history button')).find(node=>node.textContent.trim()==='Weitere Ereignisse laden');if(!button)throw Error('more');button.click();return true})()");
+          await waitFor(() => browser.evaluate(
+            "document.querySelectorAll('#pilot-audit-history .pilot-audit-event').length===25",
+          ), 'S100_SECOND_UI_PAGE_NOT_APPENDED');
+          const s100UiComplete = await browser.evaluate(
+            "(()=>({text:document.querySelector('#main')?.innerText||'',more:Array.from(document.querySelectorAll('#pilot-audit-history button')).some(node=>node.textContent.trim()==='Weitere Ereignisse laden')}))()",
+          );
+          check(!s100UiComplete.more && s100UiComplete.text.includes('Feedback dokumentiert')
+              && !Object.values(s100Canaries).some((value) => s100UiComplete.text.includes(value)),
+            'S100_UI_SECOND_PAGE_OR_PRIVACY_FAILED');
+
+          await withInternalBrowser(s90UiBase, async (browserB) => {
+            await browserB.go('/studio');
+            await browserB.login(s100AdminB);
+            await waitFor(() => browserB.visible('#control-work-section'), 'S100_ADMIN_B_STUDIO_MISSING');
+            const s100BPage = await s100Fetch(browserB, '/studio/pilot/audit');
+            const s100BJson = JSON.stringify(s100BPage.body);
+            check(s100BPage.status === 200 && s100BPage.body.events.length === 1
+                && s100BPage.body.events[0].event === 'pilot_finished'
+                && Object.keys(s100BPage.body.events[0]).sort().join(',') === 'createdAt,event'
+                && !s100BJson.includes(s100Canaries.secret) && !s100BJson.includes('candidate_feedback'),
+              'S100_ADMIN_OWNER_ISOLATION_FAILED');
+            await browserB.logout('studio-token');
+            await browserB.login(s92Specialist);
+            const s100Specialist = await s100Fetch(browserB, '/studio/pilot/audit');
+            const s100Anonymous = await browserB.evaluate(
+              "(async()=>{const r=await fetch('/studio/pilot/audit');return {status:r.status,cache:r.headers.get('cache-control'),body:await r.json()}})()",
+            );
+            check(s100Specialist.status === 403 && s100Specialist.cache === 'private, no-store'
+                && JSON.stringify(s100Specialist.body) === JSON.stringify({ error: 'FORBIDDEN' })
+                && s100Anonymous.status === 401 && s100Anonymous.cache === 'private, no-store'
+                && JSON.stringify(s100Anonymous.body) === JSON.stringify({ error: 'UNAUTHORIZED' }),
+              'S100_NON_ADMIN_OR_ANONYMOUS_AUDIT_ACCESS_NOT_DENIED');
+          });
+          console.log('PASS S100 PostgreSQL/Fastify/Chromium: the overview no longer returns audit evidence; owner-bound 20-row keyset pages expose only event type/time, a second admin sees only its own event, invalid cursors fail closed, and specialist/anonymous requests receive 403/401. The actual Studio panel loads pages on demand without contact, free-text, or secret canaries.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
