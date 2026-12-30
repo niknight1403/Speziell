@@ -1,10 +1,10 @@
 // S42: real PostgreSQL-16 migration-integrity test in a dedicated temporary local cluster.
 // The cluster binds only to 127.0.0.1, uses a fresh random data directory and credentials,
 // and is stopped and removed by exact owned path. No Docker, ambient DSN, or remote DB.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
@@ -133,17 +133,20 @@ const schema = `speziell_internal_test_${randomBytes(10).toString('hex')}`;
 const password = randomBytes(32).toString('base64url');
 const port = await freeLoopbackPort();
 const passwordFile = join(root, '.postgres-password');
+const pgPassFile = join(root, '.pgpass');
 const pgCtl = join(bin, 'pg_ctl');
 let started = false;
 let admin;
 let client;
 let referenceClient;
+let restoredClient;
 let completed = false;
 
 try {
   await chmod(root, 0o700);
   await writeFile(markerPath, marker, { mode: 0o600, flag: 'wx' });
   await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: 'wx' });
+  await writeFile(pgPassFile, `127.0.0.1:${port}:*:${role}:${password}\n`, { mode: 0o600, flag: 'wx' });
   const init = await command(join(bin, 'initdb'), [
     '-D', dataDir, '--username', role, '--pwfile', passwordFile,
     '--auth-host=scram-sha-256', '--auth-local=trust', '--encoding=UTF8', '--locale=C.UTF-8', '--no-instructions',
@@ -366,8 +369,119 @@ try {
   await referenceClient.end();
   referenceClient = undefined;
   console.log(`PASS S47 compared ${expectedInventory.tables.length} tables and ${expectedInventory.constraints.length} named constraints against direct migration replay; unexpected-table and missing-constraint probes were detected and restored.`);
+
+  const nicheId = '33333333-3333-4333-8333-333333333301';
+  const seedCustomerId = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s49-customer-${suffix}@example.invalid`, 'synthetic-s49-hash', 'CUSTOMER'],
+  )).rows[0].id;
+  const specialistUserId = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s49-specialist-${suffix}@example.invalid`, 'synthetic-s49-hash', 'SPECIALIST'],
+  )).rows[0].id;
+  const specialistId = (await client.query(
+    'INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [specialistUserId, 'S49 Synthetic Studio', '10115', 'Berlin', 52.53, 13.38, 30],
+  )).rows[0].id;
+  const seedInquiryId = (await client.query(
+    'INSERT INTO inquiries(customer_id,niche_id) VALUES ($1,$2) RETURNING id', [seedCustomerId, nicheId],
+  )).rows[0].id;
+  await client.query(
+    "INSERT INTO inquiry_matches(inquiry_id,specialist_id,status) VALUES ($1,$2,'PENDING')",
+    [seedInquiryId, specialistId],
+  );
+  const seedHistoryId = (await client.query(
+    'SELECT id::text AS id FROM inquiry_status_history WHERE inquiry_id=$1', [seedInquiryId],
+  )).rows[0]?.id;
+  check(seedHistoryId, 'S49_SOURCE_HISTORY_SEQUENCE_MISSING');
+  const seedMessage = (await client.query(
+    'INSERT INTO inquiry_messages(inquiry_id,specialist_id,sender_user_id,body,client_message_id) VALUES ($1,$2,$3,$4,$5) RETURNING id,message_seq::text AS message_seq',
+    [seedInquiryId, specialistId, seedCustomerId, 'synthetic S49 pre-restore message', randomUUID()],
+  )).rows[0];
+
+  const archivePath = join(root, `s49-${suffix}.dump`);
+  const pgToolEnv = {
+    ...safeEnv(), PGHOST: '127.0.0.1', PGPORT: String(port), PGUSER: role, PGPASSFILE: pgPassFile,
+  };
+  const dump = await command(join(bin, 'pg_dump'), [
+    '--format=custom', '--no-owner', '--no-privileges', `--schema=${schema}`,
+    `--file=${archivePath}`, `--dbname=${database}`,
+  ], { env: pgToolEnv, timeout: 60_000 });
+  check(dump.code === 0, 'S49_PG_DUMP_FAILED');
+  const archiveInfo = await stat(archivePath);
+  check(archiveInfo.size > 0 && archiveInfo.size <= 32 * 1024 * 1024, 'S49_ARCHIVE_SIZE_INVALID');
+
+  const restoreDatabase = `speziell_internal_test_restore_${suffix}`;
+  admin = new pg.Client({ connectionString: adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE "${restoreDatabase}"`);
+  await admin.end();
+  admin = undefined;
+  const restoreBaseDsn = `postgres://${role}:${password}@127.0.0.1:${port}/${restoreDatabase}`;
+  const restoreTarget = internalTarget({
+    SPEZIELL_INTERNAL_TEST: '1',
+    SPEZIELL_INTERNAL_TEST_DATABASE_URL: restoreBaseDsn,
+    SPEZIELL_INTERNAL_TEST_SCHEMA: schema,
+  });
+  admin = new pg.Client({ connectionString: restoreTarget.adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await assertDedicatedEmptyDb(admin, restoreTarget);
+  await admin.end();
+  admin = undefined;
+
+  const restored = await command(join(bin, 'pg_restore'), [
+    '--exit-on-error', '--no-owner', '--no-privileges', `--dbname=${restoreDatabase}`, archivePath,
+  ], { env: pgToolEnv, timeout: 60_000 });
+  check(restored.code === 0, 'S49_PG_RESTORE_FAILED');
+  restoredClient = new pg.Client({ connectionString: isolatedDsn(restoreTarget), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await restoredClient.connect();
+  await assertSchemaConnection(restoredClient, restoreTarget);
+  check((await restoredClient.query('SELECT id FROM inquiries WHERE id=$1', [seedInquiryId])).rows.length === 1, 'S49_RESTORED_REFERENCE_MISSING');
+
+  const newCustomerId = (await restoredClient.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s49-after-restore-${suffix}@example.invalid`, 'synthetic-s49-hash', 'CUSTOMER'],
+  )).rows[0].id;
+  const newInquiryId = (await restoredClient.query(
+    'INSERT INTO inquiries(customer_id,niche_id) VALUES ($1,$2) RETURNING id', [newCustomerId, nicheId],
+  )).rows[0].id;
+  const newHistoryId = (await restoredClient.query(
+    'SELECT id::text AS id FROM inquiry_status_history WHERE inquiry_id=$1', [newInquiryId],
+  )).rows[0]?.id;
+  check(newCustomerId !== seedCustomerId && newInquiryId !== seedInquiryId, 'S49_UUID_COLLISION_AFTER_RESTORE');
+  check(newHistoryId && BigInt(newHistoryId) > BigInt(seedHistoryId), 'S49_BIGSERIAL_DID_NOT_ADVANCE');
+
+  const newMessage = (await restoredClient.query(
+    'INSERT INTO inquiry_messages(inquiry_id,specialist_id,sender_user_id,body,client_message_id) VALUES ($1,$2,$3,$4,$5) RETURNING id,message_seq::text AS message_seq',
+    [seedInquiryId, specialistId, newCustomerId, 'synthetic S49 post-restore message', randomUUID()],
+  )).rows[0];
+  check(newMessage.id !== seedMessage.id && BigInt(newMessage.message_seq) > BigInt(seedMessage.message_seq), 'S49_MESSAGE_SEQUENCE_DID_NOT_ADVANCE');
+  const references = (await restoredClient.query(
+    'SELECT i.id,u.id AS customer_id,n.id AS niche_id FROM inquiries i JOIN users u ON u.id=i.customer_id JOIN niches n ON n.id=i.niche_id WHERE i.id=$1',
+    [newInquiryId],
+  )).rows[0];
+  check(references?.id === newInquiryId && references.customer_id === newCustomerId && references.niche_id === nicheId, 'S49_RESTORED_FOREIGN_KEYS_INVALID');
+  const messageReferences = (await restoredClient.query(
+    'SELECT m.id,i.id AS inquiry_id,p.id AS specialist_id FROM inquiry_messages m JOIN inquiries i ON i.id=m.inquiry_id JOIN specialist_profiles p ON p.id=m.specialist_id WHERE m.id=$1',
+    [newMessage.id],
+  )).rows[0];
+  check(messageReferences?.inquiry_id === seedInquiryId && messageReferences.specialist_id === specialistId, 'S49_MESSAGE_FOREIGN_KEYS_INVALID');
+  const sequenceValue = (await restoredClient.query(
+    "SELECT currval(pg_get_serial_sequence($1,'id')::regclass)::text AS value",
+    [`${schema}.inquiry_status_history`],
+  )).rows[0]?.value;
+  check(sequenceValue && BigInt(sequenceValue) >= BigInt(newHistoryId), 'S49_RESTORED_SEQUENCE_STATE_INVALID');
+  const distinctMessages = (await restoredClient.query(
+    'SELECT count(*)::int AS total,count(DISTINCT message_seq)::int AS distinct_count FROM inquiry_messages WHERE inquiry_id=$1 AND specialist_id=$2',
+    [seedInquiryId, specialistId],
+  )).rows[0];
+  check(distinctMessages.total >= 2 && distinctMessages.total === distinctMessages.distinct_count, 'S49_DUPLICATE_MESSAGE_SEQUENCE');
+  await restoredClient.end();
+  restoredClient = undefined;
+  console.log('PASS S49 local PostgreSQL 16 custom archive restored into a fresh database; post-restore UUIDs, foreign keys, history bigserial, and message sequence advanced without cleanup.');
   completed = true;
 } finally {
+  if (restoredClient) await restoredClient.end().catch(() => {});
   if (referenceClient) await referenceClient.end().catch(() => {});
   if (client) await client.end().catch(() => {});
   if (admin) await admin.end().catch(() => {});
