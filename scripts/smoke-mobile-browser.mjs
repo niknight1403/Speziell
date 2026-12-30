@@ -90,7 +90,7 @@ try{
   await layout('Login normal',390);
   await login(c.email);
   await waitFor(()=>visible('.atelier-hero'),'Kundenstart');
-  assert.equal(await val("document.querySelector('.hero-title').textContent.includes('Dein Wunsch.')"),true);
+  assert.equal(await val("document.querySelector('.hero-title').textContent.trim()==='Handwerk, das nicht jeder kann.'"),true);
   assert.equal(await val("document.querySelector('.inquiry-list').textContent.includes('Noch keine Anfragen.')"),true);
   const niches=(await (await fetch(base+'/niches')).json()).niches;
   assert.equal(await val("document.querySelectorAll('.niche-chip input[type=radio]').length"),niches.length);

@@ -14,6 +14,27 @@ import {testPilotEvidence} from './internal-pilot-evidence.mjs';
 import {testMessageInbox} from './internal-message-inbox.mjs';
 import {testQuoteIntegrity} from './internal-quote-integrity.mjs';
 import {testSpecialistReadiness} from './internal-specialist-readiness.mjs';
+import {testCraftCollections} from './internal-craft-collections.mjs';
+import {testCraftGallery} from './internal-craft-gallery.mjs';
+import {testCraftTechniques} from './internal-craft-techniques.mjs';
+import {testCraftDiscovery} from './internal-craft-discovery.mjs';
+import {testCraftProfiles} from './internal-craft-profiles.mjs';
+import {testCraftFavorites} from './internal-craft-favorites.mjs';
+import {testCraftInspiration} from './internal-craft-inspiration.mjs';
+import {testCraftModeration} from './internal-craft-moderation.mjs';
+import {testCraftQuality} from './internal-craft-quality.mjs';
+import {testCraftIntegrated} from './internal-craft-integrated.mjs';
+import {testUnikateDrafts} from './internal-unikate-drafts.mjs';
+import {testUnikateMedia} from './internal-unikate-media.mjs';
+import {testUnikateDiscovery} from './internal-unikate-discovery.mjs';
+import {testUnikateModeration} from './internal-unikate-moderation.mjs';
+import {testUnikateIntegrated} from './internal-unikate-integrated.mjs';
+import {testControlCenter} from './internal-control-center.mjs';
+import {testIntegratedSystem} from './internal-system-integrated.mjs';
+import {testControlBusiness} from './internal-control-business.mjs';
+import {testControlAdapter} from './internal-control-adapter.mjs';
+import {testControlWork} from './internal-control-work.mjs';
+import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -194,11 +215,12 @@ try{
   stage='S26-pilot-evidence';
   await testPilotEvidence({db,base,accounts});
   stage='S27-session-hardening';
-  const startSibling=async()=>{
+  const startSibling=async(extra={})=>{
+    check(Object.entries(extra).every(([key,value])=>/^SPEZIELL_CAPABILITY_(CONTENT|ENGINEERING|BUILD|ROUTING|REVENUE)_(ENABLED|ENDPOINT|TOKEN|COST_POLICY|LOCAL_APPROVED)$/.test(key)&&typeof value==='string'),'I01_FIXTURE_CONFIGURATION_GUARD');
     // Reuse only the verified isolated DSN and generated secret, never ambient config.
     const siblingPort=await pickPort(),siblingBase='http://127.0.0.1:'+siblingPort;
     const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,PORT:String(siblingPort),
-      PUBLIC_URL:siblingBase,MEDIA_URL:siblingBase+'/media',INTAKE_URL:siblingBase+'/anfrage'},stdio:['ignore','ignore','ignore']});
+      PUBLIC_URL:siblingBase,MEDIA_URL:siblingBase+'/media',INTAKE_URL:siblingBase+'/anfrage',...extra},stdio:['ignore','ignore','ignore']});
     let failed=false;child.on('error',()=>{failed=true;});
     try{
       await waitFor(async()=>{
@@ -219,6 +241,50 @@ try{
   const sessionProof=await runIsolatedStage(stageBase=>testSessionHardening({db,base:stageBase,accounts,authSecret,startSibling}));
   stage='S28-accessibility';
   await runIsolatedStage(stageBase=>testAccessibility({db,base:stageBase,accounts,profile,fakeAccount}));
+  stage='S31-craft-gallery';
+  await runIsolatedStage(stageBase=>testCraftGallery({db,base:stageBase,accounts}));
+  stage='S32-craft-collections';
+  await runIsolatedStage(stageBase=>testCraftCollections({db,base:stageBase,accounts,fakeAccount}));
+  stage='S34-craft-techniques';
+  await runIsolatedStage(stageBase=>testCraftTechniques({db,base:stageBase,accounts,fakeAccount}));
+  stage='S35-craft-discovery';
+  await runIsolatedStage(stageBase=>testCraftDiscovery({db,base:stageBase,accounts,fakeAccount}));
+  stage='S36-craft-profiles';
+  await runIsolatedStage(stageBase=>testCraftProfiles({db,base:stageBase,accounts,fakeAccount}));
+  stage='S37-craft-favorites';
+  await runIsolatedStage(stageBase=>testCraftFavorites({db,base:stageBase,accounts,fakeAccount}));
+  stage='S38-craft-inspiration';
+  await runIsolatedStage(stageBase=>testCraftInspiration({db,base:stageBase,accounts,fakeAccount}));
+  stage='S39-craft-moderation';
+  await runIsolatedStage(stageBase=>testCraftModeration({db,base:stageBase,accounts,fakeAccount}));
+  stage='S40-craft-quality';
+  await runIsolatedStage(stageBase=>testCraftQuality({db,base:stageBase,accounts,fakeAccount}));
+  stage='S41-craft-integrated';
+  await runIsolatedStage(stageBase=>testCraftIntegrated({db,base:stageBase,accounts,profile,fakeAccount}));
+  stage='M01-unikate-drafts';
+  await runIsolatedStage(stageBase=>testUnikateDrafts({db,base:stageBase,accounts,fakeAccount}));
+  stage='M02-unikate-media';
+  await runIsolatedStage(stageBase=>testUnikateMedia({db,base:stageBase,accounts,fakeAccount}));
+  stage='M03-unikate-discovery';
+  await runIsolatedStage(stageBase=>testUnikateDiscovery({db,base:stageBase,accounts,fakeAccount}));
+  stage='M04-unikate-moderation';
+  await runIsolatedStage(stageBase=>testUnikateModeration({db,base:stageBase,accounts,fakeAccount}));
+  stage='M05-unikate-integrated';
+  await runIsolatedStage(stageBase=>testUnikateIntegrated({db,base:stageBase,accounts,fakeAccount}));
+  stage='I01-control-center';
+  await runIsolatedStage(stageBase=>testControlCenter({db,base:stageBase,accounts,fakeAccount,startSibling}));
+  stage='I02-control-work';
+  await runIsolatedStage(stageBase=>testControlWork({db,base:stageBase,accounts,fakeAccount}));
+  stage='I03-control-adapter';
+  await runIsolatedStage(stageBase=>testControlAdapter({db,base:stageBase,accounts,fakeAccount,startSibling}));
+  stage='I04-control-business';
+  await runIsolatedStage(stageBase=>testControlBusiness({db,base:stageBase,accounts,profile,fakeAccount}));
+  stage='I05-system-integrated';
+  await runIsolatedStage(stageBase=>testIntegratedSystem({db,base:stageBase,accounts,profile,fakeAccount}));
+  if(process.env.SPEZIELL_ANDROID_MEDIA_FIXTURE_APK){
+    stage='S33-android-media-fixture';
+    await runIsolatedStage(stageBase=>testAndroidMediaFixture({db,base:stageBase,accounts}));
+  }
   stage='S29-backup-restore';
   // Quiesce *only* the owned local source server. No source writes during archive and checks.
   await stopChild(server);server=null;

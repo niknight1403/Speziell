@@ -3,6 +3,15 @@ const ERRORS = {
   INVALID_CREDENTIALS: 'E-Mail oder Passwort stimmt nicht.', UNAUTHORIZED: 'Bitte neu anmelden.',
   FORBIDDEN: 'Dafür fehlt dir die Berechtigung.', PROFILE_MISSING: 'Lege zuerst in der App dein Betriebsprofil an.',
   VALIDATION_FAILED: 'Bitte prüfe deine Eingaben.', INVALID_FILE: 'Nur Fotos und PDF-Dateien sind möglich.',
+  COLLECTION_LIMIT:'Maximal vier eigene Galerien im Testbetrieb.', COLLECTION_NOT_READY:'Die Galerie kann erst mit allen ursprünglichen freigegebenen Arbeitsproben freigegeben werden.',
+  CONTROL_WORK_UNAVAILABLE:'Aufgaben derzeit nicht verfügbar.', CONTROL_WORK_LIMIT:'Das interne Aufgabenlimit ist erreicht.', CONTROL_WORK_STATE:'Diese Aktion passt nicht zum aktuellen Aufgabenstatus.', CONTROL_REVISION_CONFLICT:'Die Aufgabe hat eine neuere Fassung. Bitte neu laden.', CONTROL_SOURCE_STALE:'Die Quelle ist nicht mehr in dieser Fassung freigegeben.', CONTROL_REQUEST_CONFLICT:'Dieser Auftrag wurde bereits mit anderen Angaben erstellt.', CONTROL_BRIEF_PRIVATE:'Bitte keine Kontakt-, Zugangsdaten oder privaten Links im Arbeitsauftrag angeben.',
+  CONTROL_BUSINESS_UNAVAILABLE:'Geschäftsdaten derzeit nicht verfügbar.', FOLLOWUP_SOURCE_STALE:'Anfrage oder Angebot wurde geändert. Bitte Geschäftsdaten aktualisieren.', FOLLOWUP_REVISION_CONFLICT:'Der Entwurf ist nicht mehr in dieser Fassung verfügbar. Bitte aktualisieren.', FOLLOWUP_ALREADY_EXISTS:'Für diese Fassung existiert bereits ein interner Folgeentwurf.', FOLLOWUP_REQUEST_CONFLICT:'Dieser Auftrag wurde bereits mit anderen Angaben erstellt.', FOLLOWUP_LIMIT:'Das private Folgeentwurfslimit ist erreicht.',
+  CONTROL_CENTER_UNAVAILABLE:'Systemdaten derzeit nicht verfügbar. Es werden keine Kennzahlen geschätzt.',
+  UNIKATE_SAFETY_REQUIRED:'Für diese Fassung fehlt die Sicherheitserklärung.', UNIKATE_REPORT_RESOLVED:'Die Meldung wurde bereits geprüft.',
+  UNIKATE_REVISION_CONFLICT:'Das Unikat wurde geändert. Bitte Studio neu laden.', UNIKATE_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen.', UNIKATE_NOT_READY:'Das Unikat ist nicht prüfbereit.',
+  CRAFT_RIGHTS_WITHDRAWN:'Darstellungsrechte wurden zurückgezogen. Eine neue Rechtebestätigung ist erforderlich.',
+  CRAFT_REVISION_CONFLICT:'Dieser Beitrag wurde geändert. Lade die aktuelle Fassung neu, bevor du prüfst oder speicherst.',
+  CRAFT_INVALID_MEDIA:'Bitte ein echtes Foto oder kurzes MP4 (max. 4 MB, 12 Sekunden) wählen.', CRAFT_LIMIT:'Das kostenlose Galerie-Limit ist erreicht. Lösche einen eigenen Beitrag.', CRAFT_DUPLICATE:'Dieses Medium ist bereits eingereicht.', CRAFT_VIDEO_UNAVAILABLE:'Videoprüfung ist auf diesem Server noch nicht verfügbar.',
   NICHE_REQUIRED:'Wähle einen aktiven Fachbereich.', FILE_BUSY:'Bildprüfung ausgelastet. Bitte versuche es gleich erneut.', BAD_REQUEST: 'Die Datei ist zu groß oder ungültig (höchstens 5 MB).', FILE_LIMIT: 'Du hast die Höchstzahl von 100 Dateien erreicht.',
   SLOT_LIMIT: 'Alle Projektplätze deines Tarifs sind belegt.', DUPLICATE_PROJECT: 'Zu diesem Auftrag gibt es schon ein Projekt.',
   NO_CREDITS: 'Dafür reichen deine Credits nicht.', RATE_LIMITED: 'Zu viele Anfragen. Bitte warte eine Minute.',
@@ -47,7 +56,7 @@ async function request(method, path, body) {
 }
 const api=async (...args)=>{const epoch=sessionEpoch;const data=await (await request(...args)).json();assertSession(epoch);return data;};
 
-function clearLocalSession(){sessionEpoch++;token=null;sessionStorage.removeItem('studio-token');delete message.dataset.logoutStatus;say('');showLogin(true);return sessionEpoch;}
+function clearLocalSession(){window.SpeziellCraft.clear();sessionEpoch++;token=null;sessionStorage.removeItem('studio-token');delete message.dataset.logoutStatus;say('');showLogin(true);return sessionEpoch;}
 async function signOut(){
   const previous=token;
   const epoch=clearLocalSession();message.dataset.logoutStatus='pending';say('Lokal abgemeldet. Serverabmeldung wird bestätigt …');
@@ -144,6 +153,7 @@ const section = (title, ...children) => el('section', {}, el('h2', { textContent
 const hint = (text) => el('p', { className: 'hint', textContent: text });
 const listOr = (items, empty) => (items.length ? items : [hint(empty)]);
 function show(...nodes) {
+  window.SpeziellCraft.closePreviews();
   objectUrls.forEach((url)=>URL.revokeObjectURL(url));
   objectUrls=[];
   logout.hidden=!token;
@@ -224,6 +234,120 @@ function monthlyFees(){
   });
   return section('Plattformgebühren',hint('Berechnete Provisionen aus abgeschlossenen Aufträgen nach Berliner Zeit. Zahlungseingänge werden hier nicht erfasst.'),query,result);
 }
+async function craftMedia(row,signal,kind='craft'){
+  const epoch=sessionEpoch,requestToken=token;
+  return window.SpeziellCraft.loadRemote(row,signal,requestToken,()=>assertSession(epoch),()=>{
+    if(epoch===sessionEpoch&&token===requestToken){clearLocalSession();say('Sitzung beendet. Bitte neu anmelden.',true);}
+  },kind);
+}
+function mediaBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Datei ist nicht lesbar.'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(blob);});}
+async function craftOwnCollections(cards,reload){
+  const {collections}=await api('GET','/craft/collections?scope=own');
+  const title=field('Galerietitel',{minLength:3,maxLength:100,placeholder:'z. B. Vom Rohboden zum Unikat'});
+  const description=el('textarea',{required:true,minLength:15,maxLength:1200,rows:4});
+  const picks=cards.map(c=>({id:c.id,input:el('input',{type:'checkbox',className:'craft-checkbox',value:c.id}),title:c.title}));
+  const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+  const fieldset=el('fieldset',{className:'craft-picks'},el('legend',{textContent:'Zwei bis sechs Arbeitsproben auswählen'}),...picks.map(p=>el('label',{className:'craft-rights'},p.input,p.title)));
+  const submit=form([title,{input:description,node:el('label',{},'Projekt und Besonderheiten beschreiben',description)},{node:fieldset},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese Arbeitsproben gemeinsam im internen Test zeigen.')}], 'Projektgalerie anlegen',async()=>{
+    const cardIds=picks.filter(p=>p.input.checked).map(p=>p.id);
+    if(cardIds.length<2||cardIds.length>6||!rights.checked)throw new Error('Zwei bis sechs eigene Arbeitsproben und die Rechtebestätigung sind erforderlich.');
+    await api('POST','/craft/collections',{title:title.input.value,description:description.value,cardIds,rights:true});
+    return reload('Projektgalerie angelegt. Separate Admin-Prüfung erforderlich.');
+  });
+  submit.id='craft-collection-form';submit.querySelector('button').disabled=cards.length<2;
+  return section('Projektgalerien',hint('Kombiniere zwei bis sechs vorhandene Foto- und Videobeiträge zu einem Projekt. Dateien werden nicht kopiert und bleiben beim Löschen einer Galerie erhalten. Fehlende oder widerrufene Beiträge blenden die Galerie aus.'),submit,
+    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,revision)=>{if(!confirm('Darstellungsrechte für die Galerie zurückziehen? Eine erneute Freigabe erfordert eine neue Galerie.'))return '';window.SpeziellCraft.closePreviews();await api('POST','/craft/collections/'+id+'/withdraw',{revision});return reload('Darstellungsrechte zurückgezogen.');},remove:async id=>{
+      if(!confirm('Nur die Galerie löschen, einzelne Arbeitsproben behalten?'))return '';window.SpeziellCraft.closePreviews();await api('DELETE','/craft/collections/'+id);return reload('Galerie gelöscht, Arbeitsproben bleiben erhalten.');
+    }})),'Noch keine Projektgalerien.'));
+}
+async function craftReviewCollections(){
+  const {collections}=await api('GET','/craft/collections?scope=review');
+  return section('Projektgalerien intern prüfen',hint('Eine Galerie wird erst nach individueller Freigabe sämtlicher ursprünglicher Arbeitsproben sichtbar.'),
+    ...listOr(collections.map(row=>window.SpeziellCraft.collection(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,review:async(id,approved,revision,reason)=>{
+      if(!confirm(approved?'Diese zusammengehörige Projektgalerie im internen Test freigeben?':'Diese Projektgalerie ausblenden?'))return '';
+      window.SpeziellCraft.closePreviews();await api('POST','/craft/collections/'+id+'/review',{approved,revision,reason});await showAdmin();return 'Galerieprüfung gespeichert.';
+    }})),'Keine Projektgalerien.'));
+}
+const craftHistoryLabels={submitted:'Eingereicht',edited:'Neue Fassung',approved:'Freigegeben',hidden:'Ausgeblendet',rights_withdrawn:'Darstellungsrechte zurückgezogen',member_changed:'Arbeitsprobe geändert – Galerie erneut prüfen',deleted:'Gelöscht'};
+const craftReasonLabels={submitted:'Rechte bestätigt',edited:'Rechte erneut bestätigt',reviewed:'Interne Prüfung',rights_unverified:'Rechte nicht geklärt',privacy:'Datenschutz',quality:'Darstellung unzureichend',other:'Sonstiger Prüfgrund',owner_withdrawn:'Betrieb hat Rechte zurückgezogen',member_changed:'Mitglied geändert',deleted:'Löschung',system:'Technische Änderung'};
+function craftHistory(kind,id,scope){
+  const host=el('div',{className:'craft-history-results'});
+  const load=button('Prüfverlauf laden',async()=>{
+    const epoch=sessionEpoch;
+    const path=kind?'/craft/'+(kind==='card'?'cards':'collections')+'/'+id+'/history':'/craft/history?scope='+scope;
+    const result=await api('GET',path);assertSession(epoch);if(!host.isConnected)return '';
+    host.replaceChildren(...listOr(result.events.map(event=>el('article',{className:'craft-history-event'},el('strong',{textContent:craftHistoryLabels[event.event]??'Prüfereignis'}),
+      el('p',{textContent:craftReasonLabels[event.reason]??'Interne Änderung'}),el('p',{className:'craft-byline',textContent:(event.entity_type==='card'?'Meisterstück':'Galerie')+' '+event.entity_id.slice(0,8)+' · Prüfung '+event.revision+' · '+({ADMIN:'Admin',SPECIALIST:'Betrieb',SYSTEM:'System'}[event.actor_role]??'System')+' · '+new Date(event.created_at).toLocaleString('de-DE')}))), 'Noch kein protokolliertes Ereignis.'));
+    if(result.more)host.append(hint('Die letzten 100 Ereignisse werden angezeigt. Ältere Vorgänge bleiben im internen Prüfbestand.'));
+    return 'Prüfverlauf geladen.';
+  });
+  return el('details',{className:'craft-history',...(kind?{}:{id:'craft-recent-history'})},el('summary',{textContent:kind?'Prüfverlauf':'Prüfverlauf – auch gelöschte Einträge'}),load,host);
+}
+function craftDetailsFields(row={}){
+  const materials=field('Materialien (optional)',{name:'materials',required:false,maxLength:200,value:row.materials??'',placeholder:'Welche Werkstoffe setzt du ein?'});
+  const technique=field('Spezialtechnik (optional)',{name:'technique',required:false,maxLength:240,value:row.technique??'',placeholder:'Welche Methode macht deine Arbeit besonders?'});
+  const applications=field('Einsatzmöglichkeiten (optional)',{name:'applications',required:false,maxLength:320,value:row.applications??'',placeholder:'Wo lässt sich deine Idee einsetzen?'});
+  const fields=[materials,technique,applications];
+  return {fields,inputs:fields.map(f=>f.input),values:()=>Object.fromEntries(fields.map(f=>[f.input.name,f.input.value]))};
+}
+function craftEdit(row,reload){
+  const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));category.input.value=row.category;
+  const title=field('Name deiner Idee',{name:'title',minLength:3,maxLength:100,value:row.title});
+  const description=el('textarea',{name:'description',required:true,minLength:15,maxLength:1200,rows:4,value:row.description});
+  const details=craftDetailsFields(row);
+  const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+  const edit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},...details.fields,{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich bestätige, dass diese Angaben keine Kunden- oder Kontaktdaten enthalten und ich die Rechte zur internen Darstellung besitze.')}], 'Änderungen speichern & erneut prüfen',async()=>{
+    window.SpeziellCraft.closePreviews();await api('PUT','/craft/cards/'+row.id,{category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true,revision:row.revision,moderationRevision:row.moderation_revision});
+    return reload('Details gespeichert. Eine neue interne Freigabe ist erforderlich.');
+  });
+  edit.dataset.craftEdit=row.id;
+  return el('details',{className:'craft-edit'},el('summary',{textContent:'Details bearbeiten'}),hint('Foto oder Video bleiben erhalten. Mit dem Speichern wird die bisherige Freigabe aufgehoben. Zugehörige freigegebene Projektgalerien werden ausgeblendet.'),edit);
+}
+async function craftOwnSection(reload){
+  const {cards}=await api('GET','/craft/cards?scope=own');
+  const category=select('Art der besonderen Arbeit',window.SpeziellCraft.categories.map(([id,label])=>[id,label]));
+  const title=field('Name deiner Idee',{minLength:3,maxLength:100,placeholder:'z. B. leuchtende Kristallwand'});
+  const description=el('textarea',{required:true,minLength:15,maxLength:1200,rows:4,placeholder:'Was ist daran besonders? Materialien, Technik und möglicher Einsatz.'});
+  const details=craftDetailsFields();
+  const media=field('Foto oder MP4',{type:'file',accept:'image/*,video/mp4,.mp4'});
+  const draft=window.SpeziellCraft.draftMedia(media.input,el);
+  const rights=el('input',{type:'checkbox',required:true,className:'craft-checkbox'});
+  const submit=form([category,title,{input:description,node:el('label',{},'Was kannst du, das andere selten anbieten?',description)},...details.fields,media,{node:draft.panel},{input:rights,node:el('label',{className:'craft-rights'},rights,'Ich darf diese eigene Arbeitsprobe intern zeigen. Keine Kunden-, Kontakt- oder sonstigen personenbezogenen Daten; alle nötigen Rechte liegen vor.')}], 'Meisterstück zur internen Prüfung einreichen',async()=>{
+    const epoch=sessionEpoch;
+    if(!rights.checked)throw new Error('Bitte Rechte bestätigen.');
+    const {file,kind}=await draft.prepare();assertSession(epoch);
+    const values={category:category.input.value,title:title.input.value,description:description.value,...details.values(),rights:true};
+    const fields=[category.input,title.input,description,...details.inputs,rights];
+    draft.lock(true);fields.forEach(f=>{f.disabled=true;});
+    try{
+      draft.say('Datei wird vorbereitet …','preparing');
+      const blob=kind==='image'?await toJpeg(file):new Blob([file],{type:'video/mp4'});
+      if(blob.size>4*1024*1024)throw new Error('Das vorbereitete Medium überschreitet 4 MB. Bitte verkleinern.');
+      const base64=await mediaBase64(blob);assertSession(epoch);
+      draft.say('Wird übertragen und auf dem Server geprüft. Bitte warte auf die Bestätigung.','sending');
+      await api('POST','/craft/cards',{...values,mime:blob.type,base64});
+      draft.say('Eingereicht, interne Prüfung ausstehend.','complete');
+    }catch(error){
+      if(epoch===sessionEpoch)draft.say(error.message+' Deine Angaben bleiben erhalten. Prüfe bei unklarer Übertragung zuerst deine Beiträge.','error');
+      throw error;
+    }finally{draft.lock(false);fields.forEach(f=>{f.disabled=false;});}
+    return reload('Meisterstück eingereicht. Erst nach Admin-Freigabe im internen Test sichtbar.');
+  });
+  submit.id='craft-submit';
+  const projectCollections=await craftOwnCollections(cards,reload);
+  const own=section('Mein Handwerks-Atelier',hint('Zeige eigene Ideen als Foto oder kurzen stummen MP4-Clip (höchstens 12 Sekunden, 4 MB). Jeder Beitrag wird separat geprüft; keine öffentliche Veröffentlichung. Maximal 8 Beiträge und 8 MB gespeicherte Medien pro Betrieb.'),submit,craftHistory(null,null,'own'),
+    ...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,withdraw:async(id,moderationRevision)=>{if(!confirm('Darstellungsrechte zurückziehen? Bis zu deiner neuen Rechtebestätigung bleibt der Beitrag gesperrt.'))return '';window.SpeziellCraft.closePreviews();await api('POST','/craft/cards/'+id+'/withdraw',{moderationRevision});return reload('Darstellungsrechte zurückgezogen.');},edit:card=>craftEdit(card,reload),remove:async id=>{
+      if(!confirm('Diesen Beitrag und seine Datei endgültig löschen?'))return '';window.SpeziellCraft.closePreviews();await api('DELETE','/craft/cards/'+id);return reload('Beitrag gelöscht.');
+    }})),'Noch keine Meisterstücke.'));
+  return [own,projectCollections];
+}
+async function craftAdminSection(){
+  const {cards}=await api('GET','/craft/cards?scope=review');
+  return section('Meisterstücke intern prüfen',hint('Prüfe echte Arbeitsproben, Rechte und Datenschutz. Freigabe gilt ausschließlich im angemeldeten Testbetrieb.'),craftHistory(null,null,'review'),...listOr(cards.map(row=>window.SpeziellCraft.card(row,{el,button,load:craftMedia,showStatus:true,history:craftHistory,review:async(id,approved,revision,moderationRevision,reason)=>{
+    if(!confirm(approved?'Diesen Beitrag für angemeldete interne Tester freigeben?':'Diesen Beitrag nicht freigeben?'))return '';
+    window.SpeziellCraft.closePreviews();await api('POST','/craft/cards/'+id+'/review',{approved,revision,moderationRevision,reason});await showAdmin();return 'Prüfung gespeichert.';
+  }})),'Noch keine Meisterstücke zur Prüfung.'));
+}
 
 async function showSpecialist() {
   const data = await api('GET', '/studio/overview');
@@ -302,7 +426,9 @@ async function showSpecialist() {
     return reload('Nachweis eingereicht. Er wird jetzt geprüft.');
   });
 
+  const craft=await craftOwnSection(reload);
   show(
+    ...craft,
     section(data.profile.company_name, hint(`Credits: ${data.credits}`), profileForm),
     section('Vorstellungsfoto und Referenzen', hint('Nur eigene, technisch geprüfte Fotos verwenden. Ein Foto ist im internen Test privat; öffentlich erst bei rechtlicher und öffentlicher Freigabe. Alte Platzhalter zählen nicht.'),...readyItems,coverForm),
     balancePanel(data.credits),
@@ -462,9 +588,104 @@ async function showPilot() {
   );
 }
 
+const centerStatus={available_local:'Lokale Datenbank erreichbar',not_configured:'Nicht eingerichtet',disabled:'Deaktiviert',blocked:'Blockiert',configured_unverified:'Konfiguriert · ungeprüft'};
+const centerReasons={LOCAL_DATABASE_READ:'Interner Datenstand gelesen, keine externe Verbindung.',MISSING_CONFIGURATION:'Keine Dienstkonfiguration vorhanden.',OPERATOR_DISABLED:'Dienst absichtlich deaktiviert.',INCOMPLETE_CONFIGURATION:'Konfiguration nicht vollständig.',COST_POLICY_REQUIRED:'Strikte kostenlose Route erforderlich.',UNSAFE_CONFIGURATION:'Konfiguration erfüllt die Sicherheitsvorgaben nicht.',CONNECTION_NOT_VERIFIED:'Keine echte Verbindungs- oder Kostenprüfung erfolgt.'};
+function controlCenter(data){
+  const root=el('section',{id:'control-center',className:'center-shell'},el('h2',{textContent:'Speziell Systemzentrale'}));
+  if(!data){root.append(hint('Systemdaten derzeit nicht verfügbar. Keine Kennzahlen geschätzt.'),button('Systemdaten erneut laden',showAdmin));return root;}
+  root.append(el('div',{className:'center-intro'},el('p',{className:'center-eyebrow',textContent:'STUDIO · INTERNE STEUERUNG'}),el('h3',{textContent:'Deine Projekte an einem Ort'}),hint('Echte interne Datenstände aus Speziell. Keine Umsatzzusage und keine automatische externe Aktion.'),el('p',{className:'center-time',textContent:'Stand: '+new Date(data.observedAt).toLocaleString('de-DE')})),button('Systemdaten aktualisieren',showAdmin,true));
+  const cell=(key,label)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(data.metrics[key])}),el('span',{textContent:label}));node.dataset.controlMetric=key;return node;};
+  const jump=(target)=>{const h=document.getElementById(target)?.querySelector('h2');if(h){h.scrollIntoView({block:'start'});a11y.focus(h,true);}};
+  const workflow=el('div',{className:'center-group',id:'center-workflow'},el('h3',{textContent:'Ein gemeinsamer Arbeitsablauf'}),hint('Freigegebene Arbeitsproben → interne Präsentationsentwürfe → unverbindliche Anfragen und geprüfte nächste Schritte. Jede Freigabe bleibt ausdrücklich intern.'),el('div',{className:'center-capability-grid'},
+    el('article',{className:'center-capability'},el('h4',{textContent:'1. Meisterstücke & Unikate'}),hint('Echte Arbeitsproben prüfen und sichtbar machen.'),button('Meisterstücke öffnen',()=>jump('center-craft-review'),true),button('Unikate öffnen',()=>jump('unikate-review-section'),true)),
+    el('article',{className:'center-capability'},el('h4',{textContent:'2. Aufgaben & Content'}),hint('Freigegebene Quelle wählen, Entwurf intern prüfen oder eine quellenfreie Aufgabe bewusst lokal übergeben.'),button('Interne Aufgaben öffnen',()=>jump('control-work-section'),true)),
+    el('article',{className:'center-capability'},el('h4',{textContent:'3. Anfragen & Kalkulation'}),hint('Angebotsfassungen, Folgeentwürfe und tatsächliche Nachfrage getrennt von Rechenbeispielen prüfen.'),button('Geschäftszentrale öffnen',()=>jump('control-business-section'),true))));
+  root.append(workflow);
+  const group=(title,items,...actions)=>el('div',{className:'center-group'},el('h3',{textContent:title}),el('div',{className:'center-metric-grid'},...items.map(([key,label])=>cell(key,label))),...actions);
+  root.append(
+    group('Meisterstücke & Galerien',[['craftPending','Meisterstücke in Prüfung'],['craftApproved','Meisterstücke freigegeben'],['collectionsPending','Galerien in Prüfung'],['collectionsApproved','Galerien freigegeben']],button('Meisterstücke prüfen',()=>jump('center-craft-review'),true),button('Galerien prüfen',()=>jump('center-collections-review'),true)),
+    group('Unikate & Interesse',[['unikateDraft','Private Entwürfe'],['unikatePending','Unikate in Prüfung'],['unikateApproved','Intern freigegeben'],['unikateHidden','Ausgeblendet'],['unikateReportsOpen','Offene Meldungen'],['unikateInquiriesCurrent','Aktuelle unverbindliche Anfragen'],['unikateInquiriesHistory','Anfragen gesamt inkl. Historie']],button('Unikate prüfen',()=>jump('unikate-review-section'),true),button('Meldungen prüfen',()=>jump('unikate-reports'),true)),
+    group('Handwerksanfragen',[['craftInquiriesSubmitted','Eingereicht'],['craftInquiriesQuoted','Mit Angebot'],['craftInquiriesBooked','Gebucht (interner Datenstand)'],['craftInquiriesCompleted','Abgeschlossen (interner Datenstand)']]),
+    group('Regionaler Pilot',[['pilotCandidates','Kandidaten'],['pilotOptedIn','Zugestimmt'],['pilotActive','Aktiv']],hint('Pilotstatus: '+({ready:'Noch nicht gestartet',running:'Läuft',paused:'Pausiert',finished:'Beendet'}[data.pilotState]??'Nicht verfügbar')),button('Pilot öffnen',showPilot,true))
+  );
+  const capabilities=el('div',{className:'center-group'},el('h3',{textContent:'Zusammenarbeitende Systeme'}),hint('Lokale Lesezugriffe sind verfügbar. Externe Systeme werden erst nach echter Verbindungs-, Sicherheits- und Kostenprüfung als verfügbar angezeigt.'));
+  const grid=el('div',{className:'center-capability-grid'});
+  for(const entry of data.capabilities){const state=centerStatus[entry.status]??'Nicht geprüft',node=el('article',{className:'center-capability'},el('h4',{textContent:entry.label}),el('p',{className:'center-state',textContent:state}),hint(entry.purpose),hint(centerReasons[entry.reason]??'Keine bestätigte Verbindung.'));node.dataset.controlCapability=entry.id;node.dataset.controlState=entry.status;grid.append(node);}
+  capabilities.append(grid);root.append(capabilities);
+  root.append(el('div',{className:'center-guard'},el('h3',{textContent:'Freigaben & Kosten'}),hint('Registrierung: '+(data.legal.publicSignupAllowed?'Freigegeben':'Geschlossen')+' · Impressum: '+(data.legal.imprintConfigured?'Hinterlegt':'Nicht freigegeben')+' · Datenschutz: '+(data.legal.privacyConfigured?'Hinterlegt':'Nicht freigegeben')),hint('Kennzahlen: ausschließlich lesend. Aufgaben nur intern. Externe Aktionen aus. Kostenverbindliche Freigabe und Live-Kapazität nicht verifiziert. Private KI-Anfragen nur lokal; kein kostenpflichtiger Fallback.')));
+  return root;
+}
+const workLabels={content:'Content-Entwurf',engineering:'Entwicklungs-Checkliste',build:'Build-Checkliste',routing:'KI-/Werkzeug-Checkliste',revenue:'Umsatzplanungs-Checkliste'};
+const workStates={queued:'Wartet',draft_ready:'Interner Entwurf bereit',reviewed:'Intern geprüft',paused:'Pausiert',stopped:'Gestoppt',blocked:'Quelle nicht mehr freigegeben'};
+const workEvents={created:'Angelegt',prepared:'Lokal vorbereitet',reviewed:'Intern bestätigt',paused:'Pausiert',resumed:'Fortgesetzt',stopped:'Gestoppt',source_invalidated:'Quelle geändert oder widerrufen'};
+function controlWorkPanel(data,sources){
+  const panel=el('section',{id:'control-work-section'},el('h2',{textContent:'Interne Aufgabensteuerung'}),hint('Deine eigenen Aufgaben bleiben privat. Lokale Vorlagen und Checklisten führen keine KI, Builds, Zahlungen, Werbung oder externen Nachrichten aus. Eine interne Prüfung veröffentlicht nichts.'));
+  if(!data||!sources){panel.append(hint('Aufgaben oder Quellen derzeit nicht verfügbar.'),button('Neu laden',showAdmin));return panel;}
+  const options=el('select',{name:'capability',required:true},...Object.entries(workLabels).map(([value,label])=>el('option',{value,textContent:label})));
+  const source=el('select',{name:'source'},el('option',{value:'',textContent:'Ohne Quelle (eigener Arbeitsauftrag)'}),...sources.map((r,i)=>el('option',{value:String(i),textContent:(r.kind==='craft'?'Meisterstück: ':'Unikat: ')+r.title+' · Fassung '+r.revision})));
+  const brief=el('textarea',{name:'brief',rows:3,maxLength:500,required:true,minLength:10,placeholder:'Beschreibe die interne Aufgabe ohne persönliche Daten, Geheimnisse oder Links.'});
+  const confirmed=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'}),submit=el('button',{type:'submit',textContent:'Private Aufgabe anlegen'});
+  const form=el('form',{id:'control-work-create'},el('label',{},'Aufgabentyp',options),el('label',{},'Freigegebene interne Quelle (nur Content)',source),el('label',{},'Arbeitsauftrag',brief),el('label',{className:'craft-rights'},confirmed,'Nur interne Vorbereitung. Keine Kunden-, Kontakt- oder Zugangsdaten angeben.'),submit);
+  const update=()=>{source.disabled=options.value!=='content';if(source.disabled)source.value='';brief.required=source.value==='';brief.minLength=brief.required?10:0;};options.addEventListener('change',update);source.addEventListener('change',update);update();
+  const requestId=crypto.randomUUID();a11y.bindForm(form,'Private Aufgabe anlegen');
+  form.addEventListener('submit',e=>{e.preventDefault();void run(submit,async()=>{if(!confirmed.checked)throw new Error('Bitte interne Vorbereitung bestätigen.');const chosen=source.value===''?null:sources[Number(source.value)];if(source.value!==''&&!chosen)throw new Error('Bitte Quelle erneut wählen.');const ref=chosen?{kind:chosen.kind,id:chosen.id,revision:chosen.revision,reviewRevision:chosen.reviewRevision}:null;await api('POST','/studio/control-work',{requestId,capability:options.value,brief:brief.value,source:ref,confirmed:true});await showAdmin();return 'Private Aufgabe gespeichert.';});});
+  panel.append(hint(data.items.length+' von '+data.limit+' eigenen Aufgaben.'),hint(data.localAdapters?.length?'Lokal eingerichtete Aufgabentypen: '+data.localAdapters.map(id=>workLabels[id]??id).join(', ')+'. Der Dienst wird erst bei ausdrücklicher Übergabe geprüft; keine Live-Verbindung bestätigt.':'Keine lokale Dienstschnittstelle eingerichtet. Die internen Vorlagen bleiben verfügbar.'),hint('Für eine lokale Dienstübergabe nur einen eigenen, quellenfreien Arbeitsauftrag ohne personenbezogene Daten eingeben. Keine freigegebenen Medien oder Quelltexte automatisch an Dienste übertragen.'),form);
+  if(!data.items.length)panel.append(hint('Noch keine eigenen Aufgaben.'));
+  const grid=el('div',{className:'center-work-grid'});
+  for(const item of data.items){const chosen=item.source&&sources.find(x=>x.kind===item.source.kind&&x.id===item.source.id&&x.revision===item.source.revision&&x.reviewRevision===item.source.reviewRevision);
+    const card=el('article',{className:'center-work-card'},el('h3',{textContent:workLabels[item.capability]}),el('p',{className:'center-work-state',textContent:workStates[item.state]}),hint('Fassung '+item.revision+' · '+new Date(item.updatedAt).toLocaleString('de-DE')),
+      item.source?hint('Quelle: '+(chosen?.title??'Keine aktuelle freigegebene Fassung')+' · '+item.source.revision):null,item.brief?el('p',{textContent:item.brief}):null,
+      item.result?el('details',{className:'center-work-result',open:true},el('summary',{textContent:item.result.kind==='local_service_draft'?'Entwurf vom lokalen Dienst (nicht ausgeführt, ungeprüft)':item.result.kind==='local_template'?'Lokale Vorlage (keine KI-Ausführung)':'Lokale Checkliste (nicht ausgeführt)'}),el('pre',{textContent:item.result.text})):null);
+    if(item.serviceAttempt)card.append(hint(item.serviceAttempt.outcome==='draft_received'?'Lokaler Dienst hat einen Entwurf geliefert; kein Build- oder Umsatzerfolg.':'Dienstanfrage abgelehnt: '+({LOCAL_APPROVAL_REQUIRED:'Lokale Freigabe fehlt',UNSUPPORTED_ENDPOINT:'Nicht zugelassener Endpunkt',NOT_CONFIGURED:'Nicht eingerichtet',INVALID_CONTRACT:'Antwort unverifiziert',RESPONSE_LIMIT:'Antwort zu groß',TIMEOUT:'Zeitlimit',UNAVAILABLE:'Dienst nicht verfügbar',PRIVATE_RESPONSE:'Vertrauliche Antwort blockiert'}[item.serviceAttempt.reason]??'Nicht verfügbar')));
+    card.dataset.controlWork=item.id;card.dataset.controlWorkState=item.state;
+    const action=async(kind)=>{if((kind==='review'||kind==='stop')&&!confirm(kind==='review'?'Vorlage nur intern als geprüft bestätigen? Es wird nichts veröffentlicht.':'Diese Aufgabe stoppen und Entwurf entfernen?'))return '';await api('POST','/studio/control-work/'+item.id+'/action',{revision:item.revision,action:kind});await showAdmin();return 'Aufgabenstatus gespeichert.';};
+    if(item.state==='queued')card.append(button('Lokal vorbereiten',()=>action('prepare')),button('Pausieren',()=>action('pause'),true));
+    if(item.state==='queued'&&!item.source&&data.localAdapters?.includes(item.capability)&&item.serviceAttempt?.revision!==item.revision)card.append(button('An lokalen Dienst übergeben',async()=>{if(!confirm('Nur diesen Arbeitsauftrag an den ausdrücklich eingerichteten lokalen Prozess übergeben? Keine Quelldaten, keine externen Aktionen, kein bezahlter Fallback.'))return '';const r=await api('POST','/studio/control-work/'+item.id+'/service-prepare',{revision:item.revision,confirmed:true});await showAdmin();return r.received?'Lokaler Dienstentwurf erhalten. Bitte prüfen.':'Dienstanfrage abgelehnt. Keine Ausführung bestätigt.';},true));
+    if(item.state==='draft_ready')card.append(button('Intern als geprüft bestätigen',()=>action('review')),button('Pausieren',()=>action('pause'),true));
+    if(item.state==='paused')card.append(button('Fortsetzen',()=>action('resume')));
+    if(!['blocked','stopped'].includes(item.state))card.append(button('Aufgabe stoppen',()=>action('stop'),true));
+    const history=el('details',{className:'center-work-history'},el('summary',{textContent:'Tatsächlicher Verlauf'}),...item.events.map(event=>hint('Fassung '+event.revision+' · '+(workEvents[event.event]??'Änderung')+' · '+(event.actorRole==='ADMIN'?'Admin':'System')+' · '+new Date(event.createdAt).toLocaleString('de-DE'))));card.append(history);grid.append(card);
+  }
+  panel.append(grid);return panel;
+}
+const businessStatus={SUBMITTED:'Eingereicht',MATCHED:'Zugeordnet',QUOTED:'Mit Angebot',draft:'Entwurf',reviewed:'Intern geprüft',stopped:'Gestoppt',stale:'Anfrage oder Angebot geändert'};
+const euroCents=value=>{const n=BigInt(value),negative=n<0n,a=negative?-n:n;return (negative?'−':'')+String(a/100n).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+String(a%100n).padStart(2,'0')+' €';};
+function businessPanel(data){
+  const panel=el('section',{id:'control-business-section'},el('h2',{textContent:'Geschäftszentrale'}),hint('Anfragen, Angebotsstatus und interne Kalkulation. Kein Versand, keine Zahlungen, kein bestätigter Umsatz.'));
+  if(!data){panel.append(hint('Geschäftsdaten derzeit nicht verfügbar.'),button('Neu laden',showAdmin));return panel;}
+  const kpi=data.snapshot;
+  const metric=(key,label,value=kpi[key])=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(value)}),el('span',{textContent:label}));node.dataset.businessMetric=key;return node;};
+  panel.append(el('div',{className:'center-group'},el('h3',{textContent:'Anfragen und Angebote · tatsächlicher Datenstand'}),hint('Stand: '+new Date(kpi.observedAt).toLocaleString('de-DE')+' · interner Testbetrieb, nicht verkaufte Dienstleistungen.'),el('div',{className:'center-metric-grid'},metric('inquiriesTotal','Anfragen insgesamt'),metric('qualifiedCurrent','Qualifiziert (nicht storniert)'),metric('submitted','Eingereicht'),metric('matched','Zugeordnet'),metric('openWithQuote','Offene Anfragen mit gültiger Angebotsfassung'),metric('booked','Gebucht'),metric('completed','Abgeschlossen'),metric('linkedPilotInquiries','Verknüpfte Pilotanfragen'),metric('acceptedPricedOrders','Angenommene Aufträge mit Preis'),metric('acceptedOrderValueCents','Auftragswert (kein Plattformumsatz)',euroCents(kpi.acceptedOrderValueCents))),hint('Tatsächlicher Plattformumsatz: nicht verifiziert. Auftragswerte sind keine eigenen Einnahmen.'),button('Geschäftsdaten aktualisieren',showAdmin,true)));
+  const select=el('select',{name:'inquiry',required:true},el('option',{value:'',textContent:'Bitte Anfrage wählen'}),...data.sources.map((row,index)=>el('option',{value:String(index),textContent:`${row.niche} · ${businessStatus[row.status]} · ${row.qualified?'qualifiziert':'ungeprüft'} · ${row.quoteCount} Angebote · ${row.id.slice(0,8)}`})));
+  const check=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'}),create=el('button',{type:'submit',textContent:'Internen Folgeentwurf anlegen'}),requestId=crypto.randomUUID();
+  const form=el('form',{id:'control-followup-create'},el('label',{},'Aktuelle interne Anfrage',select),el('label',{className:'craft-rights'},check,'Nur interner Prüfentwurf. Kein Kontakt, Angebot oder Versand.'),create);
+  a11y.bindForm(form,'Internen Folgeentwurf anlegen');form.addEventListener('submit',e=>{e.preventDefault();void run(create,async()=>{const row=data.sources[Number(select.value)];if(select.value===''||!row||!check.checked)throw new Error('Bitte aktuelle Anfrage wählen und interne Vorbereitung bestätigen.');await api('POST','/studio/control-business/followups',{requestId,inquiryId:row.id,sourceVersion:row.sourceVersion,confirmed:true});await showAdmin();return 'Interner Folgeentwurf gespeichert.';});});
+  if(!data.sources.length)create.disabled=true;
+  const follow=el('div',{className:'center-group'},el('h3',{textContent:'Interne Folgeentwürfe'}),hint('Eine Vorlage pro aktueller Anfrage-/Angebotsfassung. Geänderte Fassungen sperren frühere Entwürfe. '+data.followups.length+' von '+data.followupLimit+' eigenen Entwürfen.'),form);
+  for(const item of data.followups){const card=el('article',{className:'center-work-card'},el('h4',{textContent:'Anfrage '+item.inquiryId.slice(0,8)+' · '+businessStatus[item.sourceStatus]}),hint(businessStatus[item.state]+' · Fassung '+item.revision),item.template?el('p',{textContent:item.template}):hint('Der frühere Entwurf ist nicht mehr verfügbar.'));card.dataset.businessFollowup=item.id;card.dataset.businessState=item.state;
+    const action=async(kind)=>{if(!confirm(kind==='review'?'Nur intern prüfen? Dies versendet nichts.':'Diesen internen Entwurf stoppen?'))return '';await api('POST','/studio/control-business/followups/'+item.id+'/action',{revision:item.revision,action:kind,confirmed:true});await showAdmin();return 'Interner Status gespeichert.';};
+    if(item.state==='draft')card.append(button('Folgeentwurf intern prüfen',()=>action('review')));
+    if(['draft','reviewed'].includes(item.state))card.append(button('Folgeentwurf stoppen',()=>action('stop'),true));follow.append(card);
+  }panel.append(follow);
+  const scenario=el('form',{id:'control-business-scenario'}),fields=[['activeClients','Monatlich betreute Betriebe','13',false],['newClients','Davon neue Betriebe','3',false],['monthlyPriceCents','Monatspreis je Betrieb (€ netto)','399',true],['setupPriceCents','Einrichtung je neuem Betrieb (€ netto)','299',true],['monthlyVariableCents','Monatliche variable Kosten je Betrieb (€)','30',true],['setupVariableCents','Variable Einrichtungskosten (€)','0',true],['fixedMonthlyCents','Monatliche Fixkosten (€)','100',true],['monthlyMinutesPerClient','Monatliche Arbeitsminuten je Betrieb','240',false],['setupMinutesPerNew','Arbeitsminuten je Neueinrichtung','180',false],['availableMinutes','Verfügbare Arbeitsminuten im Monat','9600',false],['targetContributionCents','Zielbeitrag vor Steuern (€)','5000',true]];
+  for(const [name,label,value,monetary] of fields){scenario.append(el('label',{},label,el('input',{name,type:'text',inputMode:monetary?'decimal':'numeric',value,required:true,maxLength:12})));}
+  const calc=el('button',{type:'submit',textContent:'Beispiel berechnen'}),result=el('div',{id:'control-business-result',role:'status'});scenario.append(calc,result);a11y.bindForm(scenario,'Beispiel berechnen');
+  scenario.addEventListener('submit',e=>{e.preventDefault();void run(calc,async()=>{result.replaceChildren();const body={};for(const [name,label,,monetary] of fields){const raw=scenario.elements[name].value.trim();const m=monetary?/^(0|[1-9]\d{0,6})(?:[,.](\d{1,2}))?$/.exec(raw):/^(0|[1-9]\d{0,6})$/.exec(raw);if(!m)throw new Error('Ungültige Eingabe: '+label);body[name]=monetary?Number(m[1])*100+Number((m[2]??'').padEnd(2,'0')):Number(m[1]);}const r=await api('POST','/studio/control-business/scenario',body);const out=(key,label,value)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(value)}),el('span',{textContent:label}));node.dataset.scenarioMetric=key;return node;};result.append(el('h4',{textContent:'Rechenbeispiel, keine Umsatzprognose'}),el('div',{className:'center-metric-grid'},out('recurringCents','Wiederkehrender Umsatz',euroCents(r.recurringCents)),out('setupCents','Einmalige Einrichtung',euroCents(r.setupCents)),out('turnoverCents','Gesamtumsatz',euroCents(r.turnoverCents)),out('costsCents','Angegebene Betriebskosten',euroCents(r.costsCents)),out('contributionCents','Beitrag vor Steuern/Versicherung',euroCents(r.contributionCents)),out('workMinutes','Arbeitsstunden',String(Math.round(r.workMinutes/6)/10)),out('recurringContributionCents','Wiederkehrender Beitrag',euroCents(r.recurringContributionCents)),out('contributionMarginBps','Beitragsmarge',r.contributionMarginBps===null?'Nicht berechenbar':(r.contributionMarginBps/100).toLocaleString('de-DE')+' %'),out('contributionPerHourCents','Beitrag pro Arbeitsstunde',r.contributionPerHourCents===null?'Nicht berechenbar':euroCents(r.contributionPerHourCents)),out('requiredRecurringClients','Benötigte Betriebe fürs wiederkehrende Ziel',r.requiredRecurringClients??'Nicht erreichbar bei diesen Stückkosten')),hint(r.capacityExceeded?'Arbeitszeit überschreitet die verfügbare Kapazität.':'Arbeitszeit liegt innerhalb der eingegebenen Kapazität.'),hint(r.requiredRecurringCapacityExceeded===true?'Das wiederkehrende Ziel benötigt mehr Arbeitszeit als eingegeben.':r.requiredRecurringClients===null?'Das Ziel ist mit diesen Stückkosten nicht erreichbar.':'Das wiederkehrende Ziel ist nur eine Rechengröße, keine gesicherte Nachfrage.'),hint('Keine Steuer-, Versicherungs- oder private Nettoeinkommensberechnung. Beispielannahmen zuerst mit zahlenden Pilotbetrieben validieren.'));return 'Szenario berechnet.';});});
+  panel.append(el('div',{className:'center-group'},el('h3',{textContent:'Speziell Studio: Preis & Kapazität'}),hint('Änderbare Beispielwerte, keine bestätigten Preise, Kosten oder Kunden. Netto ohne Umsatzsteuer, keine Gebühr oder Buchung wird geändert.'),scenario));return panel;
+}
+
 async function showAdmin() {
-  const data = await api('GET', '/studio/admin');
+  const epoch=sessionEpoch;const data = await api('GET', '/studio/admin');
+  const optional=path=>api('GET',path).catch(()=>{assertSession(epoch);return null;});
+  const [craft,collections,unikate,reportData,center,work,sources,business]=await Promise.all([craftAdminSection(),craftReviewCollections(),api('GET','/unikate/review'),api('GET','/unikate/reports'),optional('/studio/control-center'),optional('/studio/control-work'),optional('/studio/control-work/sources'),optional('/studio/control-business')]);assertSession(epoch);
+  craft.id='center-craft-review';collections.id='center-collections-review';
+  const unikateReview=window.SpeziellUnikate.reviewSection(unikate,{el,button,load:(row,signal)=>craftMedia(row,signal,'unikate'),review:async(row,approved,reason)=>{
+    if(!confirm(approved?'Dieses Stück ausschließlich intern freigeben?':'Dieses Unikat ausblenden?'))return '';
+    window.SpeziellCraft.closePreviews();await api('POST','/unikate/listings/'+row.id+'/review',{revision:row.revision,approved,reason});await showAdmin();return 'Unikat-Prüfung gespeichert.';
+  }});
+  const reports=window.SpeziellUnikate.reportSection(reportData.reports,{el,button,resolve:async(row,action)=>{if(!confirm(action==='hide'?'Exakt diese gemeldete Fassung ausblenden?':'Meldung als geprüft abschließen?'))return '';window.SpeziellCraft.closePreviews();await api('POST','/unikate/reports/'+row.id+'/resolve',{action});await showAdmin();return 'Meldungsprüfung gespeichert.';}});
   show(
+    controlCenter(center),businessPanel(business),controlWorkPanel(work,sources?.sources),craft,collections,unikateReview,reports,
     section('Pilot-Autopilot', hint('14-Tage-Pilot, interne Aufgaben und echte Nachweise.'), button('Pilot öffnen',showPilot)),
     monthlyFees(),
     section('Nachweise prüfen', ...listOr(data.proofs.map((p) => el('div', { className: 'item' },

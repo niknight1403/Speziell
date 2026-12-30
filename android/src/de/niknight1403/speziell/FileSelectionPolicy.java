@@ -7,7 +7,7 @@ import java.util.Locale;
 
 /** Fixed file classes only. JSON is accepted exclusively when the page asks for JSON. */
 public final class FileSelectionPolicy {
-    public enum Kind { IMAGE, PDF, JSON }
+    public enum Kind { IMAGE, PDF, JSON, MP4 }
     private FileSelectionPolicy() {}
     public static EnumSet<Kind> accepted(String[] acceptTypes) {
         EnumSet<Kind> result=EnumSet.noneOf(Kind.class);
@@ -19,6 +19,7 @@ public final class FileSelectionPolicy {
                 if(s.isEmpty() || s.equals("*/*")) continue;
                 specified=true;
                 if(s.startsWith("image/") || s.equals(".jpg") || s.equals(".jpeg") || s.equals(".png") || s.equals(".webp")) result.add(Kind.IMAGE);
+                if(s.equals("video/mp4") || s.equals(".mp4")) result.add(Kind.MP4);
                 if(s.equals("application/pdf") || s.equals(".pdf")) result.add(Kind.PDF);
                 if(s.equals("application/json") || s.equals("text/json") || s.equals(".json")) result.add(Kind.JSON);
             }
@@ -30,6 +31,7 @@ public final class FileSelectionPolicy {
     public static String[] mimeTypes(EnumSet<Kind> kinds) {
         List<String> types=new ArrayList<>();
         if(kinds.contains(Kind.IMAGE)) types.add("image/*");
+        if(kinds.contains(Kind.MP4)) { types.add("video/mp4"); if(!kinds.contains(Kind.JSON)) types.add("application/octet-stream"); }
         if(kinds.contains(Kind.PDF)) types.add("application/pdf");
         if(kinds.contains(Kind.JSON)) {
             types.add("application/json");
@@ -45,10 +47,11 @@ public final class FileSelectionPolicy {
         if(kinds==null || kinds.isEmpty()) return false;
         String t=mime==null?"":mime.toLowerCase(Locale.ROOT);
         if(kinds.contains(Kind.IMAGE) && t.startsWith("image/")) return true;
+        String name=displayName==null?"":displayName.trim().toLowerCase(Locale.ROOT);
+        if(kinds.contains(Kind.MP4) && (t.equals("video/mp4") || ((t.isEmpty()||t.equals("application/octet-stream"))&&name.endsWith(".mp4")&&name.length()>4))) return true;
         if(kinds.contains(Kind.PDF) && t.equals("application/pdf")) return true;
         if(!kinds.contains(Kind.JSON)) return false;
         if(t.equals("application/json")||t.equals("text/json")) return true;
-        String name=displayName==null?"":displayName.trim().toLowerCase(Locale.ROOT);
         return (t.isEmpty()||t.equals("text/plain")||t.equals("application/octet-stream")) && name.endsWith(".json") && name.length()>5;
     }
 }

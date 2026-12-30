@@ -25,6 +25,18 @@ public final class FileSelectionPolicyTest {
         check(FileSelectionPolicy.allowedResult(generic,"image/jpeg","picture.jpg"),"image preserved");
         check(FileSelectionPolicy.allowedResult(generic,"application/pdf","proof.pdf"),"PDF preserved");
         check(FileSelectionPolicy.accepted(new String[]{"application/x-msdownload"}).isEmpty(),"unsupported types rejected");
+        EnumSet<FileSelectionPolicy.Kind> video=FileSelectionPolicy.accepted(new String[]{"image/*,video/mp4"});
+        check(video.equals(EnumSet.of(FileSelectionPolicy.Kind.IMAGE,FileSelectionPolicy.Kind.MP4)),"explicit image/MP4 only");
+        check(Arrays.asList(FileSelectionPolicy.mimeTypes(video)).contains("video/mp4"),"MP4 picker MIME");
+        check(FileSelectionPolicy.allowedResult(video,"video/mp4","demo.mp4"),"MP4 accepted");
+        check(!FileSelectionPolicy.allowedResult(video,"video/webm","demo.mp4"),"wrong video MIME rejected");
+        check(FileSelectionPolicy.allowedResult(video,"application/octet-stream","demo.MP4"),"generic named MP4 accepted for explicit request");
+        check(FileSelectionPolicy.allowedResult(video,"","demo.mp4"),"unnamed provider MIME permits named MP4");
+        check(!FileSelectionPolicy.allowedResult(video,"application/octet-stream","demo.zip"),"arbitrary octet stream rejected");
+        check(!FileSelectionPolicy.allowedResult(video,"text/plain","demo.mp4"),"wrong declared MIME rejected");
+        check(!FileSelectionPolicy.allowedResult(generic,"application/octet-stream","demo.mp4"),"generic picker cannot select video");
+        check(!FileSelectionPolicy.allowedResult(generic,"video/mp4","demo.mp4"),"generic video rejected");
+        check(FileSelectionPolicy.accepted(new String[]{"video/*"}).isEmpty(),"arbitrary video type rejected");
         System.out.println("PASS FileSelectionPolicy image/PDF preserved, explicit JSON, rejected unexpected content.");
     }
 }

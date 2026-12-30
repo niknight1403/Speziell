@@ -20,7 +20,17 @@ for cycle in 1 2; do
   grep '^PASS ' "$log" > "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS actual loopback backend public and legal flags closed' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked' "$out/backend/cycle$cycle.txt"
-  for sprint in 22 23 24 25 26 27 28 29; do grep -Fq "PASS S$sprint " "$out/backend/cycle$cycle.txt"; done
+  for sprint in 22 23 24 25 26 27 28 29 31 32 33 34 35 36 37 38 39 40 41; do grep -Fq "PASS S$sprint " "$out/backend/cycle$cycle.txt"; done
+  grep -Fq 'PASS M03 actual PostgreSQL exact keyset filters' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS M04 actual PostgreSQL exact safety declarations' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS M05 actual integrated owner-admin-buyer Unikate lifecycle' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I01 actual admin-only PostgreSQL overview' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I05 actual integrated workshop proof' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I04 actual private inquiry and business' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I03 actual authenticated local service' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS I02 actual owner-bound PostgreSQL queue' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS M02 actual PostgreSQL owner media and internal revision-bound review' "$out/backend/cycle$cycle.txt"
+  grep -Fq 'PASS M01 actual PostgreSQL authenticated private Unikate drafts' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 actual pg_restore single transaction' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 actual restored server and Chromium' "$out/backend/cycle$cycle.txt"
   grep -Fq 'PASS S29 original quiesced source canonical fingerprint unchanged' "$out/backend/cycle$cycle.txt"

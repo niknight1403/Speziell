@@ -115,21 +115,25 @@ Releases Zertifikat und Transportprozess erneut autorisieren/rotieren.
 Details und 0-€-Testablauf: [dedizierter temporärer PostgreSQL-/Browser-Test](docs/internal-test.md). Keine reale Datenbank, keine öffentliche Registrierung oder Pilotaktivierung.
 
 
-## Android 0.1.0 Beta 3 – **nur interner Test**
+## Android 0.1.0 Beta 4 – **interner Entwicklungskandidat, nicht veröffentlicht**
 
-Die separate Test-App `de.niknight1403.speziell.preview.beta3` (versionCode 3)
-verwendet erneut eine temporäre Preview-Signatur; der Beta-2-Schlüssel ist nicht
-vorhanden. Beta 1 und Beta 2 bleiben installiert; bitte nicht deinstallieren.
-Es erfolgt keine lokale Sitzungsübernahme und kein produktiver Release.
+Der separate Kandidat `de.niknight1403.speziell.preview.beta4` (versionCode 4)
+verwendet eine temporäre Preview-Signatur. Beta 1, Beta 2 und die vorhandene
+Beta 3 behalten ihre bisherigen Paketidentitäten; bitte nicht deinstallieren.
+Es erfolgt keine lokale Sitzungsübernahme und kein produktiver Release. Die
+Kandidatenprüfung ist von Rollout, Kundenbetrieb und echter Smartphone-Abnahme getrennt.
 
 Die Release-Abnahme prüft den exakt ausgecheckten Commit mit zwei unabhängigen
-synthetischen lokalen PostgreSQL-/Chrome-Durchläufen S21–S29 inklusive
+synthetischen lokalen PostgreSQL-/Chrome-Durchläufen bis S41 inklusive
 Wiederherstellung und zusätzlich zweimal dieselbe signierte APK im Android-
 Emulator (Installation, Netz, App, gesperrte Registrierung, Studio, geschützter
-Pilot, Offline-Hinweis und echte Wiederverbindung). Frühere Gebühren-,
+Pilot, Offline-Hinweis und echte Wiederverbindung). Eine aus der früher ausgelieferten
+Quellrevision frisch signierte Beta-3-Testinstallation bleibt im dedizierten Emulator
+parallel erhalten. Das belegt getrennte Pakete, nicht die Signatur oder Daten eines
+privaten Handys. Der separate lokale Medien-Gast prüft die echte Android-Dateiauswahl. Frühere Gebühren-,
 Datenschutz-, Kontakt-, Zahlungs- und Registrierungsregeln bleiben unverändert.
 Nur die lesenden öffentlichen Endpunkte werden live geprüft, keine Anmeldung
-oder Datenänderung an Produktionskonten. Die JSON-/Foto-/PDF-Dateiauswahl und
+oder Datenänderung an Produktionskonten. Die JSON-/Foto-/PDF-/MP4-Dateiauswahl und
 Native-Origin-Policy werden wie bisher separat per Java-Tests geprüft.
 Die physische Smartphone-Abnahme bleibt separat erforderlich.
 
@@ -137,5 +141,5 @@ Das CMS/AES-256-GCM-authentifiziert verschlüsselte interne Bundle enthält APK,
 `SOURCE_REVISION`, `RELEASE_MANIFEST.json` und SHA-256-Prüfsummen sämtlicher
 Beweisdokumente. Kein neuer Tag, keine öffentliche APK und keine Klartext-
 Actions-Artefakte. Es enthält keine Datenbank-Dumps, keine Zugangsdaten und
-keine privaten Schlüssel. Das neue Zertifikat ist nur Transport-Zertifikat;
+keine privaten Schlüssel. Das bereits geprüfte Zertifikat ist nur Transport-Zertifikat;
 die zugehörige Entschlüsselung bleibt privat beim Betreiber.

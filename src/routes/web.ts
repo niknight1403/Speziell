@@ -17,6 +17,8 @@ const FILES: Array<[url: string, file: string, type: string]> = [
   ['/atelier.webp', 'atelier.webp', 'image/webp'],
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/anfrage', 'index.html', 'text/html; charset=utf-8'],
+  ['/craft.js', 'craft.js', 'text/javascript; charset=utf-8'],
+  ['/unikate.js', 'unikate.js', 'text/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/accessibility.js', 'accessibility.js', 'text/javascript; charset=utf-8'],
@@ -24,7 +26,7 @@ const FILES: Array<[url: string, file: string, type: string]> = [
 
 export const webRoutes: FastifyPluginAsync<WebRouteOptions> = async (app: FastifyInstance, opts) => {
   for (const [url, file, type] of FILES) {
-    staticFile(app, url, join(opts.publicDir, file), type, { 'content-security-policy': "default-src 'self'; img-src 'self' blob:" });
+    staticFile(app, url, join(opts.publicDir, file), type, { 'content-security-policy': "default-src 'self'; img-src 'self' blob:; media-src blob:" });
   }
 
   legalRoutes(app, opts.publicDir, opts.legalEnv ?? process.env);

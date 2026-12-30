@@ -3,7 +3,7 @@ set -euo pipefail
 OUT="$1"
 APK="$2"
 mkdir -p "$OUT"
-PACKAGE=de.niknight1403.speziell.preview.beta3
+PACKAGE=de.niknight1403.speziell.preview.beta4
 ACTIVITY="$PACKAGE/de.niknight1403.speziell.MainActivity"
 # Real Android guest; no production login, signup, contact, or data mutation.
 for attempt in $(seq 1 90); do
@@ -11,6 +11,10 @@ for attempt in $(seq 1 90); do
   sleep 3
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+# Keep the dedicated emulator awake; this is not a real user's handset.
+adb shell svc power stayon true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
 adb shell input keyevent 82
 adb shell cmd connectivity airplane-mode disable
 adb shell svc wifi enable
@@ -47,8 +51,8 @@ adb shell wm density 320
 adb install -r "$APK" | tee "$OUT/install.txt"
 grep -q Success "$OUT/install.txt"
 adb shell dumpsys package "$PACKAGE" > "$OUT/installed-package.txt"
-grep -Eq 'versionCode=3([[:space:]]|$)' "$OUT/installed-package.txt"
-grep -Fq 'versionName=0.1.0-beta.3' "$OUT/installed-package.txt"
+grep -Eq 'versionCode=4([[:space:]]|$)' "$OUT/installed-package.txt"
+grep -Fq 'versionName=0.1.0-beta.4' "$OUT/installed-package.txt"
 # Clean this test-only package per cycle; never touch any actual device or old Beta1 package.
 adb shell am force-stop "$PACKAGE"
 adb shell pm clear "$PACKAGE" | grep -q Success
@@ -91,11 +95,50 @@ PY
   adb shell input tap "$x" "$y"
 }
 if ! wait_ui 'Neu registrieren' app-live down; then
-  # The existing free service can sleep: use actual native reload once.
-  tap_text 'Neu laden' "$OUT/app-live.xml"
+  # One bounded recovery for a real guest when the independent, read-only host
+  # preflight already passed. Diagnose only known unauthenticated UI flags.
+  # Never accept a missing login or substitute host health for a WebView pass.
+  python3 - "$OUT/app-live.xml" <<'PY'
+import os,sys,xml.etree.ElementTree as ET
+known=('Neu laden','Erneut versuchen','Verbindung nicht verfügbar','Neu registrieren','Konto anlegen','Anmelden','Anfragen')
+try:
+    texts={n.get('text') for n in ET.parse(sys.argv[1]).iter('node')}
+    nodes=list(ET.parse(sys.argv[1]).iter('node'))
+    print('Guest UI diagnostic: '+', '.join(k+'='+str(k in texts) for k in known))
+    print('Guest package diagnostic: '+','.join(sorted({n.get('package','') for n in nodes if n.get('package')})[:12]))
+except (OSError,ET.ParseError):
+    print('Guest UI diagnostic: no readable XML')
+PY
+  adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' | head -2 || true
+  adb shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -2 || true
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard || true
+  focus=$(adb shell dumpsys window | grep -m1 'mCurrentFocus=' || true)
+  focused=$(adb shell dumpsys window | grep -m1 'mFocusedApp=' || true)
+  if [[ "$focus" == *'Application Not Responding: com.google.android.apps.nexuslauncher'* && "$focused" == *"$ACTIVITY"* ]]; then
+    # Only this observed system-launcher ANR on the dedicated emulator can
+    # be dismissed. Never dismiss an ANR of Speziell or another application.
+    [[ "$(adb get-serialno)" =~ ^emulator-[0-9]+$ ]]
+    echo 'Recovering exact system launcher ANR; product UI still required.'
+    adb shell am force-stop com.google.android.apps.nexuslauncher
+    adb shell am start -W -n "$ACTIVITY" | tee "$OUT/launch-recovery.txt"
+    grep -F 'Status: ok' "$OUT/launch-recovery.txt"
+  elif [[ "$focus" == *'Application Not Responding:'* ]]; then
+    echo 'Unexpected ANR; refusing to bypass required guest test.' >&2; exit 1
+  elif grep -Fq 'text="Erneut versuchen"' "$OUT/app-live.xml"; then
+    tap_text 'Erneut versuchen' "$OUT/app-live.xml"
+  elif grep -Fq 'text="Neu laden"' "$OUT/app-live.xml"; then
+    tap_text 'Neu laden' "$OUT/app-live.xml"
+  else
+    # The previously hard-coded reload control need not be visible on a
+    # stalled guest. Restart this exact test Activity once, no data change.
+    adb shell am force-stop "$PACKAGE"
+    adb shell am start -W -n "$ACTIVITY" | tee "$OUT/launch-recovery.txt"
+    grep -F 'Status: ok' "$OUT/launch-recovery.txt"
+  fi
   wait_ui 'Neu registrieren' app-live down
 fi
-grep -Fq 'Interner Test · 0.1.0-beta.3' "$OUT/app-live.xml"
+grep -Fq 'Interner Test · 0.1.0-beta.4' "$OUT/app-live.xml"
 grep -Fq 'Anfragen' "$OUT/app-live.xml"
 wait_ui 'Konto anlegen' signup-ui down
 python3 - "$OUT/signup-ui.xml" <<'PY'
