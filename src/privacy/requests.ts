@@ -124,7 +124,7 @@ const SECTIONS: Record<string,string> = {
   ownPilotInquiryLinkMetadata:'SELECT inquiry_id,linked_at FROM pilot_inquiries WHERE operator_id=$1',
   ownPilotAttestationMetadata:'SELECT legal_verified_at,last_tick_at FROM speziell_pilot WHERE legal_verified_by=$1',
 };
-export async function collectReviewExport(db:Reader,userId:string) {
+async function collectReviewExportSnapshot(db:Reader,userId:string) {
   const inventory=await accountInventory(db,userId);
   const records: Record<string,unknown[]>={};
   for (const [section,sql] of Object.entries(SECTIONS)) {
@@ -141,6 +141,14 @@ export async function collectReviewExport(db:Reader,userId:string) {
       'Öffentlich recherchierte Pilotdaten ohne eindeutige Kontoverknüpfung, weitere Fälle zur manuellen Prüfung'],
     inventory,records,
   };
+}
+/** Pool-backed exports use one read-only repeatable-read snapshot for inventory and every section. */
+export async function collectReviewExport(db:Reader & Partial<Pick<DbExecutor,'transaction'>>,userId:string) {
+  if (!db.transaction) return collectReviewExportSnapshot(db,userId);
+  return db.transaction(async tx=>{
+    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return collectReviewExportSnapshot(tx,userId);
+  });
 }
 /** Caller uses SERIALIZABLE transaction. Deliberately erases only a bare account row. */
 export async function eraseUnusedAccount(db:Reader,userId:string) {

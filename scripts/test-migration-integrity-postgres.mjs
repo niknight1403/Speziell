@@ -146,6 +146,7 @@ let admin;
 let client;
 let referenceClient;
 let restoredClient;
+let privacyDb;
 let completed = false;
 
 try {
@@ -660,10 +661,63 @@ try {
       && !s62SellerJson.includes(s62Token) && !s62SellerJson.includes(s62TokenDigest),
     'S62_CREDENTIAL_OR_TOKEN_EXPORTED');
   console.log(`PASS S62 synthetic two-account PostgreSQL export: ${s62Sections.length} sections returned arrays; own account/inquiry/message/media data scoped correctly, only participation metadata shared, password hashes, token/digest, foreign message bodies, and media bytes omitted.`);
+
+  privacyDb = createDb(databaseUrl);
+  let releaseSnapshotRead;
+  const snapshotReadReleased = new Promise((resolveRelease) => { releaseSnapshotRead = resolveRelease; });
+  let signalSnapshotRead;
+  const snapshotReadReached = new Promise((resolveSignal) => { signalSnapshotRead = resolveSignal; });
+  let heldSnapshotQuery = false;
+  const snapshotDb = {
+    query: (...args) => privacyDb.db.query(...args),
+    transaction: (operation) => privacyDb.db.transaction((tx) => operation({
+      query: async (sql, params) => {
+        const result = await tx.query(sql, params);
+        if (!heldSnapshotQuery && sql === 'SELECT role FROM users WHERE id=$1') {
+          heldSnapshotQuery = true;
+          signalSnapshotRead();
+          await snapshotReadReleased;
+        }
+        return result;
+      },
+    })),
+  };
+  const s63ExportPromise = collectReviewExport(snapshotDb, s62Customer.id);
+  await snapshotReadReached;
+  const s63UpdatedEmail = `s63-updated-${suffix}@example.invalid`;
+  const s63NewMessage = 'S63_SYNTHETIC_POST_SNAPSHOT_MESSAGE';
+  await client.query('BEGIN');
+  try {
+    await client.query('UPDATE users SET email=$2 WHERE id=$1', [s62Customer.id, s63UpdatedEmail]);
+    await client.query(
+      'INSERT INTO inquiry_messages(inquiry_id,specialist_id,sender_user_id,body,client_message_id) VALUES ($1,$2,$3,$4,$5)',
+      [s62Inquiry, s62Profile, s62Customer.id, s63NewMessage, randomUUID()],
+    );
+    await client.query('COMMIT');
+  } finally {
+    releaseSnapshotRead();
+  }
+  const s63Snapshot = await s63ExportPromise;
+  const s63ActualAccount = (await client.query('SELECT email FROM users WHERE id=$1', [s62Customer.id])).rows[0];
+  const s63ActualMessages = (await client.query(
+    'SELECT body FROM inquiry_messages WHERE inquiry_id=$1 AND sender_user_id=$2 ORDER BY message_seq',
+    [s62Inquiry, s62Customer.id],
+  )).rows;
+  check(s63Snapshot.records.account[0]?.email === s62Customer.email
+      && s63Snapshot.inventory.references.sentMessages === 1
+      && s63Snapshot.records.ownSentMessages.length === 1
+      && s63Snapshot.records.ownSentMessages[0]?.body === s62CustomerBody
+      && !JSON.stringify(s63Snapshot).includes(s63NewMessage),
+    'S63_MIXED_EXPORT_SNAPSHOT_OBSERVED');
+  check(s63ActualAccount.email === s63UpdatedEmail && s63ActualMessages.length === 2
+      && s63ActualMessages.some((row) => row.body === s63NewMessage),
+    'S63_CONCURRENT_UPDATE_NOT_COMMITTED');
+  console.log('PASS S63 PostgreSQL repeatable-read export: concurrent email/message commit appeared in live state but not in the held snapshot; inventory and rows stayed consistent.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
   if (referenceClient) await referenceClient.end().catch(() => {});
+  if (privacyDb) await privacyDb.pool.end().catch(() => {});
   if (client) await client.end().catch(() => {});
   if (admin) await admin.end().catch(() => {});
   if (started) {
