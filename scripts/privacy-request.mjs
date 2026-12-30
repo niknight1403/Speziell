@@ -1,9 +1,8 @@
 // Private operator CLI. Never an HTTP endpoint. Dry-run is the default.
 import pg from 'pg';
-import {open,realpath,stat,unlink} from 'node:fs/promises';
-import {resolve,dirname,basename,relative,isAbsolute,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {accountInventory,collectReviewExport,eraseUnusedAccount,retentionInventory,cutoffDate,isAccountId,PrivacyRequestError} from '../dist/privacy/requests.js';
+import {privateOutput,writePrivateNew} from '../dist/privacy/privateExportFile.js';
 
 const usage='npm run privacy -- [inventory|export|erase-unused] --user-id UUID [--execute --confirm-user UUID --verified-request TICKET --output /private/review.json] [--confirm-erase ERASE-UNUSED --policy-reviewed] | retention --before YYYY-MM-DD';
 function fail(code){throw new PrivacyRequestError(code);}
@@ -41,34 +40,12 @@ function parse(argv){
   } else if(Object.keys(opts).some(k=>k!=='--user-id')) fail('USE_EXECUTE_FOR_MUTATION_OR_EXPORT');
   return {command,userId,execute,requestRef:opts['--verified-request'],output:opts['--output']};
 }
-async function privateOutput(requested){
-  if(typeof requested!=='string'||!isAbsolute(requested)||basename(requested)==='.'||basename(requested)==='..') fail('PRIVATE_OUTPUT_REQUIRED');
-  const parent=await realpath(dirname(requested));
-  const repo=await realpath(fileURLToPath(new URL('../',import.meta.url)));
-  const rel=relative(repo,parent);
-  if(rel===''||(!rel.startsWith('..'+sep)&&rel!=='..'&&!isAbsolute(rel))) fail('OUTPUT_MUST_BE_OUTSIDE_REPO');
-  const info=await stat(parent);
-  if(!info.isDirectory()||(process.getuid&&info.uid!==process.getuid())||(info.mode&0o077)!==0) fail('OUTPUT_DIRECTORY_MUST_BE_PRIVATE');
-  return resolve(parent,basename(requested));
-}
-async function writePrivateNew(path,data){
-  let handle;
-  try {
-    handle=await open(path,'wx',0o600); // atomic exclusive create, rejects existing files / symlinks
-    await handle.writeFile(JSON.stringify(data,null,2)+'\n','utf8');
-    await handle.sync();
-    await handle.close();
-    handle=undefined;
-  } catch(err) {
-    if(handle){await handle.close().catch(()=>{});await unlink(path).catch(()=>{});}
-    throw err;
-  }
-}
 let client,transaction=false;
 try{
   if(process.argv.slice(2).includes('--help')) { console.log(usage); process.exit(0); }
   const args=parse(process.argv.slice(2));
-  const destination=args.execute&&args.command==='export'?await privateOutput(args.output):null;
+  const destination=args.execute&&args.command==='export'
+    ?await privateOutput(args.output,fileURLToPath(new URL('../',import.meta.url))):null;
   if(!process.env.DATABASE_URL) fail('DATABASE_URL_REQUIRED');
   client=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,statement_timeout:15000});
   await client.connect();
