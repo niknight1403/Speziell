@@ -32,7 +32,17 @@ describe('craft discovery cursor',()=>{
   });
   it('rejects invalid format, impossible date and nonfeed pagination',()=>{
     const key=discovery('feed',{},'cards').filter;
-    for(const cursor of ['bad',Buffer.from(JSON.stringify([1,'2027-02-31T10:00:00.123456Z',id,key])).toString('base64url'),Buffer.from(JSON.stringify([1,time,'not-an-id',key])).toString('base64url')])expect(()=>discovery('feed',{cursor},'cards')).toThrow('CRAFT_CURSOR_INVALID');
+    const valid=Buffer.from(JSON.stringify([1,time,id,key])).toString('base64url');
+    const wrongFilter=Buffer.from(JSON.stringify([1,time,id,'0'.repeat(24)])).toString('base64url');
+    const invalid=[
+      '', 'bad', valid+'=',
+      Buffer.from(JSON.stringify([1,'2027-02-31T10:00:00.123456Z',id,key])).toString('base64url'),
+      Buffer.from(JSON.stringify([1,time,'not-an-id',key])).toString('base64url'),
+      Buffer.from(JSON.stringify([1,time,id,wrongFilter])).toString('base64url'),
+      wrongFilter,
+    ];
+    expect(()=>discovery('feed',{cursor:valid},'cards')).not.toThrow();
+    for(const cursor of invalid)expect(()=>discovery('feed',{cursor},'cards')).toThrow('CRAFT_CURSOR_INVALID');
     expect(()=>discovery('own',{q:'x'},'cards')).toThrow('VALIDATION_FAILED');
     expect(()=>discovery('feed',{q:'a b c d e f g'},'cards')).toThrow('VALIDATION_FAILED');
     expect(()=>discovery('feed',{limit:25},'cards')).toThrow('VALIDATION_FAILED');

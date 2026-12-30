@@ -51,8 +51,11 @@ describe('Sprints 11-13', () => {
   it('lehnt kaputte oder nicht kanonische UTC-Cursor ohne DB-Zugriff ab', async () => {
     const {db,calls}=scripted();const service=new MarketplaceService(db);
     const legacy=Buffer.from(JSON.stringify(['2026-12-25 10:00:00.123456+01',INQ])).toString('base64url');
-    await expect(service.listInquiries(customer,5,'kaputt')).rejects.toMatchObject({code:'BAD_CURSOR'});
-    await expect(service.listInquiries(customer,5,legacy)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    const invalidId=Buffer.from(JSON.stringify(['2026-12-25T09:00:00.123456Z','not-a-uuid'])).toString('base64url');
+    const padded=Buffer.from(JSON.stringify(['2026-12-25T09:00:00.123456Z',INQ])).toString('base64url')+'=';
+    for(const cursor of ['','kaputt',legacy,invalidId,padded,'A'.repeat(301)]){
+      await expect(service.listInquiries(customer,5,cursor)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    }
     expect(calls).toHaveLength(0);
   });
   it('verbirgt fremde Angebote', async () => {
@@ -108,10 +111,24 @@ describe('Sprints 14-19', () => {
     await expect(new MarketplaceService(db).sendMessage(INQ, SPEC, customer, 'Neu', MSG)).rejects.toMatchObject({ code: 'DUPLICATE_MESSAGE_ID' });
   });
   it('lehnt einen kaputten oder fremden Nachrichten-Cursor vor DB-Zugriff ab',async()=>{
-    const service=new MarketplaceService(scripted().db);
-    await expect(service.listMessages(INQ,SPEC,customer,10,'kaputt')).rejects.toMatchObject({code:'BAD_CURSOR'});
+    const {db,calls}=scripted();const service=new MarketplaceService(db);
     const foreign=Buffer.from(JSON.stringify(['anderer-thread','12'])).toString('base64url');
-    await expect(service.listMessages(INQ,SPEC,customer,10,foreign)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    const zero=Buffer.from(JSON.stringify([INQ+':'+SPEC,'0'])).toString('base64url');
+    const overflow=Buffer.from(JSON.stringify([INQ+':'+SPEC,'9223372036854775808'])).toString('base64url');
+    const padded=Buffer.from(JSON.stringify([INQ+':'+SPEC,'12'])).toString('base64url')+'=';
+    for(const cursor of ['','kaputt',foreign,zero,overflow,padded]){
+      await expect(service.listMessages(INQ,SPEC,customer,10,cursor)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    }
+    expect(calls).toHaveLength(0);
+  });
+  it('bindet Inbox-Cursor an Rolle und Nutzer und verwirft Manipulation vor DB-Zugriff',async()=>{
+    const {db,calls}=scripted();const service=new MarketplaceService(db);
+    const foreign=Buffer.from(JSON.stringify(['inbox:CUSTOMER:'+stranger.userId,'12'])).toString('base64url');
+    await expect(service.inbox(customer,10,'')).rejects.toMatchObject({code:'BAD_CURSOR'});
+    await expect(service.inbox(customer,10,foreign)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    const overflow=Buffer.from(JSON.stringify(['inbox:CUSTOMER:'+customer.userId,'9223372036854775808'])).toString('base64url');
+    await expect(service.inbox(customer,10,overflow)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    expect(calls).toHaveLength(0);
   });
   it('verbietet ADMIN einen eigenen Lesemarker und fremden Nutzern den Marker',async()=>{
     await expect(new MarketplaceService(scripted().db).markRead(INQ,SPEC,admin,MSG)).rejects.toMatchObject({code:'FORBIDDEN'});
@@ -162,6 +179,13 @@ describe('Routen und Sprint 20', () => {
   it('400 bei leerer Nachricht und falschem Monat', async () => {
     expect((await call(scripted().db, customer, 'POST', url, { body: '  ', clientMessageId: MSG })).statusCode).toBe(400);
     expect((await call(scripted().db, admin, 'GET', '/reports/platform-fees?month=2026-13')).statusCode).toBe(400);
+  });
+  it('weist leere und nichtkanonisch kodierte Cursor vor jedem DB-Zugriff ab',async()=>{
+    const {db,calls}=scripted();
+    for(const path of ['/inquiries?cursor=','/messages/inbox?cursor=','/inquiries?cursor=YQ%3D%3D',url+'?cursor=']){
+      expect((await call(db,customer,'GET',path)).statusCode,path).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
   });
   it('weist gefährliches Unicode im Request vor dem DB-Zugriff ab', async () => {
     const { db, calls } = scripted();

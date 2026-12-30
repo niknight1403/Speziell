@@ -81,7 +81,11 @@ describe('M03 private discovery and inquiry scope',()=>{
     const token=Buffer.from(JSON.stringify([1,time,owner,filter])).toString('base64url');
     expect(catalogPage({...input,cursor:token})).toMatchObject({time,id:owner});
     const legacy=Buffer.from(JSON.stringify([1,'2026-12-25 10:00:00.123456+01',owner,filter])).toString('base64url');
-    expect(()=>catalogPage({...input,cursor:legacy})).toThrow('UNIKATE_CURSOR_INVALID');
+    const wrongFilter=Buffer.from(JSON.stringify([1,time,owner,'0'.repeat(24)])).toString('base64url');
+    const invalidId=Buffer.from(JSON.stringify([1,time,'not-a-uuid',filter])).toString('base64url');
+    for(const cursor of ['',token+'=',legacy,wrongFilter,invalidId]){
+      expect(()=>catalogPage({...input,cursor})).toThrow('UNIKATE_CURSOR_INVALID');
+    }
   });
   it('rejects invalid filters, stale/mismatched cursors and contact input without explicit confirmation',async()=>{
     const db={query:vi.fn(async(_sql:string,_p?:unknown[])=>({rows:[],rowCount:0}))};
@@ -90,7 +94,7 @@ describe('M03 private discovery and inquiry scope',()=>{
     expect((await app.inject('/unikate/favorites')).statusCode).toBe(401);
     expect((await app.inject('/unikate/inquiries')).statusCode).toBe(401);
     role='CUSTOMER';
-    for(const query of ['?limit=25','?min=20&max=10','?cursor=not-valid','?q=a+b+c+d+e+f+g','?owner_user_id='+owner])expect((await app.inject('/unikate/catalog'+query)).statusCode).toBe(400);
+    for(const query of ['?limit=25','?min=20&max=10','?cursor=','?cursor=not-valid','?q=a+b+c+d+e+f+g','?owner_user_id='+owner])expect((await app.inject('/unikate/catalog'+query)).statusCode).toBe(400);
     expect((await app.inject({method:'POST',url:'/unikate/inquiries',payload:{listingId:reqId,revision:1,clientRequestId:reqId,message:'Testanfrage mit mindestens zehn Zeichen.',confirmed:false}})).statusCode).toBe(400);
     expect((await app.inject({method:'PUT',url:'/unikate/inquiries/'+reqId+'/contact',payload:{granted:true,name:'',email:'test@example.invalid',phone:'',confirmed:false}})).statusCode).toBe(400);
     role='ADMIN';expect((await app.inject('/unikate/inquiries')).statusCode).toBe(403);

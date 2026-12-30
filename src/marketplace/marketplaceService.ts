@@ -17,21 +17,24 @@ interface Thread { inquiry_status: string; customer_id: string; owner_user_id: s
 interface Message { id: string; inquiry_id: string; specialist_id: string; sender_user_id: string; body: string; created_at: string; message_seq?:string }
 type ParticipantRole='CUSTOMER'|'SPECIALIST';
 const seqCursor=(scope:string,seq:string)=>Buffer.from(JSON.stringify([scope,seq])).toString('base64url');
+function cursorPayload(cursor:string):unknown{
+  if(cursor.length<1||cursor.length>300||!/^[A-Za-z0-9_-]+$/.test(cursor))throw new FeatureError('BAD_CURSOR');
+  const bytes=Buffer.from(cursor,'base64url');
+  if(bytes.toString('base64url')!==cursor)throw new FeatureError('BAD_CURSOR');
+  try{return JSON.parse(bytes.toString('utf8'));}catch{throw new FeatureError('BAD_CURSOR');}
+}
 function decodeSeqCursor(cursor:string,scope:string):string{
-  try{const data:unknown=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'));if(Array.isArray(data)&&data.length===2&&data[0]===scope&&typeof data[1]==='string'&&/^[1-9][0-9]{0,18}$/.test(data[1])&&BigInt(data[1])<=9223372036854775807n)return data[1];}catch{}
+  const data=cursorPayload(cursor);
+  if(Array.isArray(data)&&data.length===2&&data[0]===scope&&typeof data[1]==='string'&&/^[1-9][0-9]{0,18}$/.test(data[1])&&BigInt(data[1])<=9223372036854775807n)return data[1];
   throw new FeatureError('BAD_CURSOR');
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function decodeCursor(cursor: string): [string, string] {
-  try {
-    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (Array.isArray(value) && value.length === 2 && isUtcMicrosecondTimestamp(value[0]) && UUID.test(String(value[1]))) {
-      return [String(value[0]), String(value[1])];
-    }
-  } catch {
-    // wird unten als BAD_CURSOR gemeldet
+  const value=cursorPayload(cursor);
+  if(Array.isArray(value)&&value.length===2&&isUtcMicrosecondTimestamp(value[0])&&typeof value[1]==='string'&&UUID.test(value[1])){
+    return [value[0],value[1]];
   }
   throw new FeatureError('BAD_CURSOR');
 }
@@ -41,7 +44,7 @@ export class MarketplaceService {
 
   /** Sprint 11: eigene Anfragen, seitenweise, mit kanonischem UTC-Zeitstempel und vollen Mikrosekunden. */
   async listInquiries(actor: Actor, limit: number, cursor?: string) {
-    const [time, id] = cursor ? decodeCursor(cursor) : [null, null];
+    const [time, id] = cursor !== undefined ? decodeCursor(cursor) : [null, null];
     const { rows } = await this.db.query<{ id: string; status: string; updated_at: string; niche: string }>(
       `SELECT i.id, i.status, ${cursorTime('i.updated_at')} AS updated_at, n.name_de AS niche
        FROM inquiries i JOIN niches n ON n.id = i.niche_id
@@ -119,7 +122,7 @@ export class MarketplaceService {
   /** Stable sequence cursor scoped to one thread. Latest page first, older pages chronological. */
   async listMessages(inquiryId:string,specialistId:string,actor:Actor,limit=200,cursor?:string){
     const scope=inquiryId+':'+specialistId;
-    const seq=cursor?decodeSeqCursor(cursor,scope):null;
+    const seq=cursor!==undefined?decodeSeqCursor(cursor,scope):null;
     return inTransaction(this.db,async db=>{
       const thread=await this.loadThread(inquiryId,specialistId,db,true);
       const role=this.participant(thread,actor);
@@ -161,7 +164,7 @@ export class MarketplaceService {
   async inbox(actor:Actor,limit:number,cursor?:string){
     if(actor.role==='ADMIN')throw new FeatureError('FORBIDDEN');
     const scope='inbox:'+actor.role+':'+actor.userId;
-    const seq=cursor?decodeSeqCursor(cursor,scope):null;
+    const seq=cursor!==undefined?decodeSeqCursor(cursor,scope):null;
     const {rows}=await this.db.query<{inquiry_id:string;specialist_id:string;niche:string;company_name:string;inquiry_status:string;
       match_status:string;last_message_at:string;last_seq:string;unread_count:string}>(
       `SELECT i.id AS inquiry_id,m.specialist_id,n.name_de AS niche,sp.company_name,
