@@ -1,6 +1,7 @@
 // Generated from synthetic pixels. No source photo or personal data.
 import { encode } from 'jpeg-js';
 export function syntheticJpeg(seed=1){
+  if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff)throw new Error('SYNTHETIC_FIXTURE_SEED_INVALID');
   const width=32,height=24,data=Buffer.alloc(width*height*4);
   for(let i=0;i<width*height;i++){data[i*4]=(i+seed*31)%256;data[i*4+1]=(i*3+seed*19)%256;data[i*4+2]=120;data[i*4+3]=255;}
   return Buffer.from(encode({data,width,height},85).data);

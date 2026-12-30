@@ -38,9 +38,11 @@ import {testControlWork} from './internal-control-work.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
+import {syntheticFixtureLocation,syntheticFixtureUuid} from './synthetic-fixture.mjs';
 const networkPreload=new URL('./internal-network-preload.mjs',import.meta.url).href;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let admin,db,server,target,marker,created=false,stage='configuration',error=null;
+let fixtureAccountSequence=0;
 function connect(dsn){return new pg.Client({connectionString:dsn,connectionTimeoutMillis:5000,statement_timeout:15000});}
 function childEnv(extra){
   // No dotenv or inherited Railway, payment, operator or production credentials.
@@ -72,7 +74,7 @@ async function stopChild(child){
   check(child.exitCode!==null||child.signalCode!==null,'TEST_SERVER_STOP_UNVERIFIED');
 }
 const fakeAccount=async role=>{
-  const id=randomUUID();
+  const id=syntheticFixtureUuid('user',`internal-account-${++fixtureAccountSequence}-${role.toLowerCase()}`);
   const email='internal-'+role.toLowerCase()+'-'+id+'@example.invalid';
   const password=randomBytes(24).toString('base64url');
   const hash=await hashPassword(password);
@@ -140,7 +142,7 @@ try{
   const specialist=accounts.find(a=>a.role==='SPECIALIST');
   // Minimal actual synthetic profile, deliberately no fake portfolio, leads,
   // credit movements, customer details, messages or pilot start.
-  const profile=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'Fiktiver interner Testbetrieb','52525','Fiktiver Testort',51.06,6.1,30) RETURNING id",[specialist.id])).rows[0].id;
+  const profile=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'Fiktiver interner Testbetrieb',$2,$3,$4,$5,30) RETURNING id",[specialist.id,syntheticFixtureLocation.postalCode,syntheticFixtureLocation.city,syntheticFixtureLocation.latitude,syntheticFixtureLocation.longitude])).rows[0].id;
   await db.query("INSERT INTO specialist_niches (specialist_id,niche_id,method_summary_de) SELECT $1,id,'Nur synthetische Testdaten' FROM niches WHERE slug='mikrozement'",[profile]);
   const seeded=(await db.query('SELECT role,count(*)::int AS n FROM users GROUP BY role ORDER BY role')).rows;
   check(seeded.length===3&&seeded.every(x=>x.n===1),'FIXTURE_ROLE_COUNTS_INVALID');

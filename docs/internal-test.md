@@ -140,6 +140,22 @@ die lokale App-Origin sowie `data:` und `about:blank`. Die Whitelist wird nicht
 aus Umgebungsvariablen erweitert. Die reguläre Suite behält ihre bestehenden
 isolierten DB-/App-Identitätsprüfungen; der Guard ersetzt diese nicht.
 
+## S116: reproduzierbare synthetische Fixtures
+
+`scripts/synthetic-jpeg.mjs` begrenzt JPEG-Seeds auf nichtnegative Ganzzahlen;
+derselbe Seed erzeugt byteidentische Bytes, ein anderer Seed ein anderes Bild.
+`scripts/synthetic-fixture.mjs` erzeugt deterministische UUIDv5-IDs mit
+getrennten Fixture-Arten und Seeds. Der interne E2E-Runner weist Konto-IDs
+sequenziell und reproduzierbar zu; zufällige Lauf-/Cleanup-Marker bleiben davon
+getrennt. Profil- und Anfrageorte verwenden nur eine zentrale neutrale
+Testkonfiguration ohne reale Namen oder Adressen.
+
+`node scripts/test-synthetic-fixtures.mjs` prüft identische Bytes für denselben
+Seed, unterschiedliche Bytes für verschiedene Seeds, fehlende EXIF-Daten,
+ungültige Seeds, reproduzierbare UUIDs, Eindeutigkeit über mehrere Arten und
+Seeds sowie die neutrale Ortskonfiguration. Der Test läuft vor den S115-Guards
+in `npm run test:internal`.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige

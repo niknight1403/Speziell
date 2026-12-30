@@ -1,5 +1,6 @@
 // S22 runs only inside the S21 verified ephemeral schema and loopback server.
 import {syntheticJpeg} from './synthetic-jpeg.mjs';
+import {syntheticFixtureLocation} from './synthetic-fixture.mjs';
 import {randomUUID} from 'node:crypto';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}){
@@ -13,7 +14,7 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
   async function login(a){return (await call('POST','/auth/login',null,{email:a.email,password:a.password})).token;}
   const [ct,st,at,ot,bt]=await Promise.all([customer,specialist,admin,other,b].map(login));
   const niche=(await db.query("SELECT id FROM niches WHERE slug='mikrozement'")).rows[0].id;
-  const second=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'Fiktiver Zweitbetrieb','52525','Fiktiver Testort',51.06,6.1,30) RETURNING id",[b.id])).rows[0].id;
+  const second=(await db.query("INSERT INTO specialist_profiles (user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,'Fiktiver Zweitbetrieb',$2,$3,$4,$5,30) RETURNING id",[b.id,syntheticFixtureLocation.postalCode,syntheticFixtureLocation.city,syntheticFixtureLocation.latitude,syntheticFixtureLocation.longitude])).rows[0].id;
   await db.query("INSERT INTO specialist_niches (specialist_id,niche_id,method_summary_de) VALUES ($1,$2,'Synthetische Prüfung')",[second,niche]);
   // Use actual uploaded image payload through Studio before matching; never a fake production reference.
   const jpeg=syntheticJpeg();
@@ -24,7 +25,7 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
     await call('PUT','/studio/portfolio',token,{nicheId:niche,title:'Synthetische Testreferenz',fileKey:key});
     await call('PUT','/showcase/profile',token,{tags:['mikrozement'],freeKm:20,eurPerKm:0});
   }
-  const details={tags:['mikrozement'],region:'heinsberg',description:'Rein synthetische Kundenanfrage für eine Oberflächenprüfung. Keine tatsächlichen Personen oder Aufträge.',contactName:'Synthetischer Name',contactEmail:'synthetisch@example.invalid',contactPhone:'00000000'};
+  const details={tags:['mikrozement'],region:syntheticFixtureLocation.region,description:'Rein synthetische Kundenanfrage für eine Oberflächenprüfung. Keine tatsächlichen Personen oder Aufträge.',contactName:'Synthetischer Name',contactEmail:'synthetisch@example.invalid',contactPhone:'00000000'};
   const edit={...details,description:details.description+' Geänderte Fassung.'};
   let inquiryId;
   await withInternalBrowser(base,async browser=>{
@@ -36,7 +37,7 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
     inquiryId=(await db.query('SELECT id FROM inquiries WHERE customer_id=$1',[customer.id])).rows[0].id;
     const path='/inquiries/'+inquiryId;
     check(await evaluate("!document.querySelector('#project-location')"),'S22_MATCH_VISIBLE_WITHOUT_DETAILS');
-    check((await call('POST',path+'/match',ct,{customerLat:51.06,customerLon:6.1},409)).error==='DETAILS_REQUIRED','S22_MATCH_GATE_MISSING');
+    check((await call('POST',path+'/match',ct,{customerLat:syntheticFixtureLocation.latitude,customerLon:syntheticFixtureLocation.longitude},409)).error==='DETAILS_REQUIRED','S22_MATCH_GATE_MISSING');
     await call('GET',path+'/details',ot,undefined,403);
     await call('POST',path+'/details',ot,details,403);
     await call('POST',path+'/details',ct,{...details,description:'kurz'},400);
@@ -49,7 +50,7 @@ export async function testCustomerJourney({db,base,accounts,profile,fakeAccount}
     const saved=await call('GET',path+'/details',ct);
     check(saved.details.description===edit.description&&saved.recipients.length===0,'S22_DETAILS_NOT_PERSISTED');
     check((await db.query('SELECT count(*)::int AS n FROM inquiry_details WHERE inquiry_id=$1',[inquiryId])).rows[0].n===1,'S22_EDIT_DUPLICATES');
-    await evaluate("document.querySelector('#project-location input[name=lat]').value='51.06';document.querySelector('#project-location input[name=lon]').value='6.1';document.querySelector('#project-location button[type=submit]').click()");
+    await evaluate("document.querySelector('#project-location input[name=lat]').value="+JSON.stringify(String(syntheticFixtureLocation.latitude))+";document.querySelector('#project-location input[name=lon]').value="+JSON.stringify(String(syntheticFixtureLocation.longitude))+";document.querySelector('#project-location button[type=submit]').click()");
     await waitFor(()=>evaluate("document.querySelectorAll('.contact-permission').length===2"),'S22_TWO_MATCHES_MISSING');
     check(await evaluate("Array.from(document.querySelectorAll('.contact-permission')).every(x=>x.textContent.includes('Keine Kontaktfreigabe'))"),'S22_IMPLICIT_CONSENT');
     await call('POST',path+'/details',ct,details,409);
