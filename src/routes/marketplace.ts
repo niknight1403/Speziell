@@ -84,6 +84,12 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
   route('get', '/reports/platform-fees', MonthQuery, (q, u) => service.platformFees(q.month, u), query);
   route('get', '/me/export', z.object({}), (_i, u) => service.exportOwnData(u), () => ({}));
 
+  // Liveness reports only that this process can serve HTTP; it must not query auth or the database.
+  fastify.get('/health/live', async (_request, reply) => {
+    reply.header('cache-control', 'no-store');
+    return reply.code(200).send({ status: 'ok' });
+  });
+
   // Sprint 20: ohne Anmeldung, gibt keine Details preis.
   fastify.get('/health/ready', async (request, reply) => {
     reply.header('cache-control', 'no-store');

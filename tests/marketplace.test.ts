@@ -221,15 +221,22 @@ describe('Routen und Sprint 20', () => {
     const dsnCanary = ['postgres://', 'synthetic:', 'dsn-canary', '@db.invalid/speziell'].join('');
     const tokenCanary = 'synthetic-access-token-canary';
     const authCanary = 'synthetic-auth-secret-canary';
+    let failingQueries = 0;
     const failing: DbExecutor = {
-      query: async () => { throw new Error(`${dsnCanary} token=${tokenCanary} auth=${authCanary}`); },
+      query: async () => { failingQueries += 1; throw new Error(`${dsnCanary} token=${tokenCanary} auth=${authCanary}`); },
     };
     const app = Fastify({ logger: { level: 'error', stream } });
     await app.register(marketplaceRoutes, { db: failing, getAuthUser: async () => null });
+    const live = await app.inject({ method: 'GET', url: '/health/live' });
+    expect(live.statusCode).toBe(200);
+    expect(live.headers['cache-control']).toBe('no-store');
+    expect(live.json()).toEqual({ status: 'ok' });
+    expect(failingQueries).toBe(0);
     const unavailable = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.headers['cache-control']).toBe('no-store');
     expect(unavailable.json()).toEqual({ status: 'unavailable' });
+    expect(failingQueries).toBe(1);
     await app.close();
 
     const logs = logLines.join('');

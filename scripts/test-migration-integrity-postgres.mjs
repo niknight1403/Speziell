@@ -152,6 +152,11 @@ async function testPoolTimeoutRecovery(connectionString) {
     const recoveryRequest = fetch(base + '/health/ready', { signal: AbortSignal.timeout(5_000) });
     for (let attempt = 0; attempt < 200 && !recoveryQueryStarted; attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
     check(recoveryQueryStarted && pool.waitingCount === 1, 'S128_RECOVERY_REQUEST_NOT_PENDING');
+    const live = await fetch(base + '/health/live', { signal: AbortSignal.timeout(5_000) });
+    const liveBody = await live.json();
+    check(live.status === 200 && live.headers.get('cache-control') === 'no-store' &&
+      liveBody.status === 'ok' && Object.keys(liveBody).length === 1 && pool.waitingCount === 1,
+    'S129_LIVENESS_FAILED_DURING_DATABASE_STALL');
     const [stalled, recovered] = await Promise.all([stalledRequest, recoveryRequest]);
     const [stalledBody, recoveredBody] = await Promise.all([stalled.json(), recovered.json()]);
     check(timeoutCode === '57014' && stalled.status === 503 && stalled.headers.get('cache-control') === 'no-store' &&
@@ -163,6 +168,7 @@ async function testPoolTimeoutRecovery(connectionString) {
     check(logText.includes('Datenbank nicht erreichbar') && !logText.includes(connectionString) &&
       !logText.includes('pg_sleep') && !logText.includes('57014'), 'S128_TIMEOUT_LOG_LEAK');
     console.log('PASS S128 real PostgreSQL statement-timeout on loopback, safe 503, queued recovery 200 and returned pool client.');
+    console.log('PASS S129 process liveness stays 200 while actual PostgreSQL readiness is stalled; no database client is added.');
   } finally {
     if (base) await app.close();
     await pool.end();

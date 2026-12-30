@@ -9,7 +9,7 @@ const browserStart = restore.indexOf("phase='RESTORED_CUSTOMER_BROWSER'", runtim
 const runtime = restore.slice(runtimeStart, browserStart);
 const startRestored = runner.slice(runner.indexOf('const startRestored=async restoredTarget=>'), runner.indexOf('await testBackupRestore({', runner.indexOf('const startRestored=async restoredTarget=>')));
 
-describe('S126–S128 Restore-Postflight', () => {
+describe('S126–S129 Operational-Postflight', () => {
   it('bindet tatsächliche Readiness-, Rollen- und No-store-Prüfungen an den restaurierten Loopback-Server', () => {
     expect(runtimeStart).toBeGreaterThanOrEqual(0);
     expect(browserStart).toBeGreaterThan(runtimeStart);
@@ -46,8 +46,11 @@ describe('S126–S128 Restore-Postflight', () => {
     expect(migrationRunner).toContain("pool.query('SELECT pg_sleep(1.5)')");
     expect(migrationRunner).toContain("timeoutCode === '57014'");
     expect(migrationRunner).toContain("pool.waitingCount === 1");
+    expect(migrationRunner).toContain("base + '/health/live'");
+    expect(migrationRunner).toContain('S129_LIVENESS_FAILED_DURING_DATABASE_STALL');
     expect(migrationRunner).toContain("pool.totalCount === 1 && pool.idleCount === 1 && pool.waitingCount === 0");
     expect(migrationRunner).toContain('PASS S128 real PostgreSQL statement-timeout');
+    expect(migrationRunner).toContain('PASS S129 process liveness stays 200');
     const check = migrationRunner.indexOf('await testPoolTimeoutRecovery(databaseUrl)');
     const firstMigration = migrationRunner.indexOf('const migrationDirectory = join(workspace, \'migrations\')');
     expect(check).toBeGreaterThanOrEqual(0);

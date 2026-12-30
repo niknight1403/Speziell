@@ -45,6 +45,7 @@ describe('S70 private cache policy', () => {
         { method: 'GET' as const, url: `/media/${ID}.jpg`, expectedStatus: 404 },
         { method: 'GET' as const, url: '/me/export', expectedStatus: 200 },
         { method: 'GET' as const, url: '/me', expectedStatus: 401 },
+        { method: 'GET' as const, url: '/health/live', expectedStatus: 200, expectedCache: 'no-store' },
         { method: 'GET' as const, url: '/health/ready', expectedStatus: 200, expectedCache: 'no-store' },
       ];
       for (const entry of cases) {
