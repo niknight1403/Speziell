@@ -54,7 +54,14 @@ export function readSession(token:unknown,secret:string,nowSec=Math.floor(Date.n
     return {userId:v.sub,expiresAtSec:v.exp,digest:tokenDigest(token)};
   }catch{return null;}
 }
-export function readAuthorization(header:unknown,secret:string):Session|null{
+export function readAuthorization(header:unknown,secret:string,rawHeaders?:readonly string[]):Session|null{
+  if(rawHeaders){
+    let authorizationCount=0;
+    for(let index=0;index<rawHeaders.length;index+=2){
+      if(rawHeaders[index]?.toLowerCase()==='authorization')authorizationCount+=1;
+    }
+    if(authorizationCount>1)return null;
+  }
   if(typeof header!=='string'||header.length>MAX_TOKEN_LENGTH+7||!header.startsWith('Bearer '))return null;
   return readSession(header.slice(7),secret);
 }

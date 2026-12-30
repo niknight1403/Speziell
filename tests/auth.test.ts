@@ -57,5 +57,36 @@ describe('Anmeldung',()=>{
     expect(readAuthorization(['Bearer '+token],SECRET)).toBeNull();
     expect(readAuthorization('Bearer '+token+' ',SECRET)).toBeNull();
     expect(readAuthorization('Token '+token,SECRET)).toBeNull();
+    expect(readAuthorization('Bearer '+token,SECRET,['authorization','Bearer '+token,'Authorization','Bearer '+token])).toBeNull();
+  });
+  it('weist problematische Bearer-Header an der HTTP-Grenze ohne Token-Echo zurück',async()=>{
+    const app=Fastify({logger:false});
+    let databaseCalls=0;
+    await app.register(coreRoutes,{secret:SECRET,db:{query:async()=>{databaseCalls+=1;return {rows:[],rowCount:0};}}});
+    const token=createToken(USER,SECRET);
+    const cases=[
+      ['missing',{}],
+      ['repeated',{authorization:[`Bearer ${token}`,`Bearer ${token}`]}],
+      ['truncated',{authorization:`Bearer ${token.slice(0,-8)}`}],
+      ['oversized',{authorization:`Bearer ${'x'.repeat(513)}`}],
+      ['malformed',{authorization:`Bearer ${token} ${token}`}],
+    ] as const;
+    try{
+      for(const [label,headers] of cases){
+        const response=await app.inject({method:'POST',url:'/auth/logout',headers});
+        expect(response.statusCode,label).toBe(401);
+        expect(response.json(),label).toEqual({error:'UNAUTHORIZED'});
+        expect(response.body,label).not.toContain(token);
+        const guarded=await app.inject({method:'POST',url:'/inquiries',headers});
+        expect(guarded.statusCode,label).toBe(401);
+        expect(guarded.json(),label).toEqual({error:'UNAUTHORIZED'});
+        expect(guarded.body,label).not.toContain(token);
+      }
+      const bodyRejected=await app.inject({method:'POST',url:'/auth/logout',headers:{authorization:`Bearer ${token}`},payload:{token}});
+      expect(bodyRejected.statusCode).toBe(400);
+      expect(bodyRejected.body).not.toContain(token);
+      expect(bodyRejected.json()).toEqual({error:'VALIDATION_FAILED'});
+      expect(databaseCalls).toBe(0);
+    }finally{await app.close();}
   });
 });

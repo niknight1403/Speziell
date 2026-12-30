@@ -11,8 +11,8 @@ import {ShowcaseError} from '../showcase/showcaseService.js';
 import {sendSafeApiError} from '../db/apiError.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
-  return async (request: { headers: Record<string, unknown> }): Promise<Actor | null> => {
-    const session=readAuthorization(request.headers['authorization'],secret);
+  return async (request: { headers: Record<string, unknown>; raw?: { rawHeaders?: readonly string[] } }): Promise<Actor | null> => {
+    const session=readAuthorization(request.headers['authorization'],secret,request.raw?.rawHeaders);
     if(!session)return null;
     // Role stays database-authoritative; a revoked or deleted identity never authenticates.
     const {rows}=await db.query<{role:Actor['role']}>(
@@ -82,7 +82,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   app.post('/auth/logout',async (request,reply)=>{
     reply.header('cache-control','private, no-store');
     if(request.body!==undefined&&request.body!==null)return reply.code(400).send({error:'VALIDATION_FAILED'});
-    const session=readAuthorization(request.headers['authorization'],secret);
+    const session=readAuthorization(request.headers['authorization'],secret,request.raw.rawHeaders);
     if(!session)return reply.code(401).send({error:'UNAUTHORIZED'});
     try{
       // Idempotent even after successful prior revocation, with the original expiry.
