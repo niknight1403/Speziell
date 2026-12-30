@@ -38,6 +38,14 @@ describe('S114 sichere E2E-Fehlerberichte', () => {
     const safeReport = formatInternalTestFailure(knownSafe);
     verify(safeReport === 'INTERNAL_TEST_FAILURE:UNSAFE_INTERNAL_TEST_DSN', 'S114_SAFE_ERROR_CODE_NOT_PRESERVED');
     verify(canaries.every((canary) => !safeReport.includes(canary)), 'S114_CANARY_LEAKED_WITH_SAFE_CODE');
+
+    const networkBlock = Object.assign(new Error('denied target 192.0.2.1'), {
+      code: 'INTERNAL_NETWORK_NON_LOOPBACK_BLOCKED',
+    });
+    const networkReport = formatInternalTestFailure(networkBlock);
+    verify(networkReport === 'INTERNAL_TEST_FAILURE:INTERNAL_NETWORK_NON_LOOPBACK_BLOCKED',
+      'S115_NETWORK_BLOCK_CODE_NOT_PRESERVED');
+    verify(!networkReport.includes('192.0.2.1'), 'S115_NETWORK_TARGET_LEAKED_IN_REPORT');
   });
 
   it('fängt unbehandelte Fehler ab und schreibt ausschließlich den sicheren Report', () => {

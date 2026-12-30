@@ -38,13 +38,14 @@ import {testControlWork} from './internal-control-work.mjs';
 import {testAndroidMediaFixture} from './internal-android-media.mjs';
 import {testCustomerJourney} from './internal-customer-journey.mjs';
 import {hashPassword,verifyPassword} from '../dist/auth/auth.js';
+const networkPreload=new URL('./internal-network-preload.mjs',import.meta.url).href;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let admin,db,server,target,marker,created=false,stage='configuration',error=null;
 function connect(dsn){return new pg.Client({connectionString:dsn,connectionTimeoutMillis:5000,statement_timeout:15000});}
 function childEnv(extra){
   // No dotenv or inherited Railway, payment, operator or production credentials.
   const allowed=Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','SYSTEMROOT'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-  return {...allowed,NODE_ENV:'test',...extra};
+  return {...allowed,NODE_ENV:'test',...extra,NODE_OPTIONS:'--import='+networkPreload};
 }
 async function runNode(path,env,timeout=60000){
   const child=spawn(process.execPath,[path],{env,stdio:['ignore','ignore','ignore']});

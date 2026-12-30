@@ -32,6 +32,7 @@ import { testCraftQuality } from './internal-craft-quality.mjs';
 import { testContrast } from './internal-contrast.mjs';
 import { testReflowLayout } from './internal-reflow.mjs';
 
+const networkPreload = new URL('./internal-network-preload.mjs', import.meta.url).href;
 installSafeTestFailureHandler();
 
 const role = 'speziell_internal_test';
@@ -126,6 +127,7 @@ async function runMigrator(script, cwd, databaseUrl) {
     LANG: process.env.LANG ?? 'C.UTF-8',
     LC_ALL: process.env.LC_ALL ?? 'C.UTF-8',
     NODE_ENV: 'test',
+    NODE_OPTIONS: `--import=${networkPreload}`,
     DATABASE_URL: databaseUrl,
   };
   return command(process.execPath, [script], { cwd, env, timeout: 60_000 });

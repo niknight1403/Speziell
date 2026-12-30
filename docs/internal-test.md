@@ -120,6 +120,26 @@ abgewiesenem Remote-DSN meldet nur `INTERNAL_TEST_FAILURE:UNSAFE_INTERNAL_TEST_D
 Der vollständige interne E2E-Lauf bleibt davon getrennt am bekannten
 `S23_UPLOAD_STATUS_201_GOT_400` blockiert und gilt nicht als bestanden.
 
+## S115: aktive Loopback-Netzwerk-Whitelist
+
+`npm run test:internal` führt zuerst `scripts/test-internal-network-guards.mjs`
+aus. Der Node-Preflight ersetzt Fetch-, HTTP(S)-, TCP-/TLS-, DNS- und WebSocket-
+Transporte durch lokale Mocks: numerische Loopback-Ziele erreichen die Mocks,
+Nicht-Loopback-Hosts und -IPs müssen vorher mit dem festen Code
+`INTERNAL_NETWORK_NON_LOOPBACK_BLOCKED` abbrechen. Der Chromium-Preflight ruft
+einen ausschließlich auf `127.0.0.1` gebundenen Testserver auf; CDP-Fetch-
+Interception muss zwei synthetische Fremdziel-Probes blockieren und den
+Browser-Helper danach fail-closed beenden. Es werden keine externen Requests
+gesendet.
+
+Anschließend laden der Haupt-E2E-Lauf, seine Node-Kindprozesse und der separate
+PostgreSQL-Migrationstest den Preload `scripts/internal-network-preload.mjs`.
+Zulässig sind in diesen Node-Prozessen HTTP(S), Fetch, TCP/TLS, WebSocket und
+DNS ausschließlich an `127.0.0.1` oder `::1`; der Browser-Helper erlaubt nur
+die lokale App-Origin sowie `data:` und `about:blank`. Die Whitelist wird nicht
+aus Umgebungsvariablen erweitert. Die reguläre Suite behält ihre bestehenden
+isolierten DB-/App-Identitätsprüfungen; der Guard ersetzt diese nicht.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige
