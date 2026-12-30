@@ -2749,6 +2749,38 @@ try {
           await s107CheckMotion('/', '#msg');
           await s107CheckMotion('/studio', '#message');
           console.log('PASS S107 Chromium reduced-motion: App and Studio emulate prefers-reduced-motion, shorten animation/transition and disable smooth scrolling, while live progress/status text remains intact.');
+          const s109LoginResponse = await fetch(`${s90UiBase}/auth/login`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email: s104Customer.email, password: s104Customer.password }),
+          });
+          check(s109LoginResponse.status === 200, 'S109_CUSTOMER_LOGIN_FAILED');
+          const { token: s109CustomerToken } = await s109LoginResponse.json();
+          const s109NichesResponse = await fetch(`${s90UiBase}/niches`);
+          check(s109NichesResponse.status === 200, 'S109_NICHES_UNAVAILABLE');
+          const { niches: s109Niches } = await s109NichesResponse.json();
+          check(Array.isArray(s109Niches) && s109Niches.length > 0, 'S109_ACTIVE_NICHE_MISSING');
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/');
+          await browser.login(s104Customer);
+          await waitFor(() => browser.visible('#inquiry-list'), 'S109_CUSTOMER_VIEW_MISSING');
+          const s109InitialRows = await browser.evaluate("document.querySelectorAll('#inquiry-list button.row').length");
+          check(Number.isInteger(s109InitialRows) && s109InitialRows > 0, 'S109_INITIAL_VIEW_MISSING');
+          await browser.offline(true);
+          await browser.evaluate("document.querySelector('[data-nav=inquiries]')?.click();true");
+          await waitFor(() => browser.evaluate("document.querySelector('#msg')?.textContent.includes('Keine Verbindung zum Server.')"), 'S109_OFFLINE_STATUS_MISSING');
+          check(await browser.evaluate("navigator.onLine===false&&document.querySelector('#msg')?.getAttribute('role')==='status'"), 'S109_OFFLINE_STATUS_NOT_ACCESSIBLE');
+          const s109InquiryResponse = await fetch(`${s90UiBase}/inquiries`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${s109CustomerToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ nicheId: s109Niches[0].id }),
+          });
+          check(s109InquiryResponse.status === 201, 'S109_SYNTHETIC_REFRESH_FIXTURE_FAILED');
+          const { inquiryId: s109InquiryId } = await s109InquiryResponse.json();
+          await browser.offline(false);
+          await browser.evaluate("document.querySelector('[data-nav=inquiries]')?.click();true");
+          await waitFor(() => browser.evaluate("document.querySelectorAll('#inquiry-list button.row').length===" + (s109InitialRows + 1)), 'S109_RECONNECT_DID_NOT_REFRESH');
+          check(await browser.evaluate("document.querySelector('#inquiry-list')?.innerText.includes('Nr. '+" + JSON.stringify(s109InquiryId.slice(0, 8)) + ")"), 'S109_RECONNECTED_VIEW_IS_STALE');
+          console.log('PASS S109 loopback Chromium: a read-only inquiry refresh during an actual network outage announces an accessible connection error; after a synthetic server-side change and reconnection, the view reloads the current row without a stale success state.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
