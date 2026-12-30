@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { DbExecutor } from '../billing/entitlementService.js';
+import { sendSafeApiError } from '../db/apiError.js';
 import {
   InquiryWorkflowService,
   TransitionInquiryInputSchema,
@@ -53,12 +54,7 @@ export const inquiriesWorkflowRoute: FastifyPluginAsync<
 
   // Fängt auch Fehler aus getAuthUser ab, ohne interne Details an den Client zu geben.
   fastify.setErrorHandler((err, request, reply) => {
-    const status = (err as { statusCode?: number }).statusCode;
-    if (status && status >= 400 && status < 500) {
-      return reply.code(status).send({ error: 'BAD_REQUEST' });
-    }
-    request.log.error({ err }, 'Unerwarteter Fehler');
-    return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+    return sendSafeApiError(err, reply, request.log);
   });
 
   // GET /inquiries/:inquiryId
@@ -117,8 +113,7 @@ export const inquiriesWorkflowRoute: FastifyPluginAsync<
         const statusCode = mapWorkflowErrorToHttpStatus(err.code);
         return reply.code(statusCode).send({ error: err.code, message: err.message });
       }
-      request.log.error({ err }, 'Fehler beim Nischen-Matching');
-      return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+      return sendSafeApiError(err, reply, request.log);
     }
   });
 
@@ -153,8 +148,7 @@ export const inquiriesWorkflowRoute: FastifyPluginAsync<
         const statusCode = mapWorkflowErrorToHttpStatus(err.code);
         return reply.code(statusCode).send({ error: err.code, message: err.message });
       }
-      request.log.error({ err }, 'Fehler beim Statusübergang');
-      return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+      return sendSafeApiError(err, reply, request.log);
     }
   });
 };

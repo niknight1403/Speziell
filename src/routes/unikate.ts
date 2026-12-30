@@ -4,6 +4,7 @@ import type {StudioRouteOptions} from './studio.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {sendSafeApiError} from '../db/apiError.js';
 import {UnikateDraftService,createDraftSchema,editDraftSchema,revisionSchema} from '../unikate/drafts.js';
 import {UnikateMediaReviewService,uploadSchema,submitSchema,reviewSchema} from '../unikate/mediaReview.js';
 import {MAX_INPUT} from '../craft/media.js';
@@ -26,9 +27,7 @@ export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts
   const current=(req:FastifyRequest)=>{const a=actors.get(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');return a;};
   app.setErrorHandler((err,req,reply)=>{
     if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});
-    const code=(err as {statusCode?:number}).statusCode;
-    if(code&&code>=400&&code<500)return reply.code(code).send({error:'BAD_REQUEST'});
-    req.log.error('Unikate draft error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
+    return sendSafeApiError(err,reply,req.log,{status:500,error:'INTERNAL_SERVER_ERROR',logLevel:'error',logMessage:'Unikate draft error'});
   });
   app.get('/unikate/catalog',async req=>catalog.list(current(req),parse(catalogSchema,req.query)));
   app.get('/unikate/catalog/:id',async req=>{parse(empty,req.query);return catalog.detail(current(req),parse(ById,req.params).id);});

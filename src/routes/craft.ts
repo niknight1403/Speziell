@@ -9,6 +9,7 @@ import {CraftModerationService,denialReasons} from '../craft/moderation.js';
 import {MAX_INPUT} from '../craft/media.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {sendSafeApiError} from '../db/apiError.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 const ById=z.object({id:z.string().uuid()}).strict();
 const Category=z.enum(categories);
@@ -31,10 +32,8 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
   const current=(req:FastifyRequest)=>{const a=authenticated.get(req);if(!a)throw new ShowcaseError(401,'UNAUTHORIZED');return a;};
   app.setErrorHandler((err,req,reply)=>{
     if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});
-    const status=(err as {statusCode?:number})?.statusCode;
-    if(status && status>=400&&status<500)return reply.code(status).send({error:'BAD_REQUEST'});
     // Never log media bytes or user-entered descriptions.
-    req.log.error('Craft gallery error');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
+    return sendSafeApiError(err,reply,req.log,{status:500,error:'INTERNAL_SERVER_ERROR',logLevel:'error',logMessage:'Craft gallery error'});
   });
   app.get('/craft/history',async(req)=>moderation.recent(current(req),parse(z.object({scope:z.enum(['own','review']).default('own')}).strict(),req.query).scope));
   app.get('/craft/favorites',async(req)=>favorites.list(current(req),parse(z.object({view:z.enum(['ids','cards']).default('cards')}).strict(),req.query).view));

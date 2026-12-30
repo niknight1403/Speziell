@@ -4,6 +4,7 @@ import { legalRevision, readLegalConfig, type LegalEnv } from '../legal/config.j
 import type { StudioRouteOptions } from './studio.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { PilotError, PilotService } from '../pilot/service.js';
+import { sendSafeApiError } from '../db/apiError.js';
 
 const note = z.string().trim().min(12).max(1000);
 const id = z.string().uuid();
@@ -39,8 +40,7 @@ export const pilotRoutes: FastifyPluginAsync<StudioRouteOptions & { legalEnv?: L
     } catch (err) {
       if (err instanceof PilotError) return reply.code(err.status).send({error:err.code});
       // Do not log request content, consent evidence or private candidate URLs.
-      app.log.error('Interner Pilotfehler');
-      return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});
+      return sendSafeApiError(err,reply,app.log,{status:500,error:'INTERNAL_SERVER_ERROR',logLevel:'error',logMessage:'Interner Pilotfehler'});
     }
   };
   app.get('/studio/pilot',(req,reply) => authorized(req as Req,reply,()=>service.overview()));

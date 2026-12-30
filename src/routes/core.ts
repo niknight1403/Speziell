@@ -8,6 +8,7 @@ import { readSpecialistReadiness } from '../studio/readiness.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import {CraftInspirationService} from '../craft/inspiration.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {sendSafeApiError} from '../db/apiError.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
   return async (request: { headers: Record<string, unknown> }): Promise<Actor | null> => {
@@ -109,7 +110,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     if(body.data.inspiration){
       if(!allowInspired(user.userId))return reply.code(429).send({error:'RATE_LIMITED'});
       try{const result=await inspirations.create(user,body.data.nicheId,body.data.inspiration);return reply.code(result.replayed?200:201).send(result);}
-      catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});request.log.error('Craft inspiration creation failed');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});}
+      catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});return sendSafeApiError(err,reply,request.log,{status:500,error:'INTERNAL_SERVER_ERROR',logLevel:'error',logMessage:'Craft inspiration creation failed'});}
     }
     const { rows } = await db.query<{ id: string }>(
       'INSERT INTO inquiries (customer_id, niche_id) SELECT $1::uuid, id FROM niches WHERE id = $2 AND is_active = TRUE RETURNING id',
@@ -124,7 +125,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     if(user.role!=='CUSTOMER')return reply.code(403).send({error:'FORBIDDEN'});
     const id=InquiryId.safeParse(request.params);if(!id.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
     try{return method==='GET'?await inspirations.get(user,id.data.id):await inspirations.remove(user,id.data.id);}
-    catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});request.log.error('Craft inspiration access failed');return reply.code(500).send({error:'INTERNAL_SERVER_ERROR'});}
+    catch(err){if(err instanceof ShowcaseError)return reply.code(err.status).send({error:err.code});return sendSafeApiError(err,reply,request.log,{status:500,error:'INTERNAL_SERVER_ERROR',logLevel:'error',logMessage:'Craft inspiration access failed'});}
   }});
 
   app.get('/specialist/readiness',async (request,reply)=>{

@@ -18,6 +18,7 @@ import { controlCenterRoutes } from './routes/controlCenter.js';
 import { controlBusinessRoutes } from './routes/controlBusiness.js';
 import { controlWorkRoutes } from './routes/controlWork.js';
 import { webRoutes } from './routes/web.js';
+import { sendSafeApiError } from './db/apiError.js';
 
 const config = parseStartupConfig(process.env);
 const secret = config.authSecret;
@@ -27,10 +28,7 @@ const getAuthUser = createGetAuthUser(db, secret);
 const app = Fastify({logger:{redact:{paths:['req.headers.authorization','req.headers.cookie','res.headers["set-cookie"]','req.body.password','req.body.token'],censor:'[redacted]'}}, trustProxy: config.trustedProxy });
 
 app.setErrorHandler((err, request, reply) => {
-  const status = (err as { statusCode?: number }).statusCode;
-  if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'BAD_REQUEST' });
-  request.log.error({ err }, 'Unerwarteter Fehler');
-  return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+  return sendSafeApiError(err, reply, request.log);
 });
 
 await app.register(webRoutes, { db, getAuthUser, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });

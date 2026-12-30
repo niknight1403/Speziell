@@ -7,6 +7,7 @@ import { applyBillingEvent, verifySignature } from '../monetization/webhook.js';
 import { projectPage, seoPage, sitemap, type PageConfig } from '../showcase/pages.js';
 import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
 import { ShowcaseError, ShowcaseService } from '../showcase/showcaseService.js';
+import { sendSafeApiError } from '../db/apiError.js';
 
 export interface SpeziellRouteOptions extends PageConfig {
   db: DbExecutor;
@@ -41,8 +42,7 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
       return await work();
     } catch (err) {
       if (err instanceof ShowcaseError) return reply.code(err.status).send({ error: err.code });
-      app.log.error({ err }, 'Fehler im Speziell-Endpunkt');
-      return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+      return sendSafeApiError(err, reply, app.log);
     }
   };
   const parse = <S extends z.ZodTypeAny>(schema: S, value: unknown): z.infer<S> => {

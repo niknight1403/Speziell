@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { DbExecutor } from '../billing/entitlementService.js';
+import { sendSafeApiError } from '../db/apiError.js';
 import { FeatureError, MarketplaceService, type Actor, type FeatureErrorCode } from '../marketplace/marketplaceService.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 
@@ -51,8 +52,7 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
         return reply.code(200).send(await handler(input.data, user));
       } catch (err) {
         if (err instanceof FeatureError) return reply.code(STATUS[err.code]).send({ error: err.code });
-        request.log.error({ err }, 'Fehler im Marktplatz-Endpunkt');
-        return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+        return sendSafeApiError(err, reply, request.log);
       }
     });
   }

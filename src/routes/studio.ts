@@ -5,6 +5,7 @@ import type { Actor } from '../marketplace/marketplaceService.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { ShowcaseError } from '../showcase/showcaseService.js';
 import { StudioService } from '../studio/studioService.js';
+import { sendSafeApiError } from '../db/apiError.js';
 import { staticFile } from './staticFile.js';
 
 export interface StudioRouteOptions {
@@ -31,8 +32,7 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
       return await work();
     } catch (err) {
       if (err instanceof ShowcaseError) return reply.code(err.status).send({ error: err.code });
-      app.log.error({ err }, 'Fehler im Studio-Endpunkt');
-      return reply.code(500).send({ error: 'INTERNAL_SERVER_ERROR' });
+      return sendSafeApiError(err, reply, app.log);
     }
   };
   const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {

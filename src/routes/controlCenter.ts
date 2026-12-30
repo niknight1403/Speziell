@@ -4,6 +4,7 @@ import type {StudioRouteOptions} from './studio.js';
 import {ControlCenterOverview} from '../control-center/overview.js';
 import type {IntegrationEnv} from '../control-center/registry.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {sendSafeApiError} from '../db/apiError.js';
 import {createRateLimiter} from '../marketplace/rateLimiter.js';
 const empty=z.object({}).strict();
 export interface ControlCenterOptions extends StudioRouteOptions{env?:IntegrationEnv}
@@ -20,7 +21,7 @@ export const controlCenterRoutes:FastifyPluginAsync<ControlCenterOptions>=async(
       return reply.send(await overview.get(actor));
     }catch(error){
       if(error instanceof ShowcaseError)return reply.code(error.status).send({error:error.code});
-      req.log.error('Control center overview unavailable');return reply.code(503).send({error:'CONTROL_CENTER_UNAVAILABLE'});
+      return sendSafeApiError(error,reply,req.log,{status:503,error:'CONTROL_CENTER_UNAVAILABLE',logLevel:'error',logMessage:'Control center overview unavailable'});
     }
   });
 };
