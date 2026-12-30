@@ -4,7 +4,7 @@ import type {DbExecutor} from '../billing/entitlementService.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {maskContacts} from '../monetization/rules.js';
-import {cursorTime} from '../craft/discovery.js';
+import {cursorTime,isUtcMicrosecondTimestamp} from '../db/cursor.js';
 import {safeMerchantLabel,safeRegion} from '../craft/profiles.js';
 import {COLUMNS,MEDIA_SUMMARY,safeDraft,requireOwner,lockedUnikate,unikateCategories,type DraftRow} from './drafts.js';
 
@@ -15,12 +15,7 @@ export const sellerSchema=z.object({label:z.string().trim().min(3).max(60),regio
 type CatalogInput=z.infer<typeof catalogSchema>;
 type SellerInput=z.infer<typeof sellerSchema>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const timePattern=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const invalid=()=>new ShowcaseError(400,'UNIKATE_CURSOR_INVALID');
-function validTime(value:unknown):value is string{
-  if(typeof value!=='string'||!timePattern.test(value))return false;
-  const d=new Date(value);return Number.isFinite(d.getTime())&&d.toISOString().slice(0,19)===value.slice(0,19);
-}
 export function catalogPage(input:CatalogInput){
   const q=input.q??'';
   if(/[\u0000-\u001f\u007f]/.test(q)||q.length>100)throw new ShowcaseError(400,'VALIDATION_FAILED');
@@ -32,7 +27,7 @@ export function catalogPage(input:CatalogInput){
   if(input.cursor!==undefined){
     const c=input.cursor;if(!/^[A-Za-z0-9_-]+$/.test(c)||c.length>350)throw invalid();
     try{const b=Buffer.from(c,'base64url');if(b.toString('base64url')!==c)throw invalid();const x=JSON.parse(b.toString('utf8'));
-      if(!Array.isArray(x)||x.length!==4||x[0]!==1||!validTime(x[1])||typeof x[2]!=='string'||!uuid.test(x[2])||x[3]!==filter)throw invalid();
+      if(!Array.isArray(x)||x.length!==4||x[0]!==1||!isUtcMicrosecondTimestamp(x[1])||typeof x[2]!=='string'||!uuid.test(x[2])||x[3]!==filter)throw invalid();
       time=x[1];id=x[2];
     }catch{throw invalid();}
   }

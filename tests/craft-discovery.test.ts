@@ -1,8 +1,16 @@
 import {describe,it,expect} from 'vitest';
 import {cursorPage,discovery} from '../src/craft/discovery.js';
+import {cursorTime,isUtcMicrosecondTimestamp} from '../src/db/cursor.js';
 import {safeRegion,safeMerchantLabel} from '../src/craft/profiles.js';
 const time='2027-01-01T10:00:00.123456Z',id='11111111-1111-4111-8111-111111111111';
 describe('craft discovery cursor',()=>{
+  it('uses one canonical UTC timestamp with exactly six validated fractional digits',()=>{
+    expect(cursorTime('i.updated_at')).toBe(`to_char(i.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
+    expect(isUtcMicrosecondTimestamp('2027-01-01T10:00:00.123001Z')).toBe(true);
+    expect(isUtcMicrosecondTimestamp('2027-01-01T10:00:00.123999Z')).toBe(true);
+    for(const value of ['2027-01-01 10:00:00.123456+01','2027-01-01T10:00:00.123Z','2027-02-31T10:00:00.123456Z','2027-01-01T10:00:60.123456Z'])expect(isUtcMicrosecondTimestamp(value)).toBe(false);
+    expect(()=>cursorTime('i.updated_at; DROP TABLE users')).toThrow('CURSOR_COLUMN_INVALID');
+  });
   it('uses exact microseconds and binds normalized terms/category/kind, without exposing cursor internals in rows',()=>{
     const request=discovery('feed',{q:'Glas   LICHT',category:'wasser-glas',limit:1},'cards');
     const result=cursorPage([{id,cursor_at:time,title:'Synthetic'},{id:'22222222-2222-4222-8222-222222222222',cursor_at:time}],request);

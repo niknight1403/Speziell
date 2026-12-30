@@ -39,7 +39,7 @@ const message = { id: 'm1', inquiry_id: INQ, specialist_id: SPEC, sender_user_id
 
 describe('Sprints 11-13', () => {
   it('blättert mit Cursor ohne Verlust der Mikrosekunden', async () => {
-    const row = { id: INQ, status: 'QUOTED', updated_at: '2026-12-25 10:00:00.123456+01' };
+    const row = { id: INQ, status: 'QUOTED', updated_at: '2026-12-25T09:00:00.123456Z' };
     const { db, calls } = scripted(['FROM inquiries i', [row, row]], ['FROM inquiries i', []]);
     const service = new MarketplaceService(db);
     const first = await service.listInquiries(customer, 1);
@@ -48,8 +48,12 @@ describe('Sprints 11-13', () => {
     expect(calls[1]?.[4]).toBe(row.updated_at);
     expect(calls[1]?.[5]).toBe(INQ);
   });
-  it('lehnt einen kaputten Cursor ohne DB-Zugriff ab', async () => {
-    await expect(new MarketplaceService(scripted().db).listInquiries(customer, 5, 'kaputt')).rejects.toMatchObject({ code: 'BAD_CURSOR' });
+  it('lehnt kaputte oder nicht kanonische UTC-Cursor ohne DB-Zugriff ab', async () => {
+    const {db,calls}=scripted();const service=new MarketplaceService(db);
+    const legacy=Buffer.from(JSON.stringify(['2026-12-25 10:00:00.123456+01',INQ])).toString('base64url');
+    await expect(service.listInquiries(customer,5,'kaputt')).rejects.toMatchObject({code:'BAD_CURSOR'});
+    await expect(service.listInquiries(customer,5,legacy)).rejects.toMatchObject({code:'BAD_CURSOR'});
+    expect(calls).toHaveLength(0);
   });
   it('verbirgt fremde Angebote', async () => {
     const { db } = scripted(['SELECT customer_id', [{ customer_id: customer.userId }]]);

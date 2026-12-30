@@ -13,6 +13,7 @@ import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
+import { CraftService } from '../dist/craft/service.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
@@ -1027,6 +1028,50 @@ try {
       && s67Race[0].item.id === s67Race[1].item.id,
     'S67_IDEMPOTENCY_NORMALIZATION_CONFLICT_OR_RACE_FAILED');
   console.log('PASS S67 PostgreSQL 16: canonical UUID casing replays the same normalized follow-up request; changed source content conflicts; two simultaneous identical requests create one row and replay the same ID.');
+
+  const s68UuidPrefix = `${randomUUID().split('-').slice(0, 4).join('-')}-`;
+  const s68Rows = [
+    { id: `${s68UuidPrefix}ffffffffffff`, label: 'newest-low-sort-key', submittedAt: '2026-12-25T09:00:00.123999Z' },
+    { id: `${s68UuidPrefix}000000000002`, label: 'same-microsecond-low-id', submittedAt: '2026-12-25T09:00:00.123456Z' },
+    { id: `${s68UuidPrefix}000000000003`, label: 'same-microsecond-high-id', submittedAt: '2026-12-25T09:00:00.123456Z' },
+    { id: `${s68UuidPrefix}000000000001`, label: 'oldest-high-sort-key', submittedAt: '2026-12-25T09:00:00.123001Z' },
+  ];
+  for (const row of s68Rows) {
+    const data = Buffer.from(`S68_SYNTHETIC_CURSOR_${row.label}`);
+    const digest = createHash('sha256').update(data).digest('hex');
+    await client.query(
+      `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status)
+       VALUES ($1,$2,'eigene-innovation',$3,'Synthetic S68 cursor pagination fixture.','image/jpeg',$4,$5,$6,now(),'approved')`,
+      [row.id, s66CraftSpecialist, `S68 Cursor ${row.label}`, data, digest, row.submittedAt],
+    );
+  }
+  const s68Craft = new CraftService(privacyDb.db);
+  const s68Actor = { userId: s66Admin, role: 'ADMIN' };
+  let s68Cursor;
+  let s68Complete = false;
+  const s68Seen = [];
+  const s68CursorPositions = [];
+  for (let page = 0; page < 5; page += 1) {
+    const result = await s68Craft.list(s68Actor, 'feed', {
+      q: 'S68 cursor', limit: 1, specialist: s66CraftSpecialist,
+      ...(s68Cursor ? { cursor: s68Cursor } : {}),
+    });
+    s68Seen.push(...result.cards.map((card) => card.id));
+    if (!result.nextCursor) {
+      s68Complete = true;
+      break;
+    }
+    const position = JSON.parse(Buffer.from(result.nextCursor, 'base64url').toString('utf8'));
+    s68CursorPositions.push([position[1], position[2]]);
+    s68Cursor = result.nextCursor;
+  }
+  const s68ExpectedIds = s68Rows.map((row) => row.id);
+  const s68ExpectedPositions = s68Rows.slice(0, -1).map((row) => [row.submittedAt, row.id]);
+  check(s68Complete && s68Seen.join(',') === s68ExpectedIds.join(',')
+      && new Set(s68Seen).size === s68ExpectedIds.length
+      && JSON.stringify(s68CursorPositions) === JSON.stringify(s68ExpectedPositions),
+    'S68_UTC_MICROSECOND_CURSOR_ORDER_OR_DUPLICATE_FAILED');
+  console.log('PASS S68 PostgreSQL 16: real craft-feed pages preserve UTC microseconds, order equal timestamps by UUID, keep distinct microseconds in timestamp order, and return every synthetic row exactly once.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

@@ -1,5 +1,6 @@
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import { maskKnownContacts } from '../monetization/rules.js';
+import { cursorTime, isUtcMicrosecondTimestamp } from '../db/cursor.js';
 
 export interface Actor { userId: string; role: 'CUSTOMER' | 'SPECIALIST' | 'ADMIN' }
 export type FeatureErrorCode = 'BAD_CURSOR' | 'FORBIDDEN' | 'NOT_FOUND' | 'NOT_ALLOWED_NOW' | 'DUPLICATE_MESSAGE_ID';
@@ -20,13 +21,12 @@ function decodeSeqCursor(cursor:string,scope:string):string{
   throw new FeatureError('BAD_CURSOR');
 }
 
-const CURSOR_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?[+-]\d{2}(:\d{2})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function decodeCursor(cursor: string): [string, string] {
   try {
     const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (Array.isArray(value) && value.length === 2 && CURSOR_TIME.test(String(value[0])) && UUID.test(String(value[1]))) {
+    if (Array.isArray(value) && value.length === 2 && isUtcMicrosecondTimestamp(value[0]) && UUID.test(String(value[1]))) {
       return [String(value[0]), String(value[1])];
     }
   } catch {
@@ -38,11 +38,11 @@ function decodeCursor(cursor: string): [string, string] {
 export class MarketplaceService {
   constructor(private readonly db: DbExecutor) {}
 
-  /** Sprint 11: eigene Anfragen, seitenweise. updated_at als Text, damit keine Mikrosekunden verloren gehen. */
+  /** Sprint 11: eigene Anfragen, seitenweise, mit kanonischem UTC-Zeitstempel und vollen Mikrosekunden. */
   async listInquiries(actor: Actor, limit: number, cursor?: string) {
     const [time, id] = cursor ? decodeCursor(cursor) : [null, null];
     const { rows } = await this.db.query<{ id: string; status: string; updated_at: string; niche: string }>(
-      `SELECT i.id, i.status, i.updated_at::text AS updated_at, n.name_de AS niche
+      `SELECT i.id, i.status, ${cursorTime('i.updated_at')} AS updated_at, n.name_de AS niche
        FROM inquiries i JOIN niches n ON n.id = i.niche_id
        WHERE ($1::boolean
               OR ($2::boolean AND i.customer_id = $3)

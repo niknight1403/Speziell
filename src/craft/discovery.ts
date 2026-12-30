@@ -1,16 +1,12 @@
 import {createHash} from 'node:crypto';
 import type {Category} from './service.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {isUtcMicrosecondTimestamp} from '../db/cursor.js';
 export type Scope='feed'|'own'|'review';
 export type DiscoveryInput={category?:Category;q?:string;limit?:number;cursor?:string;specialist?:string};
 export type CursorRow=Record<string,unknown>&{id:string;cursor_at:string};
 const invalid=()=>new ShowcaseError(400,'CRAFT_CURSOR_INVALID');
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const instant=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
-function validTimestamp(value:unknown):value is string{
-  if(typeof value!=='string'||!instant.test(value))return false;
-  const d=new Date(value);return Number.isFinite(d.getTime())&&d.toISOString().slice(0,19)===value.slice(0,19);
-}
 export function discovery(scope:Scope,input:DiscoveryInput,kind:'cards'|'collections'){
   if(scope!=='feed'&&(input.q!==undefined||input.limit!==undefined||input.cursor!==undefined||input.specialist!==undefined))throw new ShowcaseError(400,'VALIDATION_FAILED');
   const raw=input.q??'';
@@ -30,7 +26,7 @@ export function discovery(scope:Scope,input:DiscoveryInput,kind:'cards'|'collect
     try{
       const bytes=Buffer.from(cursor,'base64url');if(bytes.toString('base64url')!==cursor)throw invalid();
       const v:unknown=JSON.parse(bytes.toString('utf8'));
-      if(!Array.isArray(v)||v.length!==4||v[0]!==1||!validTimestamp(v[1])||typeof v[2]!=='string'||!uuid.test(v[2])||v[3]!==filter)throw invalid();
+      if(!Array.isArray(v)||v.length!==4||v[0]!==1||!isUtcMicrosecondTimestamp(v[1])||typeof v[2]!=='string'||!uuid.test(v[2])||v[3]!==filter)throw invalid();
       time=v[1];id=v[2];
     }catch{throw invalid();}
   }
@@ -41,5 +37,3 @@ export function cursorPage(rows:CursorRow[],page:ReturnType<typeof discovery>){
   const nextCursor=rows.length>page.limit&&last?Buffer.from(JSON.stringify([1,last.cursor_at,last.id,page.filter])).toString('base64url'):null;
   return {items:visible.map(({cursor_at,...value})=>value),nextCursor};
 }
-// to_char preserves full PostgreSQL microseconds; JavaScript Date rounds them.
-export const cursorTime=(column:string)=>`to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;

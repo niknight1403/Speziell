@@ -2,6 +2,7 @@ import {describe,it,expect,vi} from 'vitest';
 import Fastify from 'fastify';
 import {unikateRoutes} from '../src/routes/unikate.js';
 import {normalizeDraft,createDraftSchema,UnikateDraftService} from '../src/unikate/drafts.js';
+import {catalogPage} from '../src/unikate/catalog.js';
 const owner='11111111-1111-4111-8111-111111111111';
 const reqId='22222222-2222-4222-8222-222222222222';
 const draft={category:'tische',title:'Eigener Tisch',description:'Rein synthetische Testbeschreibung, Kontakt test@example.invalid.',materials:'Holz',dimensions:{widthMm:1200,heightMm:750,depthMm:600},priceCents:12990,pieceKind:'unique',quantityTotal:1,quantityAvailable:1,pickup:true,shipping:false,rights:true} as const;
@@ -59,6 +60,13 @@ describe('M02 internal media and approval',()=>{
 });
 
 describe('M03 private discovery and inquiry scope',()=>{
+  it('round-trips only canonical UTC cursors with full microseconds',()=>{
+    const input={q:'S68 Cursor',limit:1},time='2026-12-25T09:00:00.123456Z',filter=catalogPage(input).filter;
+    const token=Buffer.from(JSON.stringify([1,time,owner,filter])).toString('base64url');
+    expect(catalogPage({...input,cursor:token})).toMatchObject({time,id:owner});
+    const legacy=Buffer.from(JSON.stringify([1,'2026-12-25 10:00:00.123456+01',owner,filter])).toString('base64url');
+    expect(()=>catalogPage({...input,cursor:legacy})).toThrow('UNIKATE_CURSOR_INVALID');
+  });
   it('rejects invalid filters, stale/mismatched cursors and contact input without explicit confirmation',async()=>{
     const db={query:vi.fn(async(_sql:string,_p?:unknown[])=>({rows:[],rowCount:0}))};
     let role:'CUSTOMER'|'ADMIN'|null=null;

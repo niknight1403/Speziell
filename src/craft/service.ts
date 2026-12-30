@@ -4,7 +4,8 @@ import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {cleanCraftMedia,decodeMedia} from './media.js';
-import {discovery,cursorPage,cursorTime,type DiscoveryInput,type CursorRow} from './discovery.js';
+import {discovery,cursorPage,type DiscoveryInput,type CursorRow} from './discovery.js';
+import {cursorTime} from '../db/cursor.js';
 import {safeCard} from './profiles.js';
 import {moderationActor,checkReason,type ReviewReason} from './moderation.js';
 
