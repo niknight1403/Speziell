@@ -233,6 +233,65 @@ try {
   }
   check(await assertLedger() === firstCount, 'S42_FINAL_LEDGER_INVALID');
   console.log(`PASS S42 PostgreSQL 16 isolated migrations: ${firstCount} SHA-256 digests, full legacy baseline, idempotency, drift-before-pending, missing-file refusal.`);
+
+  const parallelDatabase = `speziell_internal_test_parallel_${suffix}`;
+  const parallelSchema = `speziell_internal_test_parallel_${randomBytes(10).toString('hex')}`;
+  admin = new pg.Client({ connectionString: adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE "${parallelDatabase}"`);
+  await admin.end();
+  admin = undefined;
+
+  const parallelBaseDsn = `postgres://${role}:${password}@127.0.0.1:${port}/${parallelDatabase}`;
+  const parallelTarget = internalTarget({
+    SPEZIELL_INTERNAL_TEST: '1',
+    SPEZIELL_INTERNAL_TEST_DATABASE_URL: parallelBaseDsn,
+    SPEZIELL_INTERNAL_TEST_SCHEMA: parallelSchema,
+  });
+  admin = new pg.Client({ connectionString: parallelTarget.adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await assertDedicatedEmptyDb(admin, parallelTarget);
+  await admin.query(`CREATE SCHEMA ${schemaIdentifier(parallelSchema)}`);
+  await admin.end();
+  admin = undefined;
+
+  const parallelDsn = isolatedDsn(parallelTarget);
+  const parallelWorkspace = join(root, 'parallel-work');
+  await mkdir(parallelWorkspace, { mode: 0o700 });
+  await cp(resolve('migrations'), join(parallelWorkspace, 'migrations'), { recursive: true, errorOnExist: true });
+  const parallelMigrationDirectory = join(parallelWorkspace, 'migrations');
+  const lockProbeName = `99999999_s46_lock_probe_${suffix}.sql`;
+  await writeFile(
+    join(parallelMigrationDirectory, lockProbeName),
+    'SELECT pg_sleep(1.5);\nCREATE TABLE s46_migration_lock_probe (id integer PRIMARY KEY);\n',
+    { mode: 0o600, flag: 'wx' },
+  );
+  const parallelFiles = (await (await import('node:fs/promises')).readdir(parallelMigrationDirectory))
+    .filter((name) => name.endsWith('.sql')).sort();
+  const parallelDigests = new Map();
+  for (const name of parallelFiles) {
+    const source = await readFile(join(parallelMigrationDirectory, name), 'utf8');
+    parallelDigests.set(name, createHash('sha256').update(source, 'utf8').digest('hex'));
+  }
+
+  const parallelClient = new pg.Client({ connectionString: parallelDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  try {
+    await parallelClient.connect();
+    await assertSchemaConnection(parallelClient, parallelTarget);
+    const parallelResults = await Promise.all([
+      runMigrator(migrationScript, parallelWorkspace, parallelDsn),
+      runMigrator(migrationScript, parallelWorkspace, parallelDsn),
+    ]);
+    check(parallelResults.every((result) => result.code === 0), 'S46_CONCURRENT_MIGRATOR_FAILED');
+    const ledger = (await parallelClient.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
+    check(ledger.length === parallelFiles.length, 'S46_MIGRATION_LEDGER_COUNT_MISMATCH');
+    check(ledger.every((row) => parallelDigests.get(row.name) === row.checksum), 'S46_MIGRATION_DIGEST_MISMATCH');
+    const probe = (await parallelClient.query("SELECT to_regclass('s46_migration_lock_probe')::text AS relation")).rows[0];
+    check(probe.relation !== null, 'S46_LOCK_PROBE_MISSING');
+  } finally {
+    await parallelClient.end().catch(() => {});
+  }
+  console.log(`PASS S46 two concurrent migrator processes serialized on an isolated PostgreSQL 16 database: ${parallelFiles.length} files applied once with matching digests.`);
   completed = true;
 } finally {
   if (client) await client.end().catch(() => {});
