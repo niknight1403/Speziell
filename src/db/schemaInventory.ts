@@ -10,6 +10,11 @@ export interface SchemaInventoryDifference {
   unexpectedConstraints: string[];
 }
 
+export interface RelationInventoryDifference {
+  missingRelations: string[];
+  unexpectedRelations: string[];
+}
+
 function onlyIn(left: readonly string[], right: readonly string[]): string[] {
   const rightSet = new Set(right);
   return [...new Set(left)].filter((value) => !rightSet.has(value)).sort();
@@ -26,4 +31,23 @@ export function compareSchemaInventories(
     missingConstraints: onlyIn(expected.constraints, actual.constraints),
     unexpectedConstraints: onlyIn(actual.constraints, expected.constraints),
   };
+}
+
+/** Compare schema-scoped PostgreSQL relation keys before any row-data fingerprinting. */
+export function compareRelationInventories(
+  expected: readonly string[],
+  actual: readonly string[],
+): RelationInventoryDifference {
+  return {
+    missingRelations: onlyIn(expected, actual),
+    unexpectedRelations: onlyIn(actual, expected),
+  };
+}
+
+/** Fail closed with a bounded marker instead of exposing relation names in test logs. */
+export function assertExactRelationInventory(expected: readonly string[], actual: readonly string[]): void {
+  const difference = compareRelationInventories(expected, actual);
+  if (difference.missingRelations.length || difference.unexpectedRelations.length) {
+    throw new Error('S122_RELATION_INVENTORY_MISMATCH');
+  }
 }

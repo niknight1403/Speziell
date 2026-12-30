@@ -10,7 +10,7 @@ import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
 import Fastify from 'fastify';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
-import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
+import { assertExactRelationInventory, compareRelationInventories, compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
@@ -142,6 +142,12 @@ async function readSchemaInventory(client) {
     "SELECT t.relname AS table_name,k.conname AS name,k.contype::text AS kind FROM pg_constraint k JOIN pg_class t ON t.oid=k.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND t.relname<>'schema_migrations' ORDER BY t.relname,k.conname,k.contype",
   )).rows.map((row) => `${row.table_name}.${row.name}:${row.kind}`);
   return { tables, constraints };
+}
+
+async function readRelationInventory(client) {
+  return (await client.query(
+    "SELECT c.relkind::text AS kind,c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v','m','S','f') AND c.relname<>'schema_migrations' ORDER BY c.relkind::text COLLATE \"C\",c.relname::text COLLATE \"C\"",
+  )).rows.map((row) => `${row.kind}:${row.name}`);
 }
 
 const quoteIdentifier = (value) => `"${value.replaceAll('"', '""')}"`;
@@ -476,6 +482,38 @@ try {
   } finally {
     await client.query(`ALTER TABLE ${quoteIdentifier(schema)}.${quoteIdentifier(removable.table_name)} ADD CONSTRAINT ${quoteIdentifier(removable.name)} ${removable.definition}`);
   }
+  const expectedRelations = await readRelationInventory(referenceClient);
+  const actualRelations = await readRelationInventory(client);
+  assertExactRelationInventory(expectedRelations, actualRelations);
+
+  const missingRelation = `s122_missing_${suffix}`;
+  await referenceClient.query(`CREATE TABLE ${quoteIdentifier(referenceSchema)}.${quoteIdentifier(missingRelation)} (id integer PRIMARY KEY)`);
+  try {
+    const difference = compareRelationInventories(await readRelationInventory(referenceClient), await readRelationInventory(client));
+    check(difference.missingRelations.includes(`r:${missingRelation}`), 'S122_MISSING_RELATION_NOT_DETECTED');
+    let rejected = false;
+    try { assertExactRelationInventory(await readRelationInventory(referenceClient), await readRelationInventory(client)); }
+    catch (error) { rejected = error?.message === 'S122_RELATION_INVENTORY_MISMATCH'; }
+    check(rejected, 'S122_MISSING_RELATION_NOT_FAILED_CLOSED');
+  } finally {
+    await referenceClient.query(`DROP TABLE IF EXISTS ${quoteIdentifier(referenceSchema)}.${quoteIdentifier(missingRelation)}`);
+  }
+
+  const unexpectedRelation = `s122_unexpected_${suffix}`;
+  await client.query(`CREATE TABLE ${quoteIdentifier(schema)}.${quoteIdentifier(unexpectedRelation)} (id integer PRIMARY KEY)`);
+  try {
+    const difference = compareRelationInventories(await readRelationInventory(referenceClient), await readRelationInventory(client));
+    check(difference.unexpectedRelations.includes(`r:${unexpectedRelation}`), 'S122_UNEXPECTED_RELATION_NOT_DETECTED');
+    let rejected = false;
+    try { assertExactRelationInventory(await readRelationInventory(referenceClient), await readRelationInventory(client)); }
+    catch (error) { rejected = error?.message === 'S122_RELATION_INVENTORY_MISMATCH'; }
+    check(rejected, 'S122_UNEXPECTED_RELATION_NOT_FAILED_CLOSED');
+  } finally {
+    await client.query(`DROP TABLE IF EXISTS ${quoteIdentifier(schema)}.${quoteIdentifier(unexpectedRelation)}`);
+  }
+  assertExactRelationInventory(await readRelationInventory(referenceClient), await readRelationInventory(client));
+  console.log('PASS S122 isolated PostgreSQL source/target inventory rejected missing and additional relations before data comparison; exact relation set restored.');
+
   check(isExactInventory(compareSchemaInventories(expectedInventory, await readSchemaInventory(client))), 'S47_SCHEMA_NOT_RESTORED');
   await referenceClient.end();
   referenceClient = undefined;

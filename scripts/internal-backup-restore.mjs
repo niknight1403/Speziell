@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
+import {assertExactRelationInventory} from '../dist/db/schemaInventory.js';
 import {canonicalJson} from '../dist/pilot/evidence.js';
 import {tokenDigest} from '../dist/auth/auth.js';
 
@@ -55,11 +56,16 @@ async function binding(target,id,marker,kind){
 }
 const connect=dsn=>new pg.Client({connectionString:dsn,connectionTimeoutMillis:5000,statement_timeout:20000});
 const ident=name=>{if(typeof name!=='string'||! /^[a-z][a-z0-9_]{0,62}$/.test(name))deny('S29_UNSAFE_DB_IDENTIFIER');return '"'+name+'"';};
+async function readRelationInventory(client,target){
+  await assertSchemaConnection(client,target);
+  return (await client.query("SELECT c.relkind::text AS kind,c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v','m','S','f','i','I') ORDER BY c.relkind::text COLLATE \"C\",c.relname::text COLLATE \"C\""))
+    .rows.map(row=>`${row.kind}:${row.name}`);
+}
 const known=['internal_fixture_run','schema_migrations','users','niches','specialist_profiles','specialist_niches','portfolio_items','inquiries','inquiry_details',
   'inquiry_matches','inquiry_contact_consents','inquiry_messages','inquiry_message_read_markers','media_files','credit_ledger','lead_unlocks',
   'billing_events','speziell_pilot','pilot_candidates','pilot_audit','pilot_inquiries','revoked_sessions'];
 async function hashDatabase(client,target){
-  await assertSchemaConnection(client,target);
+  const relations=await readRelationInventory(client,target);
   await client.query("SET TIME ZONE 'UTC'");await client.query("SET bytea_output='hex'");
   const tables=(await client.query("SELECT tablename FROM pg_tables WHERE schemaname=current_schema() ORDER BY tablename::text COLLATE \"C\"")).rows.map(r=>r.tablename);
   check(known.every(t=>tables.includes(t)),'S29_REQUIRED_TABLE_MISSING');
@@ -105,8 +111,8 @@ async function hashDatabase(client,target){
   const images=(await client.query("SELECT key,data,jpeg_sha256 FROM media_files WHERE jpeg_sha256 IS NOT NULL ORDER BY key COLLATE \"C\"")).rows;
   check(images.length>0&&images.every(x=>Buffer.isBuffer(x.data)&&sha(x.data)===x.jpeg_sha256),'S29_SOURCE_OR_RESTORED_JPEG_HASH_INVALID');
   const imageHashes=images.map(x=>({key:x.key,bytes:x.data.length,sha256:sha(x.data)}));
-  const manifest={tables:data,views,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
-  return {manifest,structure,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
+  const manifest={relations,tables:data,views,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
+  return {manifest,structure,relations,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
 }
 // PostgreSQL's dump/reparse of the known readiness view can flatten a nested
 // mutually associative AND group. Accept only exactly one redundant matching
@@ -153,6 +159,7 @@ function associativeAndOnly(a,b){
   return false;
 }
 function compareDatabases(source,restored){
+  assertExactRelationInventory(source.relations,restored.relations);
   const left=source.manifest,right=restored.manifest;
   const {structureSha256:ls,...ld}=left,{structureSha256:rs,...rd}=right;
   if(canonicalJson(ld)!==canonicalJson(rd)){
@@ -245,9 +252,11 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     await assertSchemaConnection(restoredDb,pair.restore);
     const restoredMarker=(await restoredDb.query('SELECT run_id::text FROM internal_fixture_run')).rows;
     check(restoredMarker.length===1&&restoredMarker[0].run_id===marker,'S29_RESTORED_SOURCE_MARKER_MISMATCH');ownedSchema=true;
+    assertExactRelationInventory(sourceBefore.relations,await readRelationInventory(restoredDb,pair.restore));
     const restoredBefore=await hashDatabase(restoredDb,pair.restore);
     const portableDigest=compareDatabases(sourceBefore,restoredBefore);
     await migrateRestored(pair.restore);await migrateRestored(pair.restore);
+    assertExactRelationInventory(sourceBefore.relations,await readRelationInventory(restoredDb,pair.restore));
     const migrated=await hashDatabase(restoredDb,pair.restore);
     check(migrated.digest===restoredBefore.digest&&compareDatabases(sourceBefore,migrated)===portableDigest,'S29_RESTORED_MIGRATIONS_NOT_IDEMPOTENT');
     console.log('PASS S29 actual pg_restore single transaction; '+sourceBefore.tableCount+' tables, '+sourceBefore.rows+' rows, '+sourceBefore.manifest.imageCount+' verified JPEGs; canonical data/sequences/schema/image SHA256 '+portableDigest+' identical before/after restore and two migrations.');
@@ -330,6 +339,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     console.log('PASS S29 actual restored server and Chromium CUSTOMER/SPECIALIST/ADMIN, accepted quote revision/amount, valid vs revoked session, owned JPEG exact bytes and private gate, '+thread.n+' chronological message IDs/masking/unchanged read marker, ready profile and frozen SHA-256 integrity-checked pilot evidence; all legal/public flags remain closed.');
     phase='SOURCE_UNCHANGED';
     await restoredServer.stop();restoredServer=null;
+    assertExactRelationInventory(sourceBefore.relations,await readRelationInventory(db,target));
     const after=await hashDatabase(db,target);
     check(after.digest===sourceBefore.digest,'S29_ORIGINAL_SOURCE_CHANGED');
     console.log('PASS S29 original quiesced source canonical fingerprint unchanged after independent restore and browser use.');
