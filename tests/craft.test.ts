@@ -3,11 +3,26 @@ import Fastify from 'fastify';
 import {decodeMedia,cleanCraftMedia} from '../src/craft/media.js';
 import {craftRoutes} from '../src/routes/craft.js';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,readdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const user='11111111-1111-4111-8111-111111111111';
 const card='22222222-2222-4222-8222-222222222222';
+async function withFakeVideoTools(probe:string,ffmpeg:string|undefined,run:(scratch:string)=>Promise<void>){
+  const root=await mkdtemp(join(tmpdir(),'craft-s85-tools-')),bin=join(root,'bin'),scratch=join(root,'scratch');
+  await mkdir(bin);await mkdir(scratch);
+  const oldPath=process.env.PATH,oldTmp=process.env.TMPDIR;
+  try{
+    const probePath=join(bin,'ffprobe');await writeFile(probePath,`#!/bin/sh\nprintf '%s\\n' '${probe}'\n`);await chmod(probePath,0o700);
+    if(ffmpeg!==undefined){const ffmpegPath=join(bin,'ffmpeg');await writeFile(ffmpegPath,`#!/bin/sh\n${ffmpeg}\n`);await chmod(ffmpegPath,0o700);}
+    process.env.PATH=`${bin}:${oldPath??''}`;process.env.TMPDIR=scratch;
+    await run(scratch);
+  }finally{
+    if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;
+    if(oldTmp===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=oldTmp;
+    await rm(root,{recursive:true,force:true});
+  }
+}
 describe('Meisterstücke',()=>{
   it('rejects invalid and noncanonical binary uploads',async()=>{
     expect(decodeMedia('YQ==')).toEqual(Buffer.from('a'));
@@ -29,6 +44,27 @@ describe('Meisterstücke',()=>{
       await expect(cleanCraftMedia(await readFile(over),'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
     }finally{await rm(dir,{recursive:true,force:true});}
   },40000);
+  it('rejects an unavailable video codec, removes its temp directory and creates no card',async()=>{
+    const probe=JSON.stringify({streams:[{codec_type:'video',codec_name:'vp9',width:32,height:24,avg_frame_rate:'24/1'}],format:{duration:'1'}});
+    await withFakeVideoTools(probe,undefined,async scratch=>{
+      const input=Buffer.from('0000ftypisom0000'),db={query:vi.fn(async(sql:string)=>({rows:sql.includes('FROM specialist_profiles')?[{id:card}]:sql.includes('COALESCE(sum')?[{own:0,total:0,count:0,all_count:0}]:[],rowCount:1}))};
+      const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>({userId:user,role:'SPECIALIST'})});
+      const response=await app.inject({method:'POST',url:'/craft/cards',payload:{category:'led-licht',title:'Synthetic sample',description:'A purely synthetic controlled sample for media testing.',rights:true,mime:'video/mp4',base64:input.toString('base64')}});
+      expect(response.statusCode).toBe(400);expect(response.json()).toEqual({error:'CRAFT_INVALID_MEDIA'});
+      expect(db.query.mock.calls.some(([sql])=>String(sql).includes('INSERT INTO craft_cards'))).toBe(false);
+      expect(await readdir(scratch)).toEqual([]);await app.close();
+    });
+  });
+  it('cleans temporary media after the transcoder process aborts and releases its worker lock',async()=>{
+    const probe=JSON.stringify({streams:[{codec_type:'video',codec_name:'h264',width:32,height:24,avg_frame_rate:'24/1'}],format:{duration:'1'}});
+    await withFakeVideoTools(probe,'kill -TERM $$',async scratch=>{
+      const input=Buffer.from('0000ftypisom0000');
+      await expect(cleanCraftMedia(input,'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
+      expect(await readdir(scratch)).toEqual([]);
+      await expect(cleanCraftMedia(input,'video/mp4')).rejects.toMatchObject({code:'CRAFT_INVALID_MEDIA'});
+      expect(await readdir(scratch)).toEqual([]);
+    });
+  });
   it('authenticates private favorite views and rejects client-supplied account IDs',async()=>{
     const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
     let authenticated=false;
