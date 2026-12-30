@@ -156,6 +156,29 @@ ungültige Seeds, reproduzierbare UUIDs, Eindeutigkeit über mehrere Arten und
 Seeds sowie die neutrale Ortskonfiguration. Der Test läuft vor den S115-Guards
 in `npm run test:internal`.
 
+## S117: Rollenkomposition bei geschlossenen Gates
+
+`scripts/internal-s117-composition.mjs` ist in `scripts/test-migration-integrity-postgres.mjs`
+nach dem Readiness-Check eingebunden. Die reale isolierte PostgreSQL-16-DB,
+Fastify-App auf `127.0.0.1` und Chromium prüfen Customer-, Specialist-Owner- und
+Admin-Anmeldungen. Der App-Kindprozess erhält den Loopback-Netzwerk-Preload;
+Test-Checkout ist explizit deaktiviert, Stripe-Testschlüssel und Webhook-Secret
+sind leer, Rechtsfreigaben und öffentliche Registrierung bleiben `false`.
+
+Die Komposition prüft den Rechtsstatus, verweigerte Registrierung ohne neuen
+DB-Account, geschlossenes öffentliches Showcase, leere Billing-Packs, 404 für
+Test-Checkout und Test-Webhook ohne Checkout-/Credit-Änderung, `403 LOCKED` für
+Kontakt ohne aktive Einwilligung, echte Browser-Logins aller drei Rollen,
+verwehrten Admin-Deep-Link für den Owner und den weiterhin gesperrten Admin-Pilot.
+Bereinigt werden nur die eigenen Test-IDs. Der Lauf meldete `PASS S117 isolated
+PostgreSQL/Loopback/Chromium composition`.
+
+`npm run test:migration-integrity:postgres`, `npm run typecheck`, `npm run build`,
+`npm test` (49 Dateien/349 Tests), die synthetischen Fixture- und S115-Netzwerk-
+und internen DSN-Guards, Node-Syntaxprüfungen und `git diff --check` bestanden.
+Der separate vollständige interne E2E-Lauf bleibt am vorhandenen
+`S23_UPLOAD_STATUS_201_GOT_400` blockiert; dieser S117-Nachweis ersetzt ihn nicht.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige

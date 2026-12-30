@@ -31,6 +31,7 @@ import { syntheticJpeg } from './synthetic-jpeg.mjs';
 import { testCraftQuality } from './internal-craft-quality.mjs';
 import { testContrast } from './internal-contrast.mjs';
 import { testReflowLayout } from './internal-reflow.mjs';
+import { testS117Composition } from './internal-s117-composition.mjs';
 
 const networkPreload = new URL('./internal-network-preload.mjs', import.meta.url).href;
 installSafeTestFailureHandler();
@@ -1731,7 +1732,9 @@ try {
         ...safeEnv(), NODE_ENV: 'test', DATABASE_URL: isolatedDsn(target), AUTH_SECRET: s90UiSecret,
         PORT: String(s90UiPort), BIND_HOST: '127.0.0.1', PUBLIC_URL: s90UiBase,
         MEDIA_URL: `${s90UiBase}/media`, INTAKE_URL: `${s90UiBase}/anfrage`, TRUST_PROXY_CIDRS: '',
-        STRIPE_WEBHOOK_SECRET: '', LEGAL_IMPRINT_APPROVED: 'false', LEGAL_PRIVACY_APPROVED: 'false', PUBLIC_SIGNUP_APPROVED: 'false',
+        NODE_OPTIONS: `--import=${networkPreload}`, SPEZIELL_TEST_CHECKOUT: 'false',
+        STRIPE_TEST_SECRET_KEY: '', STRIPE_TEST_WEBHOOK_SECRET: '', STRIPE_WEBHOOK_SECRET: '',
+        LEGAL_IMPRINT_APPROVED: 'false', LEGAL_PRIVACY_APPROVED: 'false', PUBLIC_SIGNUP_APPROVED: 'false',
         SPEZIELL_CAPABILITY_CONTENT_ENABLED: 'true',
         SPEZIELL_CAPABILITY_CONTENT_ENDPOINT: 'https://synthetic.invalid/content',
         SPEZIELL_CAPABILITY_CONTENT_TOKEN: 'S94_SYNTHETIC_CONTENT_TOKEN_NOT_REAL',
@@ -1756,6 +1759,7 @@ try {
             return response.ok && (await response.json()).status === 'ok';
           } catch { return false; }
         }, 'S90_UI_LOOPBACK_SERVER_NOT_READY', 30_000);
+        await testS117Composition({db: client, base: s90UiBase, customer: s89UiAccount, inquiryId: s89UiInquiryId});
         await withInternalBrowser(s90UiBase, async (browser) => {
           await browser.go('/');
           await browser.login({ id: s90OwnerId, email: s90Email, password: s90Password, role: 'CUSTOMER' });
