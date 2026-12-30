@@ -11,6 +11,7 @@ import pg from 'pg';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
 import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
+import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -196,8 +197,10 @@ try {
   const orderedMigrationFiles = sortMigrationFiles(migrationFiles);
   check(orderedMigrationFiles.length > 0, 'S42_MIGRATIONS_MISSING');
   const digests = new Map();
+  const migrationSources = [];
   for (const name of orderedMigrationFiles) {
     const source = await readFile(join(migrationDirectory, name), 'utf8');
+    migrationSources.push({ name, sql: source });
     digests.set(name, createHash('sha256').update(source, 'utf8').digest('hex'));
   }
 
@@ -215,6 +218,15 @@ try {
   result = await runMigrator(migrationScript, workspace, databaseUrl);
   check(result.code === 0 && await assertLedger() === firstCount, 'S42_MIGRATION_NOT_IDEMPOTENT');
 
+  await client.query('BEGIN READ ONLY');
+  try {
+    const preflight = await inspectMigrationPreflight((statement) => client.query(statement), migrationSources);
+    check(preflight.status === 'ready' && preflight.appliedCount === firstCount, 'S51_READY_PREFLIGHT_FAILED');
+  } finally {
+    await client.query('ROLLBACK');
+  }
+  check(await assertLedger() === firstCount, 'S51_READY_PREFLIGHT_WROTE_TO_LEDGER');
+
   // Simulate the exact legacy filename-only table and prove all rows get one baseline.
   await client.query('ALTER TABLE schema_migrations DROP COLUMN checksum');
   result = await runMigrator(migrationScript, workspace, databaseUrl);
@@ -225,7 +237,22 @@ try {
   // An applied-source drift must block a pending migration before any DDL or ledger write.
   const probeName = `99999999_s42_probe_${suffix}.sql`;
   const probePath = join(migrationDirectory, probeName);
-  await writeFile(probePath, 'CREATE TABLE s42_pending_must_not_run (id integer PRIMARY KEY);\n', { mode: 0o600, flag: 'wx' });
+  const probeSource = 'CREATE TABLE s42_pending_must_not_run (id integer PRIMARY KEY);\n';
+  await writeFile(probePath, probeSource, { mode: 0o600, flag: 'wx' });
+  await client.query('BEGIN READ ONLY');
+  try {
+    const preflight = await inspectMigrationPreflight((statement) => client.query(statement), [
+      ...migrationSources,
+      { name: probeName, sql: probeSource },
+    ]);
+    check(preflight.status === 'changes_needed' && preflight.pendingCount === 1, 'S51_PENDING_PREFLIGHT_FAILED');
+  } finally {
+    await client.query('ROLLBACK');
+  }
+  check(await assertLedger() === firstCount, 'S51_PENDING_PREFLIGHT_WROTE_TO_LEDGER');
+  check((await client.query("SELECT to_regclass('s42_pending_must_not_run')::text AS relation")).rows[0].relation === null,
+    'S51_PENDING_PREFLIGHT_EXECUTED_MIGRATION');
+  console.log('PASS S51 read-only PostgreSQL preflight reported ready and pending states inside READ ONLY transactions without changing the ledger or running DDL.');
   const originalDigest = digests.get(first);
   const probeLedgerCount = (await client.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n;
   await client.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1', [first, '0'.repeat(64)]);
