@@ -1,11 +1,12 @@
 'use strict';
 (() => {
+  const formats=window.SpeziellLocale;
   const categories=Object.freeze([
     ['tische','Tische'],['moebel','Möbel & Einzelstücke'],['leuchten','Leuchten & Lichtkunst'],
     ['deko-kunst','Dekoration & Kunst'],['keramik-glas','Keramik & Glas'],['schmuck-textil','Schmuck & Textilien'],
     ['garten','Garten & Außenbereich'],['sonstiges','Weitere Unikate']
   ]);
-  const money=cents=>new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(cents/100);
+  const money=cents=>formats.formatCurrencyCents(cents);
   const decimal=cents=>cents==null?'':(Math.floor(cents/100)+','+String(cents%100).padStart(2,'0'));
   function parsePrice(raw){
     const value=raw.trim(),match=/^(\d{1,5})(?:[,.](\d{1,2}))?$/.exec(value);
@@ -201,7 +202,7 @@
   }
   function historyPanel(events,drafts,{el}){
     const names={created:'Entwurf angelegt',edited:'Fassung geändert',price_changed:'Preis geändert – erneute Prüfung nötig',media_changed:'Medien geändert',submitted:'Eingereicht',approved:'Intern freigegeben',hidden:'Ausgeblendet',withdrawn:'Rechte zurückgezogen',deleted:'Entwurf gelöscht'};
-    return el('details',{id:'unikate-history',className:'unikate-edit'},el('summary',{textContent:'Meine Versions- und Prüfhistorie'}),el('p',{className:'field-hint',textContent:'Die letzten 100 tatsächlichen Änderungen; keine fremden Daten.'}),...events.map(event=>el('p',{className:'field-hint',textContent:(drafts.find(x=>x.id===event.listingId)?.title??'Gelöschtes Stück '+event.listingId.slice(0,8))+' · Fassung '+event.revision+' · '+names[event.event]+' · '+new Date(event.createdAt).toLocaleString('de-DE')+(event.reason?' · '+(reviewReasons[event.reason]??'Intern geprüft'):'')})));
+    return el('details',{id:'unikate-history',className:'unikate-edit'},el('summary',{textContent:'Meine Versions- und Prüfhistorie'}),el('p',{className:'field-hint',textContent:'Die letzten 100 tatsächlichen Änderungen; keine fremden Daten.'}),...events.map(event=>el('p',{className:'field-hint',textContent:(drafts.find(x=>x.id===event.listingId)?.title??'Gelöschtes Stück '+event.listingId.slice(0,8))+' · Fassung '+event.revision+' · '+names[event.event]+' · '+formats.formatDateTime(event.createdAt)+(event.reason?' · '+(reviewReasons[event.reason]??'Intern geprüft'):'')})));
   }
   function sellerEditor(profile,{el,runControl,a11y,saveSeller}){
     const label=el('input',{name:'label',required:true,minLength:3,maxLength:60,value:profile?.label??'Anbieter im internen Test'});

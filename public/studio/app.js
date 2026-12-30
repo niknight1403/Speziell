@@ -24,6 +24,7 @@ const main = document.getElementById('main');
 const message = document.getElementById('message');
 const logout = document.getElementById('logout');
 const a11y=window.SpeziellA11y;
+const formats=window.SpeziellLocale;
 let token = sessionStorage.getItem('studio-token');
 let sessionEpoch=0;
 function assertSession(epoch){if(epoch!==sessionEpoch){const e=new Error('Sitzung gewechselt');e.code='STALE_SESSION';throw e;}}
@@ -177,8 +178,8 @@ function showLogin(moveFocus=false) {
   if(moveFocus)a11y.focusHeading(main);
 }
 
-const euros=value=>Number(value).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
-const bookingDate=value=>new Date(value).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});
+const euros=value=>formats.formatCurrency(Number(value));
+const bookingDate=value=>formats.formatDate(value,{timeZone:'Europe/Berlin'});
 
 function balancePanel(balance){
   const rows=el('div',{className:'statement'});
@@ -277,7 +278,7 @@ function craftHistory(kind,id,scope){
     const path=kind?'/craft/'+(kind==='card'?'cards':'collections')+'/'+id+'/history':'/craft/history?scope='+scope;
     const result=await api('GET',path);assertSession(epoch);if(!host.isConnected)return '';
     host.replaceChildren(...listOr(result.events.map(event=>el('article',{className:'craft-history-event'},el('strong',{textContent:craftHistoryLabels[event.event]??'Prüfereignis'}),
-      el('p',{textContent:craftReasonLabels[event.reason]??'Interne Änderung'}),el('p',{className:'craft-byline',textContent:(event.entity_type==='card'?'Meisterstück':'Galerie')+' '+event.entity_id.slice(0,8)+' · Prüfung '+event.revision+' · '+({ADMIN:'Admin',SPECIALIST:'Betrieb',SYSTEM:'System'}[event.actor_role]??'System')+' · '+new Date(event.created_at).toLocaleString('de-DE')}))), 'Noch kein protokolliertes Ereignis.'));
+      el('p',{textContent:craftReasonLabels[event.reason]??'Interne Änderung'}),el('p',{className:'craft-byline',textContent:(event.entity_type==='card'?'Meisterstück':'Galerie')+' '+event.entity_id.slice(0,8)+' · Prüfung '+event.revision+' · '+({ADMIN:'Admin',SPECIALIST:'Betrieb',SYSTEM:'System'}[event.actor_role]??'System')+' · '+formats.formatDateTime(event.created_at)}))), 'Noch kein protokolliertes Ereignis.'));
     if(result.more)host.append(hint('Die letzten 100 Ereignisse werden angezeigt. Ältere Vorgänge bleiben im internen Prüfbestand.'));
     return 'Prüfverlauf geladen.';
   });
@@ -397,7 +398,7 @@ async function showSpecialist() {
   let projectForm = hint('Sobald ein Auftrag abgeschlossen ist, kannst du ihn hier als Projekt zeigen.');
   if (data.completedInquiries.length) {
     const inquiry = select('Abgeschlossener Auftrag', data.completedInquiries.map((i) =>
-      [i.id, `${i.name_de}, ${new Date(i.updated_at).toLocaleDateString('de-DE')}`]));
+      [i.id, `${i.name_de}, ${formats.formatDate(i.updated_at)}`]));
     const title = field('Titel', { minLength: 5, maxLength: 120 });
     const tag = field('Spezialgebiet', { value: data.completedInquiries[0].slug });
     const region = field('Region oder Stadt', { value: data.profile.city });
@@ -485,7 +486,7 @@ async function showPilotEvidence(){
   const report=section('Aggregierter Pilotnachweis · Heinsberg 52525',button('Zurück zum Pilot',showPilot,true),
     hint('Schreibgeschützte Momentaufnahme. Keine Kandidaten- oder Kundendaten, keine Freitextbelege. Kein Versand, keine Zahlung; manuelle Aktivitäten außerhalb der App werden nicht erfasst.'),
     el('p',{textContent:'Status: '+PILOT_STATES[r.status.effective]+' · Tag '+r.status.day+' von 14 · '+labels[r.status.reconciliation]}),
-    hint('Erfasst: '+new Date(r.capturedAt).toLocaleString('de-DE')+' · letzter Abgleich: '+(r.status.lastReconciledAt?new Date(r.status.lastReconciledAt).toLocaleString('de-DE'):'noch keiner')),
+    hint('Erfasst: '+formats.formatDateTime(r.capturedAt)+' · letzter Abgleich: '+(r.status.lastReconciledAt?formats.formatDateTime(r.status.lastReconciledAt):'noch keiner')),
     hint(r.measurement.basis==='frozen_final_snapshot'?'Historischer Abschlussstand; aktuelle Pipeline/Audit können davon abweichen.':'Aktuelle Messung in einer schreibgeschützten Datenbank-Momentaufnahme.'),
     hint('Gate '+(r.gate.currentLegal?'aktuell rechtlich bestätigt':'gesperrt')+' · Zusatzbudget 0 €'),
     el('p',{textContent:'SHA-256 Integrität (keine Signatur oder Echtheitsgarantie):'}),
@@ -504,7 +505,7 @@ function pilotAuditPanel(){
   const load=async(cursor=null,previous=[])=>{
     const path='/studio/pilot/audit'+(cursor?'?cursor='+encodeURIComponent(cursor):'');
     const result=await api('GET',path);if(!host.isConnected)return '';
-    const entries=result.events.map(event=>el('article',{className:'pilot-audit-event'},el('strong',{textContent:pilotAuditLabels[event.event]??'Interne Änderung'}),hint(new Date(event.createdAt).toLocaleString('de-DE'))));
+    const entries=result.events.map(event=>el('article',{className:'pilot-audit-event'},el('strong',{textContent:pilotAuditLabels[event.event]??'Interne Änderung'}),hint(formats.formatDateTime(event.createdAt))));
     host.replaceChildren(...previous,...entries);
     if(result.nextCursor)host.append(button('Weitere Ereignisse laden',()=>load(result.nextCursor,[...previous,...entries])));
     return entries.length?'Auditseite geladen.':'Keine eigenen Auditereignisse.';
@@ -583,8 +584,8 @@ async function showPilot() {
   show(
     section('Pilot-Autopilot · Heinsberg 52525',button('Zurück zur Studio-Verwaltung',showAdmin,true),
       hint('Umkreis ca. 30 km · 14 Tage · Zusatzbudget 0 € · Mikrozement / Sonderanfertigung'),
-      el('p',{textContent:PILOT_STATES[p.state]+' · Tag '+p.day+' von 14 · zuletzt intern abgeglichen '+new Date(d.lastTickAt).toLocaleString('de-DE')}),
-      d.end ? hint('Kalenderende: '+new Date(d.end).toLocaleString('de-DE')) : hint('Der Zeitraum beginnt erst mit Startfreigabe.'),
+      el('p',{textContent:PILOT_STATES[p.state]+' · Tag '+p.day+' von 14 · zuletzt intern abgeglichen '+formats.formatDateTime(d.lastTickAt)}),
+      d.end ? hint('Kalenderende: '+formats.formatDateTime(d.end)) : hint('Der Zeitraum beginnt erst mit Startfreigabe.'),
       hint('Der Autopilot bewertet interne Aufgaben bei Serverstart, stündlich im laufenden Dienst und bei Dashboard-Aufruf. Bei Schlafmodus findet der nächste Abgleich erst beim Aufwachen statt. Kein Versand, keine Werbung, keine automatischen Registrierungen oder Ausgaben.'),
       ...controls,button('Jetzt aktualisieren',showPilot,true),button('Aggregierten Pilotnachweis laden',showPilotEvidence,true)),
     section('Reale Kennzahlen',el('div',{className:'pilot-grid'},...metrics.map(([label,count,target])=>el('div',{className:'pilot-metric'},
@@ -608,7 +609,7 @@ const centerReasons={LOCAL_DATABASE_READ:'Interner Datenstand gelesen, keine ext
 function controlCenter(data){
   const root=el('section',{id:'control-center',className:'center-shell'},el('h2',{textContent:'Speziell Systemzentrale'}));
   if(!data){root.append(hint('Systemdaten derzeit nicht verfügbar. Keine Kennzahlen geschätzt.'),button('Systemdaten erneut laden',showAdmin));return root;}
-  root.append(el('div',{className:'center-intro'},el('p',{className:'center-eyebrow',textContent:'STUDIO · INTERNE STEUERUNG'}),el('h3',{textContent:'Deine Projekte an einem Ort'}),hint('Echte interne Datenstände aus Speziell. Keine Umsatzzusage und keine automatische externe Aktion.'),el('p',{className:'center-time',textContent:'Stand: '+new Date(data.observedAt).toLocaleString('de-DE')})),button('Systemdaten aktualisieren',showAdmin,true));
+  root.append(el('div',{className:'center-intro'},el('p',{className:'center-eyebrow',textContent:'STUDIO · INTERNE STEUERUNG'}),el('h3',{textContent:'Deine Projekte an einem Ort'}),hint('Echte interne Datenstände aus Speziell. Keine Umsatzzusage und keine automatische externe Aktion.'),el('p',{className:'center-time',textContent:'Stand: '+formats.formatDateTime(data.observedAt)})),button('Systemdaten aktualisieren',showAdmin,true));
   const cell=(key,label)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(data.metrics[key])}),el('span',{textContent:label}));node.dataset.controlMetric=key;return node;};
   const jump=(target)=>{const h=document.getElementById(target)?.querySelector('h2');if(h){h.scrollIntoView({block:'start'});a11y.focus(h,true);}};
   const workflow=el('div',{className:'center-group',id:'center-workflow'},el('h3',{textContent:'Ein gemeinsamer Arbeitsablauf'}),hint('Freigegebene Arbeitsproben → interne Präsentationsentwürfe → unverbindliche Anfragen und geprüfte nächste Schritte. Jede Freigabe bleibt ausdrücklich intern.'),el('div',{className:'center-capability-grid'},
@@ -648,7 +649,7 @@ function controlWorkPanel(data,sources){
   if(!data.items.length)panel.append(hint('Noch keine eigenen Aufgaben.'));
   const grid=el('div',{className:'center-work-grid'});
   for(const item of data.items){const chosen=item.source&&sources.find(x=>x.kind===item.source.kind&&x.id===item.source.id&&x.revision===item.source.revision&&x.reviewRevision===item.source.reviewRevision);
-    const card=el('article',{className:'center-work-card'},el('h3',{textContent:workLabels[item.capability]}),el('p',{className:'center-work-state',textContent:workStates[item.state]}),hint('Fassung '+item.revision+' · '+new Date(item.updatedAt).toLocaleString('de-DE')),
+    const card=el('article',{className:'center-work-card'},el('h3',{textContent:workLabels[item.capability]}),el('p',{className:'center-work-state',textContent:workStates[item.state]}),hint('Fassung '+item.revision+' · '+formats.formatDateTime(item.updatedAt)),
       item.source?hint('Quelle: '+(chosen?.title??'Keine aktuelle freigegebene Fassung')+' · '+item.source.revision):null,item.brief?el('p',{textContent:item.brief}):null,
       item.result?el('details',{className:'center-work-result',open:true},el('summary',{textContent:item.result.kind==='local_service_draft'?'Entwurf vom lokalen Dienst (nicht ausgeführt, ungeprüft)':item.result.kind==='local_template'?'Lokale Vorlage (keine KI-Ausführung)':'Lokale Checkliste (nicht ausgeführt)'}),el('pre',{textContent:item.result.text})):null);
     if(item.serviceAttempt)card.append(hint(item.serviceAttempt.outcome==='draft_received'?'Lokaler Dienst hat einen Entwurf geliefert; kein Build- oder Umsatzerfolg.':'Dienstanfrage abgelehnt: '+({LOCAL_APPROVAL_REQUIRED:'Lokale Freigabe fehlt',UNSUPPORTED_ENDPOINT:'Nicht zugelassener Endpunkt',NOT_CONFIGURED:'Nicht eingerichtet',INVALID_CONTRACT:'Antwort unverifiziert',RESPONSE_LIMIT:'Antwort zu groß',TIMEOUT:'Zeitlimit',UNAVAILABLE:'Dienst nicht verfügbar',PRIVATE_RESPONSE:'Vertrauliche Antwort blockiert'}[item.serviceAttempt.reason]??'Nicht verfügbar')));
@@ -659,18 +660,18 @@ function controlWorkPanel(data,sources){
     if(item.state==='draft_ready')card.append(button('Intern als geprüft bestätigen',()=>action('review')),button('Pausieren',()=>action('pause'),true));
     if(item.state==='paused')card.append(button('Fortsetzen',()=>action('resume')));
     if(!['blocked','stopped'].includes(item.state))card.append(button('Aufgabe stoppen',()=>action('stop'),true));
-    const history=el('details',{className:'center-work-history'},el('summary',{textContent:'Tatsächlicher Verlauf'}),...item.events.map(event=>hint('Fassung '+event.revision+' · '+(workEvents[event.event]??'Änderung')+' · '+(event.actorRole==='ADMIN'?'Admin':'System')+' · '+new Date(event.createdAt).toLocaleString('de-DE'))));card.append(history);grid.append(card);
+    const history=el('details',{className:'center-work-history'},el('summary',{textContent:'Tatsächlicher Verlauf'}),...item.events.map(event=>hint('Fassung '+event.revision+' · '+(workEvents[event.event]??'Änderung')+' · '+(event.actorRole==='ADMIN'?'Admin':'System')+' · '+formats.formatDateTime(event.createdAt))));card.append(history);grid.append(card);
   }
   panel.append(grid);return panel;
 }
 const businessStatus={SUBMITTED:'Eingereicht',MATCHED:'Zugeordnet',QUOTED:'Mit Angebot',draft:'Entwurf',reviewed:'Intern geprüft',stopped:'Gestoppt',stale:'Anfrage oder Angebot geändert'};
-const euroCents=value=>{const n=BigInt(value),negative=n<0n,a=negative?-n:n;return (negative?'−':'')+String(a/100n).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+String(a%100n).padStart(2,'0')+' €';};
+const euroCents=value=>formats.formatCurrencyCents(value);
 function businessPanel(data){
   const panel=el('section',{id:'control-business-section'},el('h2',{textContent:'Geschäftszentrale'}),hint('Anfragen, Angebotsstatus und interne Kalkulation. Kein Versand, keine Zahlungen, kein bestätigter Umsatz.'));
   if(!data){panel.append(hint('Geschäftsdaten derzeit nicht verfügbar.'),button('Neu laden',showAdmin));return panel;}
   const kpi=data.snapshot;
   const metric=(key,label,value=kpi[key])=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(value)}),el('span',{textContent:label}));node.dataset.businessMetric=key;return node;};
-  panel.append(el('div',{className:'center-group'},el('h3',{textContent:'Anfragen und Angebote · tatsächlicher Datenstand'}),hint('Stand: '+new Date(kpi.observedAt).toLocaleString('de-DE')+' · interner Testbetrieb, nicht verkaufte Dienstleistungen.'),el('div',{className:'center-metric-grid'},metric('inquiriesTotal','Anfragen insgesamt'),metric('qualifiedCurrent','Qualifiziert (nicht storniert)'),metric('submitted','Eingereicht'),metric('matched','Zugeordnet'),metric('openWithQuote','Offene Anfragen mit gültiger Angebotsfassung'),metric('booked','Gebucht'),metric('completed','Abgeschlossen'),metric('linkedPilotInquiries','Verknüpfte Pilotanfragen'),metric('acceptedPricedOrders','Angenommene Aufträge mit Preis'),metric('acceptedOrderValueCents','Auftragswert (kein Plattformumsatz)',euroCents(kpi.acceptedOrderValueCents))),hint('Tatsächlicher Plattformumsatz: nicht verifiziert. Auftragswerte sind keine eigenen Einnahmen.'),button('Geschäftsdaten aktualisieren',showAdmin,true)));
+  panel.append(el('div',{className:'center-group'},el('h3',{textContent:'Anfragen und Angebote · tatsächlicher Datenstand'}),hint('Stand: '+formats.formatDateTime(kpi.observedAt)+' · interner Testbetrieb, nicht verkaufte Dienstleistungen.'),el('div',{className:'center-metric-grid'},metric('inquiriesTotal','Anfragen insgesamt'),metric('qualifiedCurrent','Qualifiziert (nicht storniert)'),metric('submitted','Eingereicht'),metric('matched','Zugeordnet'),metric('openWithQuote','Offene Anfragen mit gültiger Angebotsfassung'),metric('booked','Gebucht'),metric('completed','Abgeschlossen'),metric('linkedPilotInquiries','Verknüpfte Pilotanfragen'),metric('acceptedPricedOrders','Angenommene Aufträge mit Preis'),metric('acceptedOrderValueCents','Auftragswert (kein Plattformumsatz)',euroCents(kpi.acceptedOrderValueCents))),hint('Tatsächlicher Plattformumsatz: nicht verifiziert. Auftragswerte sind keine eigenen Einnahmen.'),button('Geschäftsdaten aktualisieren',showAdmin,true)));
   const select=el('select',{name:'inquiry',required:true},el('option',{value:'',textContent:'Bitte Anfrage wählen'}),...data.sources.map((row,index)=>el('option',{value:String(index),textContent:`${row.niche} · ${businessStatus[row.status]} · ${row.qualified?'qualifiziert':'ungeprüft'} · ${row.quoteCount} Angebote · ${row.id.slice(0,8)}`})));
   const check=el('input',{name:'confirmed',type:'checkbox',required:true,className:'craft-checkbox'}),create=el('button',{type:'submit',textContent:'Internen Folgeentwurf anlegen'}),requestId=crypto.randomUUID();
   const form=el('form',{id:'control-followup-create'},el('label',{},'Aktuelle interne Anfrage',select),el('label',{className:'craft-rights'},check,'Nur interner Prüfentwurf. Kein Kontakt, Angebot oder Versand.'),create);
@@ -685,7 +686,7 @@ function businessPanel(data){
   const scenario=el('form',{id:'control-business-scenario'}),fields=[['activeClients','Monatlich betreute Betriebe','13',false],['newClients','Davon neue Betriebe','3',false],['monthlyPriceCents','Monatspreis je Betrieb (€ netto)','399',true],['setupPriceCents','Einrichtung je neuem Betrieb (€ netto)','299',true],['monthlyVariableCents','Monatliche variable Kosten je Betrieb (€)','30',true],['setupVariableCents','Variable Einrichtungskosten (€)','0',true],['fixedMonthlyCents','Monatliche Fixkosten (€)','100',true],['monthlyMinutesPerClient','Monatliche Arbeitsminuten je Betrieb','240',false],['setupMinutesPerNew','Arbeitsminuten je Neueinrichtung','180',false],['availableMinutes','Verfügbare Arbeitsminuten im Monat','9600',false],['targetContributionCents','Zielbeitrag vor Steuern (€)','5000',true]];
   for(const [name,label,value,monetary] of fields){scenario.append(el('label',{},label,el('input',{name,type:'text',inputMode:monetary?'decimal':'numeric',value,required:true,maxLength:12})));}
   const calc=el('button',{type:'submit',textContent:'Beispiel berechnen'}),result=el('div',{id:'control-business-result',role:'status'});scenario.append(calc,result);a11y.bindForm(scenario,'Beispiel berechnen');
-  scenario.addEventListener('submit',e=>{e.preventDefault();void run(calc,async()=>{result.replaceChildren();const body={};for(const [name,label,,monetary] of fields){const raw=scenario.elements[name].value.trim();const m=monetary?/^(0|[1-9]\d{0,6})(?:[,.](\d{1,2}))?$/.exec(raw):/^(0|[1-9]\d{0,6})$/.exec(raw);if(!m)throw new Error('Ungültige Eingabe: '+label);body[name]=monetary?Number(m[1])*100+Number((m[2]??'').padEnd(2,'0')):Number(m[1]);}const r=await api('POST','/studio/control-business/scenario',body);const out=(key,label,value)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(value)}),el('span',{textContent:label}));node.dataset.scenarioMetric=key;return node;};result.append(el('h4',{textContent:'Rechenbeispiel, keine Umsatzprognose'}),el('div',{className:'center-metric-grid'},out('recurringCents','Wiederkehrender Umsatz',euroCents(r.recurringCents)),out('setupCents','Einmalige Einrichtung',euroCents(r.setupCents)),out('turnoverCents','Gesamtumsatz',euroCents(r.turnoverCents)),out('costsCents','Angegebene Betriebskosten',euroCents(r.costsCents)),out('contributionCents','Beitrag vor Steuern/Versicherung',euroCents(r.contributionCents)),out('workMinutes','Arbeitsstunden',String(Math.round(r.workMinutes/6)/10)),out('recurringContributionCents','Wiederkehrender Beitrag',euroCents(r.recurringContributionCents)),out('contributionMarginBps','Beitragsmarge',r.contributionMarginBps===null?'Nicht berechenbar':(r.contributionMarginBps/100).toLocaleString('de-DE')+' %'),out('contributionPerHourCents','Beitrag pro Arbeitsstunde',r.contributionPerHourCents===null?'Nicht berechenbar':euroCents(r.contributionPerHourCents)),out('requiredRecurringClients','Benötigte Betriebe fürs wiederkehrende Ziel',r.requiredRecurringClients??'Nicht erreichbar bei diesen Stückkosten')),hint(r.capacityExceeded?'Arbeitszeit überschreitet die verfügbare Kapazität.':'Arbeitszeit liegt innerhalb der eingegebenen Kapazität.'),hint(r.requiredRecurringCapacityExceeded===true?'Das wiederkehrende Ziel benötigt mehr Arbeitszeit als eingegeben.':r.requiredRecurringClients===null?'Das Ziel ist mit diesen Stückkosten nicht erreichbar.':'Das wiederkehrende Ziel ist nur eine Rechengröße, keine gesicherte Nachfrage.'),hint('Keine Steuer-, Versicherungs- oder private Nettoeinkommensberechnung. Beispielannahmen zuerst mit zahlenden Pilotbetrieben validieren.'));return 'Szenario berechnet.';});});
+  scenario.addEventListener('submit',e=>{e.preventDefault();void run(calc,async()=>{result.replaceChildren();const body={};for(const [name,label,,monetary] of fields){const raw=scenario.elements[name].value.trim();const m=monetary?/^(0|[1-9]\d{0,6})(?:[,.](\d{1,2}))?$/.exec(raw):/^(0|[1-9]\d{0,6})$/.exec(raw);if(!m)throw new Error('Ungültige Eingabe: '+label);body[name]=monetary?Number(m[1])*100+Number((m[2]??'').padEnd(2,'0')):Number(m[1]);}const r=await api('POST','/studio/control-business/scenario',body);const out=(key,label,value)=>{const node=el('div',{className:'center-metric'},el('strong',{textContent:String(value)}),el('span',{textContent:label}));node.dataset.scenarioMetric=key;return node;};result.append(el('h4',{textContent:'Rechenbeispiel, keine Umsatzprognose'}),el('div',{className:'center-metric-grid'},out('recurringCents','Wiederkehrender Umsatz',euroCents(r.recurringCents)),out('setupCents','Einmalige Einrichtung',euroCents(r.setupCents)),out('turnoverCents','Gesamtumsatz',euroCents(r.turnoverCents)),out('costsCents','Angegebene Betriebskosten',euroCents(r.costsCents)),out('contributionCents','Beitrag vor Steuern/Versicherung',euroCents(r.contributionCents)),out('workMinutes','Arbeitsstunden',String(Math.round(r.workMinutes/6)/10)),out('recurringContributionCents','Wiederkehrender Beitrag',euroCents(r.recurringContributionCents)),out('contributionMarginBps','Beitragsmarge',r.contributionMarginBps===null?'Nicht berechenbar':formats.formatNumber(r.contributionMarginBps/100)+' %'),out('contributionPerHourCents','Beitrag pro Arbeitsstunde',r.contributionPerHourCents===null?'Nicht berechenbar':euroCents(r.contributionPerHourCents)),out('requiredRecurringClients','Benötigte Betriebe fürs wiederkehrende Ziel',r.requiredRecurringClients??'Nicht erreichbar bei diesen Stückkosten')),hint(r.capacityExceeded?'Arbeitszeit überschreitet die verfügbare Kapazität.':'Arbeitszeit liegt innerhalb der eingegebenen Kapazität.'),hint(r.requiredRecurringCapacityExceeded===true?'Das wiederkehrende Ziel benötigt mehr Arbeitszeit als eingegeben.':r.requiredRecurringClients===null?'Das Ziel ist mit diesen Stückkosten nicht erreichbar.':'Das wiederkehrende Ziel ist nur eine Rechengröße, keine gesicherte Nachfrage.'),hint('Keine Steuer-, Versicherungs- oder private Nettoeinkommensberechnung. Beispielannahmen zuerst mit zahlenden Pilotbetrieben validieren.'));return 'Szenario berechnet.';});});
   panel.append(el('div',{className:'center-group'},el('h3',{textContent:'Speziell Studio: Preis & Kapazität'}),hint('Änderbare Beispielwerte, keine bestätigten Preise, Kosten oder Kunden. Netto ohne Umsatzsteuer, keine Gebühr oder Buchung wird geändert.'),scenario));return panel;
 }
 

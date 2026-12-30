@@ -20,6 +20,7 @@ const FILES: Array<[url: string, file: string, type: string]> = [
   ['/craft.js', 'craft.js', 'text/javascript; charset=utf-8'],
   ['/unikate.js', 'unikate.js', 'text/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
+  ['/locale-format.js', 'locale-format.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/accessibility.js', 'accessibility.js', 'text/javascript; charset=utf-8'],
 ];

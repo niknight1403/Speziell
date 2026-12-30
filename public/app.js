@@ -1,4 +1,5 @@
 'use strict';
+const formats=window.SpeziellLocale;
 const view = document.getElementById('view');
 const msg = document.getElementById('msg');
 const logout = document.getElementById('logout');
@@ -405,7 +406,7 @@ async function showHome(moveFocus=true) {
   for (const item of items) {
     list.append(el('button', { type: 'button', className: 'row', onclick: () => run(() => showInquiry(item.id, me)) },
       el('strong', { textContent: item.niche }),
-      el('small', { textContent: new Date(item.updated_at).toLocaleDateString('de-DE') + ' · Nr. ' + item.id.slice(0, 8) }),
+      el('small', { textContent: formats.formatDate(item.updated_at) + ' · Nr. ' + item.id.slice(0, 8) }),
       el('span', { textContent: STATUS[item.status] })));
   }
   view.className=me.role==='CUSTOMER'?'customer-layout':'account-layout';
@@ -610,7 +611,7 @@ async function showMessageInbox(){
         const b=button(me.role==='CUSTOMER'?row.company_name+' · '+row.niche:row.niche+' · Nr. '+row.inquiry_id.slice(0,8),
           ()=>showInquiry(row.inquiry_id,me,row.specialist_id));
         b.className='row';b.dataset.thread=row.inquiry_id+':'+row.specialist_id;
-        b.append(el('span',{textContent:row.unreadCount?row.unreadCount+' ungelesen':'Gelesen'}),el('small',{textContent:new Date(row.last_message_at).toLocaleString('de-DE')}));
+        b.append(el('span',{textContent:row.unreadCount?row.unreadCount+' ungelesen':'Gelesen'}),el('small',{textContent:formats.formatDateTime(row.last_message_at)}));
         entries.append(b);
       }
       if(!entries.children.length)entries.append(el('p',{textContent:'Noch keine Nachrichten.'}));
@@ -637,7 +638,7 @@ function threadPanel(chat,me,writable){
   let cursor=null,newest=null,busy=false,pending=null;
   const render=x=>{
     const row=el('li',{className:'message-item'},el('strong',{textContent:x.mine?'Ich':'Gegenüber'}),
-      el('small',{textContent:new Date(x.created_at).toLocaleString('de-DE')}),el('p',{textContent:x.body}));
+      el('small',{textContent:formats.formatDateTime(x.created_at)}),el('p',{textContent:x.body}));
     row.dataset.messageId=x.id;
     return row;
   };
@@ -758,7 +759,7 @@ async function showInquiry(id, me, openThreadId=null) {
   }
   for (const m of inquiry.matches) {
     const recipient=intake?.recipients.find(r=>r.specialistId===m.specialistId);
-    const offerAmount=m.quotedAmountEur===null?'':new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(m.quotedAmountEur);
+    const offerAmount=m.quotedAmountEur===null?'':formats.formatCurrency(m.quotedAmountEur);
     const card = box(recipient?recipient.companyName+', '+recipient.city:names[m.specialistId] || 'Betrieb ' + m.specialistId.slice(0, 8), el('p', {
       textContent: STATUS[m.status] + (m.quotedAmountEur === null ? '' : ' · ' + offerAmount) }));
     if(me.role==='CUSTOMER'&&inquiry.status==='COMPLETED'&&m.status==='ACCEPTED'){
@@ -866,7 +867,7 @@ function pieceCard(p,role,observer,onSaved,profile=false){
   image.dataset.path=path+'/photo';
   if(observer)observer.observe(image);
   else {image.loading='lazy';image.src='/discover/'+p.id+'/photo';}
-  const price=new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(p.cents/100);
+  const price=formats.formatCurrencyCents(p.cents);
   const body=el('div',{className:'piece-body'},el('small',null,p.category+' · '+p.city),
     el('h2',null,p.title),el('strong',null,price),el('p',null,p.company_name),
     el('p',{className:'description'},p.details));
@@ -882,7 +883,7 @@ function pieceCard(p,role,observer,onSaved,profile=false){
       save.setAttribute('aria-label',(p.saved?'Aus Merkliste entfernen: ':'Merken: ')+p.title);
     }
     save.className='save-piece';update();body.prepend(save);
-    if(p.total)body.append(el('p',{className:'stars'},'★ '+p.stars.toLocaleString('de-DE',{minimumFractionDigits:1})+' / 5 · '+p.total+(p.total===1?' bewerteter Auftrag':' bewertete Aufträge')));
+    if(p.total)body.append(el('p',{className:'stars'},'★ '+formats.formatNumber(p.stars,{minimumFractionDigits:1})+' / 5 · '+p.total+(p.total===1?' bewerteter Auftrag':' bewertete Aufträge')));
     if(p.km!=null)body.append(el('small',null,'Betrieb ca. '+p.km+' km entfernt'));
   }
   const visibility=async action=>{
@@ -1101,8 +1102,8 @@ function wishEditor(){
 function wishCard(w,role){
   const path='/wishes/'+w.id;
   const expired=Date.parse(w.expires_at)<=Date.now();
-  const card=el('section',{className:'wish-card'},el('small',null,w.region+' · bis '+new Date(w.expires_at).toLocaleDateString('de-DE')),
-    el('h2',null,w.title),el('strong',null,'Budget '+w.budget.toLocaleString('de-DE')+' €'),el('p',{className:'description'},w.description));
+  const card=el('section',{className:'wish-card'},el('small',null,w.region+' · bis '+formats.formatDate(w.expires_at)),
+    el('h2',null,w.title),el('strong',null,'Budget '+formats.formatCurrency(w.budget)),el('p',{className:'description'},w.description));
   if(w.status)card.append(el('small',null,expired?'Abgelaufen':({approved:'Freigegeben',pending:'In Prüfung',rejected:'Abgelehnt'})[w.status]));
   if(role==='ADMIN'&&!expired){
     const review=async approve=>{await api('POST',path+'/review',{approve});await showWishes();};

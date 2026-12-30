@@ -8,7 +8,7 @@ describe('Weboberfläche', () => {
   it('liefert Startseite und Skript aus', async () => {
     const app = Fastify();
     await app.register(webRoutes, { db, getAuthUser: async () => null, publicDir: 'public' });
-    for (const url of ['/', '/anfrage', '/app.js', '/style.css']) {
+    for (const url of ['/', '/anfrage', '/app.js', '/locale-format.js', '/style.css']) {
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
     }
     await app.close();
