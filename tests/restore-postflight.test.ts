@@ -8,7 +8,7 @@ const browserStart = restore.indexOf("phase='RESTORED_CUSTOMER_BROWSER'", runtim
 const runtime = restore.slice(runtimeStart, browserStart);
 const startRestored = runner.slice(runner.indexOf('const startRestored=async restoredTarget=>'), runner.indexOf('await testBackupRestore({', runner.indexOf('const startRestored=async restoredTarget=>')));
 
-describe('S126 Restore-Postflight', () => {
+describe('S126/S127 Restore-Postflight', () => {
   it('bindet tatsächliche Readiness-, Rollen- und No-store-Prüfungen an den restaurierten Loopback-Server', () => {
     expect(runtimeStart).toBeGreaterThanOrEqual(0);
     expect(browserStart).toBeGreaterThan(runtimeStart);
@@ -27,5 +27,16 @@ describe('S126 Restore-Postflight', () => {
     expect(startRestored).toContain("BIND_HOST:'127.0.0.1'");
     expect(startRestored).toContain("restoredBase='http://127.0.0.1:'+restoredPort");
     expect(startRestored).toContain("r.headers.get('cache-control')==='no-store'");
+  });
+
+  it('prüft restaurierte JPEG-Bytes, Digest, sichere Metadaten und GPS-Canary-Abwesenheit', () => {
+    expect(restore).toContain("const GPS_CANARY=Buffer.from(['GPS','GEHEIM'].join('-'),'latin1')");
+    expect(restore).toContain('sha(x.data)===x.jpeg_sha256&&!x.data.includes(GPS_CANARY)');
+    expect(runtime).toContain('SELECT v.image_key,f.data,f.jpeg_sha256');
+    expect(runtime).toContain('mediaBytes.equals(image.data)');
+    expect(runtime).toContain("imageResponse.headers.get('content-disposition')==='inline; filename=\"speziell-bild.jpg\"'");
+    expect(runtime).toContain('S127_RESTORED_MEDIA_BYTES_METADATA_MISMATCH');
+    const logLines=(restore.match(/console\.log\([^\n]*/g)??[]).join('\n');
+    expect(logLines).not.toMatch(/image\.data|mediaBytes|imageResponse/);
   });
 });

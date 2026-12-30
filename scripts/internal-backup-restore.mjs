@@ -17,6 +17,7 @@ import {tokenDigest} from '../dist/auth/auth.js';
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const MAX_ARCHIVE=32*1024*1024;
 const MAX_ROWS=10000;
+const GPS_CANARY=Buffer.from(['GPS','GEHEIM'].join('-'),'latin1');
 const idPattern=/^[0-9a-f]{64}$/;
 function deny(code){throw new InternalFixtureError(code);}
 export function backupTargetPair(env,source){
@@ -112,7 +113,7 @@ async function hashDatabase(client,target){
     WHERE n.nspname=current_schema() AND NOT t.tgisinternal
   ) defs ORDER BY kind COLLATE "C",key COLLATE "C",definition COLLATE "C"`)).rows;
   const images=(await client.query("SELECT key,data,jpeg_sha256 FROM media_files WHERE jpeg_sha256 IS NOT NULL ORDER BY key COLLATE \"C\"")).rows;
-  check(images.length>0&&images.every(x=>Buffer.isBuffer(x.data)&&sha(x.data)===x.jpeg_sha256),'S29_SOURCE_OR_RESTORED_JPEG_HASH_INVALID');
+  check(images.length>0&&images.every(x=>Buffer.isBuffer(x.data)&&sha(x.data)===x.jpeg_sha256&&!x.data.includes(GPS_CANARY)),'S127_MEDIA_BYTES_HASH_OR_GPS_CANARY_INVALID');
   const imageHashes=images.map(x=>({key:x.key,bytes:x.data.length,sha256:sha(x.data)}));
   const manifest={relations,tables:data,views,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
   return {manifest,structure,relations,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
@@ -254,9 +255,16 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     check(booked,'S29_RESTORED_BOOKING_MISSING');
     const offer=(await call('GET','/inquiries/'+booked.id,sessionProof.validToken)).matches.find(x=>x.specialistId===booked.specialist_id);
     check(offer?.quoteRevision===booked.quote_revision&&offer.quotedAmountEur===Number(booked.amount)&&offer.status==='ACCEPTED','S29_RESTORED_QUOTE_BINDING_MISMATCH');
-    const image=(await restoredDb.query('SELECT v.image_key,f.jpeg_sha256 FROM validated_specialist_references v JOIN media_files f ON f.key=v.image_key WHERE v.owner_user_id=$1 ORDER BY v.image_key LIMIT 1',[specialist.id])).rows[0];
+    const image=(await restoredDb.query('SELECT v.image_key,f.data,f.jpeg_sha256 FROM validated_specialist_references v JOIN media_files f ON f.key=v.image_key WHERE v.owner_user_id=$1 ORDER BY v.image_key LIMIT 1',[specialist.id])).rows[0];
+    check(Buffer.isBuffer(image?.data)&&sha(image.data)===image.jpeg_sha256&&!image.data.includes(GPS_CANARY),'S127_RESTORED_FIXTURE_JPEG_INVALID');
     const imageResponse=await fetch(base+'/media/'+image.image_key,{headers:{authorization:'Bearer '+st}});
-    check(imageResponse.status===200&&sha(Buffer.from(await imageResponse.arrayBuffer()))===image.jpeg_sha256,'S29_RESTORED_MEDIA_BYTES_MISMATCH');
+    const mediaBytes=Buffer.from(await imageResponse.arrayBuffer());
+    check(imageResponse.status===200&&imageResponse.headers.get('content-type')==='image/jpeg'&&
+      imageResponse.headers.get('content-disposition')==='inline; filename="speziell-bild.jpg"'&&
+      imageResponse.headers.get('cache-control')==='private, no-store'&&imageResponse.headers.get('x-content-type-options')==='nosniff'&&
+      imageResponse.headers.get('content-security-policy')==="default-src 'none'; sandbox"&&
+      imageResponse.headers.get('content-length')===String(image.data.length)&&mediaBytes.equals(image.data)&&
+      sha(mediaBytes)===image.jpeg_sha256&&!mediaBytes.includes(GPS_CANARY),'S127_RESTORED_MEDIA_BYTES_METADATA_MISMATCH');
     check((await fetch(base+'/media/'+image.image_key)).status===404,'S29_RESTORED_PRIVATE_MEDIA_PUBLIC');
     const thread=(await restoredDb.query('SELECT inquiry_id,count(*)::int AS n FROM inquiry_messages WHERE specialist_id=$1 GROUP BY inquiry_id HAVING count(*)>200 ORDER BY count(*) DESC LIMIT 1',[profile])).rows[0];
     check(thread,'S29_RESTORED_LONG_THREAD_MISSING');
@@ -313,7 +321,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
       check(await b.evaluate("document.getElementById('main').textContent.includes('Historischer Abschlussstand')"),'S29_RESTORED_FROZEN_UI');
       await b.logout('studio-token');
     });
-    console.log('PASS S126 restored-loopback readiness, role and no-store checks; S29 Chromium CUSTOMER/SPECIALIST/ADMIN, accepted quote revision/amount, valid vs revoked session, owned JPEG exact bytes and private gate, '+thread.n+' chronological message IDs/masking/unchanged read marker, ready profile and frozen SHA-256 integrity-checked pilot evidence; all legal/public flags remain closed.');
+    console.log('PASS S127 restored JPEG bytes/digest, response metadata, GPS-canary absence and private media logging checks; S126 restored-loopback readiness/role/no-store; S29 Chromium CUSTOMER/SPECIALIST/ADMIN, accepted quote revision/amount, valid vs revoked session, private media gate, '+thread.n+' chronological message IDs/masking/unchanged read marker, ready profile and frozen SHA-256 integrity-checked pilot evidence; all legal/public flags remain closed.');
     phase='SOURCE_UNCHANGED';
     await restoredServer.stop();restoredServer=null;
     assertExactRelationInventory(sourceBefore.relations,await readRelationInventory(db,target));

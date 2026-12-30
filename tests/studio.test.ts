@@ -1,5 +1,6 @@
 import { encode,decode } from 'jpeg-js';
 import Fastify from 'fastify';
+import { Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { studioRoutes } from '../src/routes/studio.js';
 import { checkFile, cleanJpeg } from '../src/studio/fileCheck.js';
@@ -153,6 +154,30 @@ describe('Studio-Endpunkte', () => {
     expect(rejected.headers['x-injected']).toBeUndefined();
     expect(rejected.headers['cache-control']).toBe('private, no-store');
     await invalid.app.close();
+  });
+  it('liefert synthetische JPEG-Bytes und Metadaten exakt, ohne Medieninhalt zu protokollieren', async () => {
+    const marker=Buffer.from(['GPS','GEHEIM'].join('-'),'latin1');
+    const bytes=Buffer.concat([genuineBase,Buffer.from('S127_MEDIA_BODY_CANARY')]);
+    expect(bytes.includes(marker)).toBe(false);
+    const logLines:string[]=[];
+    const stream=new Writable({write(chunk,_encoding,callback){logLines.push(Buffer.from(chunk).toString('utf8'));callback();}});
+    const db={query:async()=>({rows:[{mime:'image/jpeg',data:bytes}],rowCount:1})};
+    const app=Fastify({logger:{level:'info',stream}});
+    await app.register(studioRoutes,{db:db as never,getAuthUser:async()=>({userId:USER,role:'CUSTOMER'} as never)});
+    const response=await app.inject({method:'GET',url:`/media/${KEY}`});
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('image/jpeg');
+    expect(response.headers['content-length']).toBe(String(bytes.length));
+    expect(response.headers['content-disposition']).toBe('inline; filename="speziell-bild.jpg"');
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.rawPayload.equals(bytes)).toBe(true);
+    await app.close();
+    const logs=logLines.join('');
+    expect(logs).not.toContain('S127_MEDIA_BODY_CANARY');
+    expect(logs).not.toContain(bytes.toString('base64'));
+    expect(logs).not.toContain(bytes.toString('hex'));
   });
   it('verweigert direkte Admin-Prüflistenaufrufe vor jedem Query für Anonyme und Nicht-Admins', async () => {
     let role: 'CUSTOMER' | 'SPECIALIST' | 'ADMIN' | null = null;
