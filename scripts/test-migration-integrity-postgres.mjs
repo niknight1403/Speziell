@@ -1072,6 +1072,32 @@ try {
       && JSON.stringify(s68CursorPositions) === JSON.stringify(s68ExpectedPositions),
     'S68_UTC_MICROSECOND_CURSOR_ORDER_OR_DUPLICATE_FAILED');
   console.log('PASS S68 PostgreSQL 16: real craft-feed pages preserve UTC microseconds, order equal timestamps by UUID, keep distinct microseconds in timestamp order, and return every synthetic row exactly once.');
+
+  const s80Tail = randomUUID().replaceAll('-', '');
+  const s80Term = `%_\"Äther${s80Tail}`;
+  const s80Rows = [
+    { id: randomUUID(), title: `S80 literal one ${s80Term}`, submittedAt: '2026-12-25T10:00:00.123458Z' },
+    { id: randomUUID(), title: `S80 literal two ${s80Term}`, submittedAt: '2026-12-25T10:00:00.123457Z' },
+    { id: randomUUID(), title: `S80 wildcard lookalike X\"äther${s80Tail}`, submittedAt: '2026-12-25T10:00:00.123459Z' },
+  ];
+  for (const row of s80Rows) {
+    const data = Buffer.from(`S80_SYNTHETIC_LITERAL_${row.id}`);
+    const digest = createHash('sha256').update(data).digest('hex');
+    await client.query(
+      `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status)
+       VALUES ($1,$2,'eigene-innovation',$3,'Synthetic S80 literal search fixture.','image/jpeg',$4,$5,$6,now(),'approved')`,
+      [row.id, s66CraftSpecialist, row.title, data, digest, row.submittedAt],
+    );
+  }
+  const s80First = await s68Craft.list(s68Actor, 'feed', { q: s80Term, limit: 1, specialist: s66CraftSpecialist });
+  const s80Second = await s68Craft.list(s68Actor, 'feed', {
+    q: s80Term, limit: 1, specialist: s66CraftSpecialist, cursor: s80First.nextCursor ?? undefined,
+  });
+  check(s80First.cards.length === 1 && s80First.cards[0].id === s80Rows[0].id && s80First.nextCursor
+      && s80Second.cards.length === 1 && s80Second.cards[0].id === s80Rows[1].id && !s80Second.nextCursor
+      && ![s80First.cards[0].id, s80Second.cards[0].id].includes(s80Rows[2].id),
+    'S80_LITERAL_SEARCH_WILDCARD_MATCH_OR_BOUND_FAILED');
+  console.log('PASS S80 PostgreSQL 16: percent, underscore, quotes and Unicode are literal bound search text; a SQL-LIKE wildcard lookalike is excluded, and two exact synthetic matches paginate one per page.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
