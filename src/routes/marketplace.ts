@@ -86,6 +86,7 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
 
   // Sprint 20: ohne Anmeldung, gibt keine Details preis.
   fastify.get('/health/ready', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
     try {
       await opts.db.query('SELECT 1');
       return reply.code(200).send({ status: 'ok' });

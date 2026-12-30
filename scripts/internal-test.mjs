@@ -315,14 +315,14 @@ try{
     const verified=backupTargetPair(process.env,target).restore;
     check(restoredTarget.database===verified.database&&restoredTarget.adminDsn===verified.adminDsn&&restoredTarget.schema===verified.schema,'S29_RESTORE_SERVER_TARGET_MISMATCH');
     const restoredPort=await pickPort(),restoredBase='http://127.0.0.1:'+restoredPort;
-    const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,DATABASE_URL:isolatedDsn(verified),PORT:String(restoredPort),
+    const child=spawn(process.execPath,['dist/server.js'],{env:{...serverEnv,DATABASE_URL:isolatedDsn(verified),PORT:String(restoredPort),BIND_HOST:'127.0.0.1',
       PUBLIC_URL:restoredBase,MEDIA_URL:restoredBase+'/media',INTAKE_URL:restoredBase+'/anfrage'},stdio:['ignore','ignore','ignore']});
     let failed=false;child.on('error',()=>{failed=true;});
     try{
       await waitFor(async()=>{
         if(failed||child.exitCode!==null)return false;
         const r=await fetch(restoredBase+'/health/ready',{signal:AbortSignal.timeout(1000)});
-        return r.ok&&(await r.json()).status==='ok';
+        return r.ok&&r.headers.get('cache-control')==='no-store'&&(await r.json()).status==='ok';
       },'S29_RESTORED_APP_NOT_READY',30000);
       return {base:restoredBase,stop:()=>stopChild(child)};
     }catch(e){await stopChild(child);throw e;}

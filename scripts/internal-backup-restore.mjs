@@ -237,11 +237,14 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     phase='RESTORED_RUNTIME';
     restoredServer=await startRestored(pair.restore);const base=restoredServer.base;
     const customer=accounts.find(a=>a.role==='CUSTOMER'),specialist=accounts.find(a=>a.role==='SPECIALIST'),admin=accounts.find(a=>a.role==='ADMIN');
-    async function call(method,path,token,body,status=200){
+    async function call(method,path,token,body,status=200,cache='private, no-store'){
       const res=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
-      check(res.status===status,'S29_RESTORED_HTTP_'+method+'_'+status+'_GOT_'+res.status);return res.json();
+      check(res.status===status,'S29_RESTORED_HTTP_'+method+'_'+status+'_GOT_'+res.status);
+      check(res.headers.get('cache-control')===cache,'S126_RESTORED_CACHE_POLICY_MISMATCH');return res.json();
     }
-    const legal=await call('GET','/legal/status');check(!legal.publicSignupAllowed&&!legal.imprintConfigured&&!legal.privacyConfigured,'S29_RESTORED_GATES_OPEN');
+    const health=await call('GET','/health/ready',null,undefined,200,'no-store');
+    check(health.status==='ok','S126_RESTORED_APP_NOT_READY');
+    const legal=await call('GET','/legal/status',null,undefined,200,'no-store');check(!legal.publicSignupAllowed&&!legal.imprintConfigured&&!legal.privacyConfigured,'S29_RESTORED_GATES_OPEN');
     await call('GET','/me',sessionProof.revokedToken,undefined,401);
     check((await call('GET','/me',sessionProof.validToken)).role==='CUSTOMER','S29_RESTORED_VALID_SESSION_NOT_USABLE');
     const login=async who=>(await call('POST','/auth/login',null,{email:who.email,password:who.password})).token;
@@ -310,7 +313,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
       check(await b.evaluate("document.getElementById('main').textContent.includes('Historischer Abschlussstand')"),'S29_RESTORED_FROZEN_UI');
       await b.logout('studio-token');
     });
-    console.log('PASS S29 actual restored server and Chromium CUSTOMER/SPECIALIST/ADMIN, accepted quote revision/amount, valid vs revoked session, owned JPEG exact bytes and private gate, '+thread.n+' chronological message IDs/masking/unchanged read marker, ready profile and frozen SHA-256 integrity-checked pilot evidence; all legal/public flags remain closed.');
+    console.log('PASS S126 restored-loopback readiness, role and no-store checks; S29 Chromium CUSTOMER/SPECIALIST/ADMIN, accepted quote revision/amount, valid vs revoked session, owned JPEG exact bytes and private gate, '+thread.n+' chronological message IDs/masking/unchanged read marker, ready profile and frozen SHA-256 integrity-checked pilot evidence; all legal/public flags remain closed.');
     phase='SOURCE_UNCHANGED';
     await restoredServer.stop();restoredServer=null;
     assertExactRelationInventory(sourceBefore.relations,await readRelationInventory(db,target));

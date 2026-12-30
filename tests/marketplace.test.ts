@@ -208,6 +208,7 @@ describe('Routen und Sprint 20', () => {
     const reachable: DbExecutor = { query: async () => ({ rows: [] }) };
     const ready = await call(reachable, null, 'GET', '/health/ready');
     expect(ready.statusCode).toBe(200);
+    expect(ready.headers['cache-control']).toBe('no-store');
     expect(ready.json()).toEqual({ status: 'ok' });
 
     const logLines: string[] = [];
@@ -227,6 +228,7 @@ describe('Routen und Sprint 20', () => {
     await app.register(marketplaceRoutes, { db: failing, getAuthUser: async () => null });
     const unavailable = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.headers['cache-control']).toBe('no-store');
     expect(unavailable.json()).toEqual({ status: 'unavailable' });
     await app.close();
 
