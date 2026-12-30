@@ -155,7 +155,6 @@ try {
   await post('/inquiries',link,409);
   await post('/decision',{decision:'continue',evidence:note,confirmed:true},409);
   // Expiry and periodic tick exercised using test-only DB clock adjustment.
-  await new Promise(r=>setTimeout(r,1500));
   await db.query("UPDATE speziell_pilot SET started_at=now()-interval '336 hours 1 second',ends_at=now()-interval '1 second' WHERE id=1");
   await new PilotService(db).tick();
   assert.equal((await get()).plan.state,'finished');
