@@ -12,7 +12,7 @@ h1,h2,h3{color:inherit;line-height:1.2;overflow-wrap:anywhere}
 h2{font-size:1.2rem;margin:0 0 .75rem;letter-spacing:-.025em}
 p{margin:.65rem 0}
 label{display:block;margin:.75rem 0;font-weight:650;font-size:.95rem;overflow-wrap:anywhere}
-input,select,textarea,button{font:inherit;min-width:0;max-width:100%;min-height:44px;padding:.65rem .8rem;border-radius:10px;border:1px solid #9cad9d}
+input,select,textarea,button{font:inherit;min-width:0;max-width:100%;min-height:44px;padding:.65rem .8rem;border-radius:10px;border:1px solid #748576}
 input,select,textarea{display:block;width:100%;margin-top:.25rem;background:#fff;color:var(--ink);font-weight:400}
 textarea{resize:vertical}
 input[type=file]{padding:.5rem .3rem;overflow-wrap:anywhere}

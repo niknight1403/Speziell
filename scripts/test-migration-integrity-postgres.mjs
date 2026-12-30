@@ -28,6 +28,7 @@ import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInv
 import { withInternalBrowser, waitFor } from './internal-browser.mjs';
 import { syntheticJpeg } from './synthetic-jpeg.mjs';
 import { testCraftQuality } from './internal-craft-quality.mjs';
+import { testContrast } from './internal-contrast.mjs';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -2655,6 +2656,7 @@ try {
             fakeAccount: s102FakeAccount,
           });
           console.log('PASS S102 Chromium: actual Tab traversal matches visible DOM order on app/Studio login and authenticated App/Studio screens; keyboard navigation returns focus to destination headings, and the real synthetic Craft preview keyboard-close regression restores focus to its opener.');
+          await testContrast(browser, s100AdminA, waitFor);
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
