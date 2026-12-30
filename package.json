@@ -14,6 +14,7 @@
     "test:local:completion": "node scripts/local-completion-check.mjs",
     "test:android:candidate": "vitest run tests/android-candidate.test.ts",
     "test:internal:candidate-gates": "vitest run tests/internal-candidate-gates.test.ts",
+    "report:sprint-range-audit": "node scripts/sprint-range-audit.mjs",
     "test:auth-browser": "node scripts/test-auth-browser.mjs",
     "test:refund-policy": "node scripts/test-refund-policy.mjs",
     "test:quotas-media": "node scripts/test-quotas-media.mjs",
