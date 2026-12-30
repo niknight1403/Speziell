@@ -27,6 +27,14 @@ signature = (out / "signature.txt").read_text()
 match = re.search(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", signature, re.M)
 assert match and "Verified using v2 scheme (APK Signature Scheme v2): true" in signature
 assert "name='de.niknight1403.speziell.preview.beta4' versionCode='4' versionName='0.1.0-beta.4'" in (out / "package.txt").read_text()
+candidate_manifest_path = out / "ANDROID_CANDIDATE_TEST_MANIFEST.json"
+candidate_manifest = json.loads(candidate_manifest_path.read_text())
+assert candidate_manifest == {
+    "schema": 1, "candidate_only": True, "package": "de.niknight1403.speziell.preview.beta4",
+    "version_code": 4, "version_name": "0.1.0-beta.4", "apk_file": apk_name,
+    "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
+    "distribution": "none", "install_scope": "owned-disposable-android-guest-only"
+}
 
 prior = out / "prior-preview.txt"
 prior_text = prior.read_text()
@@ -65,10 +73,13 @@ for number in (1, 2):
     base = out / f"cycle{number}"
     proof = {}
     for name in ("install.txt","installed-package.txt","launch.txt","app-live.xml","signup-ui.xml","studio-live.xml",
+                 "candidate-artifact-verified.txt","candidate-test-manifest.json","installed-apk-sha256.txt",
                  "pilot-safe.txt","host-legal-status.json","offline.txt","offline-launch.txt","offline-ui.xml",
                  "recovered-network.txt","recovered-live.xml","recovered-signup.xml"):
         path = base / name
         proof[name] = digest(path)
+    assert (base / "candidate-test-manifest.json").read_bytes() == candidate_manifest_path.read_bytes()
+    assert (base / "installed-apk-sha256.txt").read_text().strip() == apk_hash
     assert json.loads((base / "host-legal-status.json").read_text()) == {
         "imprintConfigured": False, "privacyConfigured": False, "publicSignupAllowed": False}
     assert (base / "pilot-safe.txt").read_text().splitlines() == [
@@ -91,6 +102,8 @@ manifest = {
     "version_name": "0.1.0-beta.4", "version_code": 4,
     "package": "de.niknight1403.speziell.preview.beta4",
     "apk": apk_name, "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
+    "android_candidate_test_manifest": {"file": candidate_manifest_path.name, "sha256": digest(candidate_manifest_path),
+                                         "distribution": candidate_manifest["distribution"], "install_scope": candidate_manifest["install_scope"]},
     "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
     "transport_certificate_sha256": transport,
     "backend_acceptance": backend, "android_emulator_acceptance": android,

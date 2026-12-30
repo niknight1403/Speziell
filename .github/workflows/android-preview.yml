@@ -149,7 +149,12 @@ jobs:
           python3 android/internal-release-manifest.py android-out "$expected" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$fingerprint"
           (cd android-out && sha256sum -c SHA256SUMS)
           # Public repository: only authenticated-encrypted byte archives are
-          # transferable. The corresponding private key is not available in CI.
+          # transferable. Keep the built APK inside the disposable guest only;
+          # the encrypted evidence retains its exact digest, not the APK bytes.
+          rm -f android-out/Speziell-0.1.0-beta.4-intern.apk
+          ! find android-out -type f -iname '*.apk' | grep -q .
+          (cd android-out && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd android-out && sha256sum -c SHA256SUMS)
           tar -C android-out -czf "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz" .
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta4-Internal.cms" "$cert"
           rm -f "$RUNNER_TEMP/speziell-beta4-evidence.tar.gz"
@@ -170,7 +175,9 @@ jobs:
           test -d android-out || exit 0
           cert=android/internal-delivery-beta3.pem
           fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
-          test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:F7:09:C2:FB:BA:6C:D8:F2:8A:E6'
+          test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:D8:F2:8A:E6'
+          rm -f android-out/Speziell-0.1.0-beta.4-intern.apk android-out/SHA256SUMS
+          ! find android-out -type f -iname '*.apk' | grep -q .
           tar -C android-out -czf "$RUNNER_TEMP/speziell-beta4-failure.tar.gz" .
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/speziell-beta4-failure.tar.gz" -out "$RUNNER_TEMP/Speziell-Beta4-Failure.cms" "$cert"
           rm -f "$RUNNER_TEMP/speziell-beta4-failure.tar.gz"

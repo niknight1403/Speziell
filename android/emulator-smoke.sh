@@ -3,8 +3,25 @@ set -euo pipefail
 OUT="$1"
 APK="$2"
 mkdir -p "$OUT"
+ADB_BIN="$(command -v adb)"
+RUNNER_TEMP="${RUNNER_TEMP:-}"
+ANDROID_USER_HOME="${ANDROID_USER_HOME:-}"
+ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-}"
+SERIAL="$("$ADB_BIN" get-serialno | tr -d '\r')"
+CONNECTED_DEVICES="$("$ADB_BIN" devices | awk 'NR>1 && NF>=2 {print $1 " " $2}')"
+AVD_NAME="$("$ADB_BIN" -s "$SERIAL" emu avd name | sed -n '1p' | tr -d '\r')"
+CONFIG_PRESENT=false
+if [[ -f "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini" && ! -L "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini" && -f "$ANDROID_AVD_HOME/SpeziellTest.ini" && ! -L "$ANDROID_AVD_HOME/SpeziellTest.ini" ]]; then CONFIG_PRESENT=true; fi
+node scripts/internal-android-artifact.mjs verify-guest "$RUNNER_TEMP" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$SERIAL" "$AVD_NAME" "$CONNECTED_DEVICES" "$CONFIG_PRESENT"
+adb() { "$ADB_BIN" -s "$SERIAL" "$@"; }
 PACKAGE=de.niknight1403.speziell.preview.beta4
 ACTIVITY="$PACKAGE/de.niknight1403.speziell.MainActivity"
+CANDIDATE_MANIFEST="$(dirname "$APK")/ANDROID_CANDIDATE_TEST_MANIFEST.json"
+PACKAGE_DUMP="$(dirname "$APK")/package.txt"
+EXPECTED_APK_SHA256="$(node scripts/internal-android-artifact.mjs verify "$APK" "$PACKAGE_DUMP" "$CANDIDATE_MANIFEST")"
+[[ "$EXPECTED_APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+cp "$CANDIDATE_MANIFEST" "$OUT/candidate-test-manifest.json"
+printf 'PASS S119 exact candidate package/version/APK digest verified: %s\n' "$EXPECTED_APK_SHA256" | tee "$OUT/candidate-artifact-verified.txt"
 # Real Android guest; no production login, signup, contact, or data mutation.
 for attempt in $(seq 1 90); do
   if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
@@ -53,6 +70,12 @@ grep -q Success "$OUT/install.txt"
 adb shell dumpsys package "$PACKAGE" > "$OUT/installed-package.txt"
 grep -Eq 'versionCode=4([[:space:]]|$)' "$OUT/installed-package.txt"
 grep -Fq 'versionName=0.1.0-beta.4' "$OUT/installed-package.txt"
+mapfile -t installedPaths < <(adb shell pm path "$PACKAGE" | tr -d '\r' | sed '/^$/d')
+[[ ${#installedPaths[@]} -eq 1 && "${installedPaths[0]}" == package:/data/app/*/base.apk ]]
+installedPath="${installedPaths[0]#package:}"
+installedHash="$(adb exec-out cat "$installedPath" | sha256sum | awk '{print $1}')"
+[[ "$installedHash" == "$EXPECTED_APK_SHA256" ]]
+printf '%s\n' "$installedHash" > "$OUT/installed-apk-sha256.txt"
 # Clean this test-only package per cycle; never touch any actual device or old Beta1 package.
 adb shell am force-stop "$PACKAGE"
 adb shell pm clear "$PACKAGE" | grep -q Success

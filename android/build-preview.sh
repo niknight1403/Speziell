@@ -25,5 +25,6 @@ APK="$OUT/Speziell-0.1.0-beta.4-intern.apk"
 "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$OUT/signature.txt"
 "$BT/aapt2" dump badging "$APK" > "$OUT/package.txt"
 grep -q "name='de.niknight1403.speziell.preview.beta4' versionCode='4' versionName='0.1.0-beta.4'" "$OUT/package.txt"
-(cd "$OUT" && sha256sum Speziell-0.1.0-beta.4-intern.apk > SHA256SUMS)
+node scripts/internal-android-artifact.mjs write "$APK" "$OUT/package.txt" "$OUT/ANDROID_CANDIDATE_TEST_MANIFEST.json"
+(cd "$OUT" && sha256sum Speziell-0.1.0-beta.4-intern.apk ANDROID_CANDIDATE_TEST_MANIFEST.json > SHA256SUMS)
 git rev-parse HEAD > "$OUT/SOURCE_REVISION"

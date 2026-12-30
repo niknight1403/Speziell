@@ -206,6 +206,30 @@ separate vollständige interne E2E-Lauf bleibt am S23-Fehler
 `S23_UPLOAD_STATUS_201_GOT_400` blockiert; S21/S22-Docker wurde mangels lokalem
 `postgres:16`-Image nicht gestartet.
 
+## S119: Android-Proof an exakt das getestete APK binden
+
+`android/build-preview.sh` erzeugt nach `aapt2 dump badging` die lokale
+`ANDROID_CANDIDATE_TEST_MANIFEST.json` mit Beta-4-Paket, Versioncode/-name,
+APK-Dateigröße und SHA-256. `android/emulator-smoke.sh` verifiziert Paket,
+Version, Manifest und den APK-Digest vor jeder Installation. Die Installation
+ist an genau ein unter `RUNNER_TEMP` angelegtes `SpeziellTest`-AVD gebunden;
+physische Geräte, andere AVDs und mehrere verbundene Geräte brechen vorher ab.
+Nach der Installation liest der Test die tatsächlichen `base.apk`-Bytes aus dem
+Guest zurück und verlangt denselben SHA-256 wie beim gebauten Kandidaten.
+
+Nach erfolgreichem Test wird ausschließlich die exakt benannte APK-Datei vor
+dem Erstellen des verschlüsselten Beweisarchivs entfernt; der Fehlerpfad entfernt
+dieselbe Datei ebenfalls. Das Archiv behält Manifest, Paket-/Versionsnachweis
+und Hashes, aber keine APK-Bytes. Die Release-Beweismetadaten binden beide
+Guest-Zyklen an denselben Kandidaten-Hash.
+
+`npm run test:android:candidate` prüft mit synthetischen APK-Bytes die Bindung
+von Paket, Version, Digest und Manifest, Ablehnung geänderter Bytes/Metadaten,
+Symlinks und falscher Installationsziele sowie die Prüfungsreihenfolge und
+APK-Entfernung vor den CI-Archiven. Der synthetische Test installiert nichts.
+In dieser Sandbox sind Android-SDK und `adb` nicht vorhanden; das echte Beta-4-
+APK samt installiertem Guest-Digest wurde hier nicht ausgeführt.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige
