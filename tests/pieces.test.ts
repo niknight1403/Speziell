@@ -23,6 +23,22 @@ it('rejects anonymous access, role violations, invalid images and missing consen
  await app.close();
 });
 
+it('sends an authenticated private photo with a fixed filename and no-store',async()=>{
+ const bytes=Buffer.from('synthetic JPEG bytes');
+ const app=Fastify();
+ await app.register(piecesRoutes,{
+  db:{query:async()=>({rows:[{photo:bytes}],rowCount:1})} as never,
+  getAuthUser:async()=>({role:'CUSTOMER',userId:id})
+ });
+ const response=await app.inject('/pieces/'+id+'/photo');
+ expect(response.statusCode).toBe(200);
+ expect(response.headers['content-disposition']).toBe('inline; filename="speziell-bild.jpg"');
+ expect(response.headers['content-disposition']).not.toMatch(/[\r\n]/);
+ expect(response.headers['cache-control']).toBe('private, no-store');
+ expect(response.body).toBe(bytes.toString());
+ await app.close();
+});
+
 it('keeps publication review separate from submissions and buyer data',async()=>{
  const app=Fastify();
  let role:'SPECIALIST'|'CUSTOMER'|'ADMIN'='CUSTOMER';

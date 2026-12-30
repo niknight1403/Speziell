@@ -8,6 +8,7 @@ import { StudioService } from '../studio/studioService.js';
 import { sendSafeApiError } from '../db/apiError.js';
 import { staticFile } from './staticFile.js';
 import { safeText } from '../text/safeText.js';
+import { contentDispositionForMedia } from '../http/contentDisposition.js';
 
 export interface StudioRouteOptions {
   db: DbExecutor;
@@ -67,11 +68,12 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
     const req = request as Req;
     const { key } = parse(ByKey, req.params);
     const file = await service.file(await opts.getAuthUser(req), key);
+    const disposition = contentDispositionForMedia(file.mime);
     // no-store: Nach einem Widerruf darf kein Zwischenspeicher das Foto weiter ausliefern.
     return reply.type(file.mime)
       .header('x-content-type-options', 'nosniff')
       .header('content-security-policy', "default-src 'none'; sandbox")
-      .header('content-disposition', file.mime === 'application/pdf' ? 'attachment' : 'inline')
+      .header('content-disposition', disposition)
       .send(file.data);
   }));
 

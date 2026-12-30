@@ -57,6 +57,18 @@ describe('M02 internal media and approval',()=>{
     expect((await app.inject({method:'POST',url:p+'/review',payload:{revision:1,approved:true,reason:'privacy'}})).statusCode).toBe(400);
     expect(db.query).not.toHaveBeenCalled();await app.close();
   });
+  it('sends private media with a fixed filename and no-store',async()=>{
+    const bytes=Buffer.from('synthetic image');
+    const db={query:vi.fn(async()=>({rows:[{mime:'image/jpeg',data:bytes}],rowCount:1}))};
+    const app=Fastify();await app.register(unikateRoutes,{db,getAuthUser:async()=>({userId:owner,role:'CUSTOMER'})});
+    const response=await app.inject('/unikate/media/'+reqId+'?revision=1');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toBe('inline; filename="speziell-bild.jpg"');
+    expect(response.headers['content-disposition']).not.toMatch(/[\r\n]/);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.body).toBe(bytes.toString());
+    await app.close();
+  });
 });
 
 describe('M03 private discovery and inquiry scope',()=>{

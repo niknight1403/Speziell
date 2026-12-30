@@ -74,6 +74,18 @@ describe('Meisterstücke',()=>{
     expect(db.query.mock.calls.every(([sql])=>!String(sql).includes('c.data'))).toBe(true);
     await app.close();
   });
+  it('sends private media with a fixed filename and no-store',async()=>{
+    const bytes=Buffer.from('synthetic video');
+    const db={query:vi.fn(async()=>({rows:[{mime:'video/mp4',data:bytes}],rowCount:1}))};
+    const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>({userId:user,role:'CUSTOMER'})});
+    const response=await app.inject('/craft/cards/'+card+'/media');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toBe('inline; filename="speziell-video.mp4"');
+    expect(response.headers['content-disposition']).not.toMatch(/[\r\n]/);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.body).toBe(bytes.toString());
+    await app.close();
+  });
   it('authenticates before accepting uploads and protects reviews',async()=>{
     const db={query:vi.fn(async()=>({rows:[],rowCount:0}))};
     let role: 'CUSTOMER'|'SPECIALIST'|'ADMIN'|null=null;

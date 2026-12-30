@@ -11,6 +11,7 @@ import {MAX_INPUT} from '../craft/media.js';
 import {UnikateCatalogService,catalogSchema,sellerSchema} from '../unikate/catalog.js';
 import {UnikateInquiryService,inquirySchema,contactSchema} from '../unikate/inquiries.js';
 import {UnikateModerationService,reportSchema,resolveReportSchema} from '../unikate/moderation.js';
+import {contentDispositionForMedia} from '../http/contentDisposition.js';
 const ById=z.object({id:z.string().uuid()}).strict();
 const empty=z.object({}).strict();
 const RevisionQuery=z.object({revision:z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(revisionSchema)}).strict();
@@ -52,7 +53,7 @@ export const unikateRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts
   app.post('/unikate/listings/:id/submit',async req=>media.submit(current(req),parse(ById,req.params).id,parse(submitSchema,req.body)));
   app.post('/unikate/listings/:id/withdraw',async req=>media.withdraw(current(req),parse(ById,req.params).id,parse(z.object({revision:revisionSchema}).strict(),req.body).revision));
   app.post('/unikate/listings/:id/review',async req=>media.review(current(req),parse(ById,req.params).id,parse(reviewSchema,req.body)));
-  app.get('/unikate/media/:id',{exposeHeadRoute:false},async(req,reply)=>{const file=await media.media(current(req),parse(ById,req.params).id,parse(RevisionQuery,req.query).revision);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").send(file.data);});
+  app.get('/unikate/media/:id',{exposeHeadRoute:false},async(req,reply)=>{const file=await media.media(current(req),parse(ById,req.params).id,parse(RevisionQuery,req.query).revision);const disposition=contentDispositionForMedia(file.mime);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").header('content-disposition',disposition).send(file.data);});
   app.head('/unikate/media/:id',async(req,reply)=>{await media.mediaAccess(current(req),parse(ById,req.params).id,parse(RevisionQuery,req.query).revision);return reply.code(204).send();});
   app.get('/unikate/listings',async req=>{parse(empty,req.query);return service.list(current(req));});
   app.get('/unikate/listings/:id',async req=>{parse(empty,req.query);return service.get(current(req),parse(ById,req.params).id);});

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { checkFile } from '../studio/fileCheck.js';
+import { contentDispositionForMedia } from '../http/contentDisposition.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import type { MarketplaceRouteOptions } from './marketplace.js';
 
@@ -133,7 +134,9 @@ export const piecesRoutes:FastifyPluginAsync<MarketplaceRouteOptions>=async(app,
   if(!k.success)return reply.code(400).send({error:'VALIDATION_FAILED'});
   const {rows}=await opts.db.query<{photo:Buffer}>('SELECT photo FROM pieces WHERE id=$1',[k.data.id]);
   if(!rows.length)return reply.code(404).send({error:'NOT_FOUND'});
-  return reply.type('image/jpeg').send(rows[0].photo);
+  return reply.type('image/jpeg').header('cache-control','private, no-store')
+   .header('x-content-type-options','nosniff').header('content-disposition',contentDispositionForMedia('image/jpeg'))
+   .send(rows[0].photo);
  });
  app.post('/pieces',async(req,reply)=>{
   const u=await opts.getAuthUser(req);

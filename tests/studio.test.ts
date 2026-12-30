@@ -99,6 +99,25 @@ describe('Studio-Endpunkte', () => {
     expect((await app.inject({ method: 'GET', url: `/media/${KEY}` })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: '/media/geheim.txt' })).statusCode).toBe(400);
   });
+  it('liefert private Downloads mit festem Dateinamen und weist injizierte MIME-Werte ab', async () => {
+    const bytes = Buffer.from('%PDF-1.7 synthetic');
+    const { app } = await setup('CUSTOMER', () => [{ mime: 'application/pdf', data: bytes }]);
+    const response = await app.inject({ method: 'GET', url: `/media/${KEY}` });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toBe('attachment; filename="speziell-dokument.pdf"');
+    expect(response.headers['content-disposition']).not.toMatch(/[\r\n]/);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.body).toBe(bytes.toString());
+    await app.close();
+
+    const invalid = await setup('CUSTOMER', () => [{ mime: 'application/pdf\r\nX-Injected: yes', data: bytes }]);
+    const rejected = await invalid.app.inject({ method: 'GET', url: `/media/${KEY}` });
+    expect(rejected.statusCode).toBe(500);
+    expect(rejected.headers['content-disposition']).toBeUndefined();
+    expect(rejected.headers['x-injected']).toBeUndefined();
+    expect(rejected.headers['cache-control']).toBe('private, no-store');
+    await invalid.app.close();
+  });
   it('lässt nur Admins an die Prüfliste', async () => {
     const { app } = await setup('CUSTOMER', () => []);
     expect((await app.inject({ method: 'GET', url: '/studio/admin' })).statusCode).toBe(403);
