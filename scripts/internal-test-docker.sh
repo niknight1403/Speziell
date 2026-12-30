@@ -29,7 +29,7 @@ cleanup_one() {
   docker_local stop -t 10 "$own" >/dev/null 2>&1 || true
   local remaining verified=0 attempt
   for attempt in $(seq 1 40); do
-    if ! remaining="$(docker_local ps -a --no-trunc --filter "id=$own" --format '{{.ID}}')"; then
+    if ! remaining="$(docker_local ps -a --no-trunc --filter "id=$own" --format '{{.ID}}' 2>/dev/null)"; then
       echo 'INTERNAL_CONTAINER_CLEANUP_UNVERIFIED' >&2; return 1
     fi
     if [[ -z "$remaining" ]]; then verified=1; break; fi
@@ -56,23 +56,23 @@ trap 'exit 143' TERM
 # no Docker image containing credentials, no persistent volume or shared DB.
 cid="$(POSTGRES_USER="$role" POSTGRES_DB="$db" POSTGRES_PASSWORD="$password" docker_local run -d --rm \
   --name "speziell-internal-$suffix" --label "io.speziell.fixture=$suffix" --label io.speziell.fixture.role=source --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m \
-  -p 127.0.0.1::5432 -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD postgres:16)"
-[[ "$cid" =~ ^[0-9a-f]{64}$ ]]
-mapping="$(docker_local port "$cid" 5432/tcp)"
+  -p 127.0.0.1::5432 -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD postgres:16 2>/dev/null)" || { echo 'INTERNAL_SOURCE_CONTAINER_START_FAILED' >&2; exit 1; }
+[[ "$cid" =~ ^[0-9a-f]{64}$ ]] || { echo 'INTERNAL_SOURCE_CONTAINER_ID_INVALID' >&2; exit 1; }
+mapping="$(docker_local port "$cid" 5432/tcp 2>/dev/null)" || { echo 'INTERNAL_SOURCE_PORT_LOOKUP_FAILED' >&2; exit 1; }
 [[ "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo 'INTERNAL_DB_NOT_LOOPBACK' >&2; exit 1; }
 port="${BASH_REMATCH[1]}"
 for attempt in $(seq 1 50); do
   if docker_local exec "$cid" pg_isready -h 127.0.0.1 -U "$role" -d "$db" >/dev/null 2>&1; then break; fi
   sleep 1
 done
-docker_local exec "$cid" pg_isready -h 127.0.0.1 -U "$role" -d "$db" >/dev/null 2>&1
+docker_local exec "$cid" pg_isready -h 127.0.0.1 -U "$role" -d "$db" >/dev/null 2>&1 || { echo 'INTERNAL_SOURCE_DB_NOT_READY' >&2; exit 1; }
 # Separate fresh restore database, same schema name only for portable archive.
 restore_cid="$(POSTGRES_USER="$role" POSTGRES_DB="$restore_db" POSTGRES_PASSWORD="$restore_password" docker_local run -d --rm \
   --name "speziell-internal-restore-$suffix" --label "io.speziell.fixture=$suffix" --label io.speziell.fixture.role=restore \
   --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m -p 127.0.0.1::5432 \
-  -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD postgres:16)"
-[[ "$restore_cid" =~ ^[0-9a-f]{64}$ && "$restore_cid" != "$cid" ]]
-restore_mapping="$(docker_local port "$restore_cid" 5432/tcp)"
+  -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD postgres:16 2>/dev/null)" || { echo 'INTERNAL_RESTORE_CONTAINER_START_FAILED' >&2; exit 1; }
+[[ "$restore_cid" =~ ^[0-9a-f]{64}$ && "$restore_cid" != "$cid" ]] || { echo 'INTERNAL_RESTORE_CONTAINER_ID_INVALID' >&2; exit 1; }
+restore_mapping="$(docker_local port "$restore_cid" 5432/tcp 2>/dev/null)" || { echo 'INTERNAL_RESTORE_PORT_LOOKUP_FAILED' >&2; exit 1; }
 [[ "$restore_mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo 'INTERNAL_RESTORE_NOT_LOOPBACK' >&2; exit 1; }
 restore_port="${BASH_REMATCH[1]}"
 [[ "$restore_port" != "$port" && "$restore_db" != "$db" ]]
@@ -80,7 +80,7 @@ for attempt in $(seq 1 50); do
   if docker_local exec "$restore_cid" pg_isready -h 127.0.0.1 -U "$role" -d "$restore_db" >/dev/null 2>&1; then break; fi
   sleep 1
 done
-docker_local exec "$restore_cid" pg_isready -h 127.0.0.1 -U "$role" -d "$restore_db" >/dev/null 2>&1
+docker_local exec "$restore_cid" pg_isready -h 127.0.0.1 -U "$role" -d "$restore_db" >/dev/null 2>&1 || { echo 'INTERNAL_RESTORE_DB_NOT_READY' >&2; exit 1; }
 export SPEZIELL_INTERNAL_TEST_SOURCE_CONTAINER_ID="$cid"
 export SPEZIELL_INTERNAL_TEST_RESTORE_CONTAINER_ID="$restore_cid"
 export SPEZIELL_INTERNAL_TEST_DOCKER_MARKER="$suffix"

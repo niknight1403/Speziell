@@ -333,7 +333,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     const after=await hashDatabase(db,target);
     check(after.digest===sourceBefore.digest,'S29_ORIGINAL_SOURCE_CHANGED');
     console.log('PASS S29 original quiesced source canonical fingerprint unchanged after independent restore and browser use.');
-  }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';failure='S29_'+phase+'_'+code;}
+  }catch{failure='S29_INTERNAL_FAILURE';}
   finally{
     try{
       if(restoredServer)await restoredServer.stop();

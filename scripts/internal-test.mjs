@@ -5,7 +5,8 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {readFile,readdir} from 'node:fs/promises';
-import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
+import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection} from './internal-fixture-guard.mjs';
+import {formatInternalTestFailure} from './internal-test-report.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {testBackupRestore,backupTargetPair} from './internal-backup-restore.mjs';
 import {testAccessibility} from './internal-accessibility.mjs';
@@ -326,8 +327,7 @@ try{
     migrateRestored:async restoredTarget=>runNode('dist/db/migrate.js',childEnv({DATABASE_URL:isolatedDsn(restoredTarget)}))});
   }
 }catch(e){
-  const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
-  error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));
+  error=formatInternalTestFailure(e);
 }finally{
   try {
     await stopChild(server);

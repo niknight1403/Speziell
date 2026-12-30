@@ -102,6 +102,24 @@ Das ist ein gezielter Isolationsnachweis und ersetzt nicht den vollständigen
 `npm run test:internal:docker`-Lauf. Der Browser-Harness verwendet `CHROME_BIN`,
 falls gesetzt, sonst `google-chrome`, `chromium` oder `chromium-browser`.
 
+## S114: sichere E2E-Fehlerberichte
+
+`scripts/internal-test-report.mjs` gibt ausschließlich eine feste Allowlist von
+Fixture-Fehlercodes aus; beliebige `message`-, `code`-, `cause`- oder
+`stderr`-Inhalte werden durch `INTERNAL_FAILURE` ersetzt. Der Hauptlauf und der
+separate PostgreSQL-Migrationstest verwenden denselben sicheren Report. Die
+S27-/S28-/S29-Suite-Catches reichen keine rohen Fehlermeldungen mehr weiter.
+Die Docker-Hülle unterdrückt CLI-Stderr und meldet feste Codes für Start-,
+Port- und Readiness-Fehler.
+
+`tests/internal-test-report.test.ts` legt synthetische Passwort-, DSN-, Name-,
+E-Mail-, Telefon-, Request-Body-, SQL- und Child-Stderr-Canaries in Nachrichten,
+Codes und verschachtelte Fehler; es erfasst auch die Ausgabe eines Prozesses mit
+unbehandeltem Fehler. Der direkte Fehlerpfad des Hauptläufers mit absichtlich
+abgewiesenem Remote-DSN meldet nur `INTERNAL_TEST_FAILURE:UNSAFE_INTERNAL_TEST_DSN`.
+Der vollständige interne E2E-Lauf bleibt davon getrennt am bekannten
+`S23_UPLOAD_STATUS_201_GOT_400` blockiert und gilt nicht als bestanden.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige

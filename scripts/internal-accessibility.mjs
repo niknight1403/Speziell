@@ -196,5 +196,5 @@ export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
     check((await db.query("SELECT status FROM inquiries WHERE id=$1",[inquiryId])).rows[0].status==='BOOKED','S28_BOOKING_NOT_PERSISTED');
     console.log('PASS S28 real Chromium Tab/Enter/radio arrows, visible focus, native skip/main, AX labels and validation errors, offline login and retained message retry, consent/quote/inbox/Studio/Pilot/logout; actual PG inquiry/offer/book/message, contact grants revoked, credit and Pilot state unchanged, closed gates.');
     console.log('PASS S104 real Chromium reflow: forms and visible actions fit at 100% and 200% text sizing on 320/390 px portrait and 844 px landscape across App and Studio screens.');
-  }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S28_'+phase+'_'+code);}
+  }catch{throw new Error('S28_INTERNAL_FAILURE');}
 }

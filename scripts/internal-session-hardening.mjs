@@ -168,6 +168,6 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
     console.log('PASS S27 exact 500+5 bounded real PG expiry cleanup, valid revocation preserved, other session active, no account/pilot/credit/public gate mutations.');
     // Runtime-only synthetic proof handed to the immediately following isolated backup drill.
     return {revokedToken:first,validToken:second};
-  }catch(e){const code=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'FAILURE';throw new Error('S27_'+phase+'_'+code);}
+  }catch{throw new Error('S27_INTERNAL_FAILURE');}
   finally{try{if(limiterProbe)await limiterProbe.stop();}finally{if(sibling)await sibling.stop();}}
 }

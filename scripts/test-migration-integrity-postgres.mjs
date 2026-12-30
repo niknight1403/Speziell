@@ -26,10 +26,13 @@ import { ControlBusiness } from '../dist/control-center/business.js';
 import { ControlWorkService } from '../dist/control-center/work.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 import { withInternalBrowser, waitFor } from './internal-browser.mjs';
+import { installSafeTestFailureHandler } from './internal-test-report.mjs';
 import { syntheticJpeg } from './synthetic-jpeg.mjs';
 import { testCraftQuality } from './internal-craft-quality.mjs';
 import { testContrast } from './internal-contrast.mjs';
 import { testReflowLayout } from './internal-reflow.mjs';
+
+installSafeTestFailureHandler();
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
