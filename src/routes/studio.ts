@@ -49,6 +49,7 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
   };
   const authed = (method: 'get' | 'put' | 'delete', url: string, run: (actor: Actor, req: Req) => Promise<unknown>) => {
     app[method](url, (request, reply) => guard(reply, async () => {
+      reply.header('cache-control', 'private, no-store');
       const req = request as Req;
       return reply.code(200).send(await run(await user(req, allow), req));
     }));
@@ -62,12 +63,12 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
   authed('delete', '/studio/projects/:id', (u, r) => service.deleteProject(u, parse(ById, r.params).id));
 
   app.get('/media/:key', (request, reply) => guard(reply, async () => {
+    reply.header('cache-control', 'private, no-store');
     const req = request as Req;
     const { key } = parse(ByKey, req.params);
     const file = await service.file(await opts.getAuthUser(req), key);
     // no-store: Nach einem Widerruf darf kein Zwischenspeicher das Foto weiter ausliefern.
     return reply.type(file.mime)
-      .header('cache-control', 'private, no-store')
       .header('x-content-type-options', 'nosniff')
       .header('content-security-policy', "default-src 'none'; sandbox")
       .header('content-disposition', file.mime === 'application/pdf' ? 'attachment' : 'inline')
@@ -85,6 +86,7 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
     upload.addContentTypeParser(['image/jpeg', 'application/pdf'], { parseAs: 'buffer', bodyLimit: MAX_BYTES },
       (_request, body, done) => done(null, body));
     upload.post('/media', (request, reply) => guard(reply, async () => {
+      reply.header('cache-control', 'private, no-store');
       const req = request as Req;
       return reply.code(201).send(await service.upload(await user(req, allowUpload), req.body));
     }));

@@ -145,6 +145,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
   });
 
   app.put('/specialist/profile', async (request, reply) => {
+    reply.header('cache-control','private, no-store');
     const user = await getAuthUser(request);
     if (!user) return reply.code(401).send({ error: 'UNAUTHORIZED' });
     if (user.role !== 'SPECIALIST') return reply.code(403).send({ error: 'FORBIDDEN' });
