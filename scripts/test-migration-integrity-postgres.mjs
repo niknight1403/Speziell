@@ -1,0 +1,258 @@
+// S42: real PostgreSQL-16 migration-integrity test in a dedicated temporary local cluster.
+// The cluster binds only to 127.0.0.1, uses a fresh random data directory and credentials,
+// and is stopped and removed by exact owned path. No Docker, ambient DSN, or remote DB.
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import pg from 'pg';
+import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
+
+const role = 'speziell_internal_test';
+const check = (condition, code) => { if (!condition) throw new Error(code); };
+const safeEnv = () => Object.fromEntries(
+  ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].filter((key) => process.env[key]).map((key) => [key, process.env[key]]),
+);
+
+function command(file, args, { cwd, env = safeEnv(), timeout = 60_000 } = {}) {
+  return new Promise((resolveCommand, rejectCommand) => {
+    const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = [];
+    const stderr = [];
+    let bytes = 0;
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      error ? rejectCommand(error) : resolveCommand(result);
+    };
+    const collect = (target) => (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 1_000_000) {
+        child.kill('SIGKILL');
+        finish(new Error('S42_CHILD_OUTPUT_LIMIT'));
+        return;
+      }
+      target.push(chunk);
+    };
+    child.stdout.on('data', collect(stdout));
+    child.stderr.on('data', collect(stderr));
+    child.once('error', () => finish(new Error(`S42_CHILD_START_FAILED_${basename(file)}`)));
+    child.once('close', (code, signal) => finish(null, {
+      code,
+      signal,
+      stdout: Buffer.concat(stdout).toString('utf8'),
+      stderr: Buffer.concat(stderr).toString('utf8'),
+    }));
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(new Error(`S42_CHILD_TIMEOUT_${basename(file)}`));
+    }, timeout);
+  });
+}
+
+async function freeLoopbackPort() {
+  const server = createServer();
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', resolveListen);
+  });
+  const address = server.address();
+  check(address && typeof address === 'object' && address.address === '127.0.0.1' && address.port >= 1024, 'S42_LOOPBACK_PORT_INVALID');
+  await new Promise((resolveClose, rejectClose) => server.close((error) => error ? rejectClose(error) : resolveClose()));
+  return address.port;
+}
+
+async function postgresBinDirectory() {
+  const candidates = [process.env.SPEZIELL_POSTGRES_BIN, '/usr/lib/postgresql/16/bin', '/usr/local/pgsql/bin'].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      await Promise.all(['initdb', 'pg_ctl'].map((name) => access(join(candidate, name))));
+      return candidate;
+    } catch { /* try the next local PostgreSQL 16 installation */ }
+  }
+  throw new Error('S42_LOCAL_POSTGRES_16_BINARIES_REQUIRED');
+}
+
+async function waitForDatabase(connectionString) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const client = new pg.Client({ connectionString, connectionTimeoutMillis: 1_000 });
+    try {
+      await client.connect();
+      const row = (await client.query('SELECT host(inet_server_addr()) AS address')).rows[0];
+      check(row.address === '127.0.0.1', 'S42_POSTGRES_NOT_LOOPBACK');
+      await client.end();
+      return;
+    } catch {
+      await client.end().catch(() => {});
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250));
+    }
+  }
+  throw new Error('S42_LOCAL_POSTGRES_NOT_READY');
+}
+
+async function runMigrator(script, cwd, databaseUrl) {
+  const env = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    LANG: process.env.LANG ?? 'C.UTF-8',
+    LC_ALL: process.env.LC_ALL ?? 'C.UTF-8',
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+  };
+  return command(process.execPath, [script], { cwd, env, timeout: 60_000 });
+}
+
+const bin = await postgresBinDirectory();
+const root = await mkdtemp(join(tmpdir(), 'speziell-s42-pg-'));
+const marker = randomBytes(16).toString('hex');
+const markerPath = join(root, '.speziell-s42-owner');
+const dataDir = join(root, 'data');
+const logPath = join(root, 'postgres.log');
+const workspace = join(root, 'work');
+const suffix = randomBytes(10).toString('hex');
+const database = `speziell_internal_test_${suffix}`;
+const schema = `speziell_internal_test_${randomBytes(10).toString('hex')}`;
+const password = randomBytes(32).toString('base64url');
+const port = await freeLoopbackPort();
+const passwordFile = join(root, '.postgres-password');
+const pgCtl = join(bin, 'pg_ctl');
+let started = false;
+let admin;
+let client;
+let completed = false;
+
+try {
+  await chmod(root, 0o700);
+  await writeFile(markerPath, marker, { mode: 0o600, flag: 'wx' });
+  await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: 'wx' });
+  const init = await command(join(bin, 'initdb'), [
+    '-D', dataDir, '--username', role, '--pwfile', passwordFile,
+    '--auth-host=scram-sha-256', '--auth-local=trust', '--encoding=UTF8', '--locale=C.UTF-8', '--no-instructions',
+  ], { timeout: 60_000 });
+  check(init.code === 0, 'S42_POSTGRES_INITDB_FAILED');
+
+  const listenOptions = `-h 127.0.0.1 -p ${port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${root}`;
+  const start = await command(pgCtl, ['-D', dataDir, '-l', logPath, '-o', listenOptions, '-w', 'start'], { timeout: 60_000 });
+  check(start.code === 0, 'S42_POSTGRES_START_FAILED');
+  started = true;
+
+  const adminDsn = `postgres://${role}:${password}@127.0.0.1:${port}/postgres`;
+  await waitForDatabase(adminDsn);
+  admin = new pg.Client({ connectionString: adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  const identity = (await admin.query('SELECT current_database() AS database,current_user AS role,host(inet_server_addr()) AS address')).rows[0];
+  check(identity.database === 'postgres' && identity.role === role && identity.address === '127.0.0.1', 'S42_POSTGRES_IDENTITY_MISMATCH');
+  await admin.query(`CREATE DATABASE "${database}"`);
+  await admin.end();
+  admin = undefined;
+
+  const baseDsn = `postgres://${role}:${password}@127.0.0.1:${port}/${database}`;
+  const target = internalTarget({
+    SPEZIELL_INTERNAL_TEST: '1',
+    SPEZIELL_INTERNAL_TEST_DATABASE_URL: baseDsn,
+    SPEZIELL_INTERNAL_TEST_SCHEMA: schema,
+  });
+  admin = new pg.Client({ connectionString: target.adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await assertDedicatedEmptyDb(admin, target);
+  await admin.query(`CREATE SCHEMA ${schemaIdentifier(schema)}`);
+  await admin.end();
+  admin = undefined;
+
+  const databaseUrl = isolatedDsn(target);
+  client = new pg.Client({ connectionString: databaseUrl, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await client.connect();
+  await assertSchemaConnection(client, target);
+  await mkdir(workspace, { mode: 0o700 });
+  await cp(resolve('migrations'), join(workspace, 'migrations'), { recursive: true, errorOnExist: true });
+  const migrationScript = resolve('dist/db/migrate.js');
+  await access(migrationScript);
+  const migrationDirectory = join(workspace, 'migrations');
+  const migrationFiles = (await (await import('node:fs/promises')).readdir(migrationDirectory))
+    .filter((name) => name.endsWith('.sql')).sort();
+  check(migrationFiles.length > 0, 'S42_MIGRATIONS_MISSING');
+  const digests = new Map();
+  for (const name of migrationFiles) {
+    const source = await readFile(join(migrationDirectory, name), 'utf8');
+    digests.set(name, createHash('sha256').update(source, 'utf8').digest('hex'));
+  }
+
+  const first = migrationFiles[0];
+  const assertLedger = async () => {
+    const rows = (await client.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
+    check(rows.length === digests.size, 'S42_LEDGER_COUNT_MISMATCH');
+    check(rows.every((row) => digests.get(row.name) === row.checksum), 'S42_LEDGER_DIGEST_MISMATCH');
+    return rows.length;
+  };
+
+  let result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code === 0, 'S42_FIRST_MIGRATION_RUN_FAILED');
+  const firstCount = await assertLedger();
+  result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code === 0 && await assertLedger() === firstCount, 'S42_MIGRATION_NOT_IDEMPOTENT');
+
+  // Simulate the exact legacy filename-only table and prove all rows get one baseline.
+  await client.query('ALTER TABLE schema_migrations DROP COLUMN checksum');
+  result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code === 0 && await assertLedger() === firstCount, 'S42_LEGACY_BASELINE_FAILED');
+  result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code === 0 && await assertLedger() === firstCount, 'S42_LEGACY_BASELINE_NOT_IDEMPOTENT');
+
+  // An applied-source drift must block a pending migration before any DDL or ledger write.
+  const probeName = `99999999_s42_probe_${suffix}.sql`;
+  const probePath = join(migrationDirectory, probeName);
+  await writeFile(probePath, 'CREATE TABLE s42_pending_must_not_run (id integer PRIMARY KEY);\n', { mode: 0o600, flag: 'wx' });
+  const originalDigest = digests.get(first);
+  const probeLedgerCount = (await client.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n;
+  await client.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1', [first, '0'.repeat(64)]);
+  result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code !== 0, 'S42_DRIFT_NOT_REJECTED');
+  const probe = (await client.query("SELECT to_regclass('s42_pending_must_not_run')::text AS relation")).rows[0];
+  check(probe.relation === null, 'S42_PENDING_MIGRATION_RAN_AFTER_DRIFT');
+  check((await client.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n === probeLedgerCount, 'S42_DRIFT_MUTATED_LEDGER');
+  await client.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1', [first, originalDigest]);
+  await rm(probePath);
+  result = await runMigrator(migrationScript, workspace, databaseUrl);
+  check(result.code === 0 && await assertLedger() === firstCount, 'S42_RECOVERY_AFTER_REPAIRED_DIGEST_FAILED');
+
+  // A missing already-applied migration source must also fail closed.
+  const sourcePath = join(migrationDirectory, first);
+  const heldPath = `${sourcePath}.s42-held`;
+  await rename(sourcePath, heldPath);
+  try {
+    result = await runMigrator(migrationScript, workspace, databaseUrl);
+    check(result.code !== 0, 'S42_MISSING_APPLIED_FILE_NOT_REJECTED');
+    check((await client.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n === firstCount, 'S42_MISSING_FILE_MUTATED_LEDGER');
+  } finally {
+    await rename(heldPath, sourcePath);
+  }
+  check(await assertLedger() === firstCount, 'S42_FINAL_LEDGER_INVALID');
+  console.log(`PASS S42 PostgreSQL 16 isolated migrations: ${firstCount} SHA-256 digests, full legacy baseline, idempotency, drift-before-pending, missing-file refusal.`);
+  completed = true;
+} finally {
+  if (client) await client.end().catch(() => {});
+  if (admin) await admin.end().catch(() => {});
+  if (started) {
+    const stop = await command(pgCtl, ['-D', dataDir, '-m', 'fast', '-w', 'stop'], { timeout: 30_000 });
+    if (stop.code !== 0) throw new Error('S42_POSTGRES_CLEANUP_FAILED');
+    const status = await command(pgCtl, ['-D', dataDir, 'status'], { timeout: 5_000 });
+    check(status.code !== 0, 'S42_POSTGRES_STILL_RUNNING');
+  }
+  if (root.startsWith(join(tmpdir(), 'speziell-s42-pg-'))) {
+    const owner = await readFile(markerPath, 'utf8');
+    check(owner === marker, 'S42_TEMP_OWNER_MARKER_MISMATCH');
+    await rm(root, { recursive: true, force: false, maxRetries: 3, retryDelay: 100 });
+    try {
+      await access(root);
+      throw new Error('S42_TEMP_DIRECTORY_CLEANUP_FAILED');
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+}
+check(completed, 'S42_POSTGRES_TEST_INCOMPLETE');

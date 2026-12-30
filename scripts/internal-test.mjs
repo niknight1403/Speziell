@@ -1,10 +1,10 @@
 // S21: real isolated local PostgreSQL + application + browser fixture.
 // No public registration, seed route, ambient production DSN or provider use.
 import pg from 'pg';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
-import {readdir} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {testBackupRestore,backupTargetPair} from './internal-backup-restore.mjs';
@@ -113,10 +113,25 @@ try{
   await runNode('dist/db/migrate.js',env);
   await runNode('dist/db/migrate.js',env);
   const migrationCount=(await db.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n;
-  const expectedMigrations=(await readdir('migrations')).filter(x=>x.endsWith('.sql')).length;
+  const migrationFiles=(await readdir('migrations')).filter(x=>x.endsWith('.sql')).sort();
+  const expectedMigrations=migrationFiles.length;
   check(migrationCount===expectedMigrations,'MIGRATION_SCOPE_OR_IDEMPOTENCE_FAILED');
+  const expectedDigests=new Map(await Promise.all(migrationFiles.map(async name=>[name,createHash('sha256').update(await readFile('migrations/'+name)).digest('hex')])));
+  const ledger=(await db.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
+  check(ledger.length===expectedMigrations&&ledger.every(row=>expectedDigests.get(row.name)===row.checksum),'MIGRATION_CHECKSUM_PERSISTENCE_FAILED');
+  const firstMigration=migrationFiles[0],firstDigest=expectedDigests.get(firstMigration);
+  await db.query('UPDATE schema_migrations SET checksum=NULL WHERE name=$1',[firstMigration]);
+  await runNode('dist/db/migrate.js',env);
+  check((await db.query('SELECT checksum FROM schema_migrations WHERE name=$1',[firstMigration])).rows[0]?.checksum===firstDigest,'MIGRATION_LEGACY_BASELINE_FAILED');
+  await db.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1',[firstMigration,'0'.repeat(64)]);
+  let driftRejected=false;
+  try{await runNode('dist/db/migrate.js',env);}catch{driftRejected=true;}
+  check(driftRejected,'MIGRATION_DRIFT_NOT_REJECTED');
+  check((await db.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n===expectedMigrations,'MIGRATION_DRIFT_MUTATED_LEDGER');
+  await db.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1',[firstMigration,firstDigest]);
+  await runNode('dist/db/migrate.js',env);
   await assertSchemaConnection(db,target);
-  console.log('PASS real isolated schema migrations twice: '+migrationCount+'.');
+  console.log('PASS real isolated schema migrations twice, checksum ledger, legacy baseline and fail-closed drift: '+migrationCount+'.');
   stage='seed-synthetic-accounts';
   const accounts=[];
   for(const role of ['CUSTOMER','SPECIALIST','ADMIN'])accounts.push(await fakeAccount(role));
