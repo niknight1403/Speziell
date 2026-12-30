@@ -156,9 +156,9 @@ Jeder Sprint ist sequenziell. Der jeweilige Abnahmepunkt verlangt ausführbaren 
 
 ## Ausführungsstatus
 
-- **done:** S42 — `npm run test:migration-integrity:postgres` bestand gegen eine frische lokale PostgreSQL-16-Instanz (33 SHA-256-Digests, Idempotenz, einmalige Legacy-Baseline sowie fail-closed bei Drift/fehlender Datei). S43 — `parseStartupConfig` ist in den Serverstart integriert; 12 gezielte Tests prüfen Defaults, Pflichtfelder, Grenzwerte, Proxy- und URL-Validierung, deterministische Präzedenz und Fehler ohne Secret-/DSN-Echo. Für S43 bestanden `npm test` (24 Dateien/233 Tests), `npm run typecheck`, `npm run build`, 16 interne Guards und `git diff --check`.
-- **in progress:** keine. S44 ist der nächste Sprint und beginnt erst nach der lokalen S43-Festschreibung.
-- **blocked:** keine für S42 oder S43. Die umfassende Docker-/Browser-Restore-Suite ist in dieser Umgebung nicht verfügbar; sie gehört nicht zu den spezifischen S42-/S43-Abnahmepunkten.
-- **remaining:** S44–S141 bleiben offen und werden ausschließlich sequenziell bearbeitet; kein späterer Sprint zählt ohne eigenen ausgeführten Abnahmetest als erledigt.
+- **done:** S42 — `npm run test:migration-integrity:postgres` bestand gegen eine frische lokale PostgreSQL-16-Instanz (33 SHA-256-Digests, Idempotenz, einmalige Legacy-Baseline sowie fail-closed bei Drift/fehlender Datei). S43 — `parseStartupConfig` ist in den Serverstart integriert; 12 gezielte Tests prüfen Defaults, Pflichtfelder, Grenzwerte, Proxy-/URL-Validierung, deterministische Präzedenz und Fehler ohne Secret-/DSN-Echo. S44 — `/health/ready` liefert für erreichbare/nicht erreichbare DB exakt `ok`/`unavailable` und protokolliert keine Fehlerobjekte; ein synthetischer Canary-Test belegt Secret-freie Antwort und Logs. Die gemeinsame Regression bestand mit `npm test` (24 Dateien/234 Tests), `npm run typecheck`, `npm run build`, 16 internen Guards und `git diff --check`.
+- **in progress:** keine. S45 ist der nächste Sprint und beginnt erst nach der lokalen S44-Festschreibung.
+- **blocked:** keine für S42–S44. Die umfassende Docker-/Browser-Restore-Suite ist in dieser Umgebung nicht verfügbar; sie gehört nicht zu den spezifischen Abnahmepunkten dieser drei Sprints.
+- **remaining:** S45–S141 bleiben offen und werden ausschließlich sequenziell bearbeitet; kein späterer Sprint zählt ohne eigenen ausgeführten Abnahmetest als erledigt.
 
 Alle Änderungen bleiben lokal im Branch `autonomous-s42-s141`. `main` und `origin/main` bleiben unangetastet; kein Push, PR, Merge, Issue-Update, Deployment, öffentlicher Zugriff, externer Dienst oder echter Pilotdatensatz. Issues #22 und #23 bleiben offen; sie sind Betreiber-Gates und keine Sprint-Abnahme.

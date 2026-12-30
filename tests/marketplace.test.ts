@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { Writable } from 'node:stream';
 import Fastify from 'fastify';
 import { maskContacts } from '../src/monetization/rules.js';
 import { applyBillingEvent, verifySignature } from '../src/monetization/webhook.js';
@@ -152,6 +153,39 @@ describe('Routen und Sprint 20', () => {
     const res = await call(db, customer, 'GET', '/me/export');
     expect(res.json()).toEqual({ error: 'INTERNAL_SERVER_ERROR' });
     expect((await call(db, null, 'GET', '/health/ready')).statusCode).toBe(503);
+  });
+
+  it('belegt Readiness-Schema und hält Datenbankfehler aus Antwort und Logs heraus', async () => {
+    const reachable: DbExecutor = { query: async () => ({ rows: [] }) };
+    const ready = await call(reachable, null, 'GET', '/health/ready');
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: 'ok' });
+
+    const logLines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        logLines.push(Buffer.from(chunk).toString('utf8'));
+        callback();
+      },
+    });
+    const dsnCanary = ['postgres://', 'synthetic:', 'dsn-canary', '@db.invalid/speziell'].join('');
+    const tokenCanary = 'synthetic-access-token-canary';
+    const authCanary = 'synthetic-auth-secret-canary';
+    const failing: DbExecutor = {
+      query: async () => { throw new Error(`${dsnCanary} token=${tokenCanary} auth=${authCanary}`); },
+    };
+    const app = Fastify({ logger: { level: 'error', stream } });
+    await app.register(marketplaceRoutes, { db: failing, getAuthUser: async () => null });
+    const unavailable = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json()).toEqual({ status: 'unavailable' });
+    await app.close();
+
+    const logs = logLines.join('');
+    expect(logs).toContain('Datenbank nicht erreichbar');
+    expect(logs).not.toContain(dsnCanary);
+    expect(logs).not.toContain(tokenCanary);
+    expect(logs).not.toContain(authCanary);
   });
 });
 

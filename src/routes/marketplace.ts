@@ -87,8 +87,8 @@ export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = as
     try {
       await opts.db.query('SELECT 1');
       return reply.code(200).send({ status: 'ok' });
-    } catch (err) {
-      request.log.error({ err }, 'Datenbank nicht erreichbar');
+    } catch {
+      request.log.error('Datenbank nicht erreichbar');
       return reply.code(503).send({ status: 'unavailable' });
     }
   });
