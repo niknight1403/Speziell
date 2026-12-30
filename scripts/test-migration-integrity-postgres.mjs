@@ -16,11 +16,14 @@ import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { CraftService } from '../dist/craft/service.js';
 import { CraftCollectionService } from '../dist/craft/collections.js';
+import { CraftFavoritesService } from '../dist/craft/favorites.js';
+import { CraftInspirationService } from '../dist/craft/inspiration.js';
 import { craftRoutes } from '../dist/routes/craft.js';
-import { createGetAuthUser } from '../dist/routes/core.js';
-import { createToken, tokenDigest } from '../dist/auth/auth.js';
+import { coreRoutes, createGetAuthUser } from '../dist/routes/core.js';
+import { createToken, hashPassword, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
+import { withInternalBrowser, waitFor } from './internal-browser.mjs';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -1404,6 +1407,224 @@ try {
     () => s88Collections.review(s88Admin, s88DeleteGroup.id, true, s88State.revision, 'reviewed'),
     'COLLECTION_NOT_READY');
   console.log('PASS S88 PostgreSQL 16: card edit and review revoke hide approved galleries; member re-approval does not resurrect them, stale group reviews conflict, and explicit review requires all members approved. Card deletion cascades its member/media while collection deletion removes only member links and preserves card bytes; no orphan rows remain.');
+
+  const s89CardId = randomUUID();
+  const s89Bytes = Buffer.from('S89_SYNTHETIC_APPROVED_CARD');
+  await client.query(
+    `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status,revision,moderation_revision)
+     VALUES ($1,$2,'eigene-innovation','S89 Synthetic source','Synthetic S89 moderation and revision lifecycle.','image/jpeg',$3,$4,now(),now(),'approved',1,1)`,
+    [s89CardId, s66CraftSpecialist, s89Bytes, createHash('sha256').update(s89Bytes).digest('hex')],
+  );
+  const s89Secret = randomBytes(32).toString('base64url');
+  const s89CustomerToken = createToken(s66Buyer, s89Secret);
+  const s89OwnerToken = createToken(s66CraftSpecialistUser, s89Secret);
+  const s89AdminToken = createToken(s66Admin, s89Secret);
+  const s89App = Fastify({ logger: false });
+  const s89GetAuthUser = createGetAuthUser(privacyDb.db, s89Secret);
+  const s89Headers = (token) => ({ authorization: `Bearer ${token}` });
+  const s89Call = async (method, url, token, payload, expected) => {
+    const response = await s89App.inject({ method, url, headers: s89Headers(token), ...(payload === undefined ? {} : { payload }) });
+    check(response.statusCode === expected, `S89_HTTP_${method}_${expected}_GOT_${response.statusCode}`);
+    return response.body ? response.json() : undefined;
+  };
+  const s89InspirationPayload = (cardId, moderationRevision, clientRequestId = randomUUID()) => ({
+    nicheId,
+    inspiration: {
+      cardId, revision: 1, moderationRevision, clientRequestId,
+      intent: 'Synthetic S89 project inspiration for lifecycle testing.', confirmed: true,
+    },
+  });
+  try {
+    await s89App.register(coreRoutes, { db: privacyDb.db, secret: s89Secret });
+    await s89App.register(craftRoutes, { db: privacyDb.db, getAuthUser: s89GetAuthUser });
+    const s89Original = await s89Call('POST', '/inquiries', s89CustomerToken, s89InspirationPayload(s89CardId, 1), 201);
+    check((await s89Call('GET', `/inquiries/${s89Original.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_INITIAL_EXACT_ORIGIN_NOT_AVAILABLE');
+    await s89Call('PUT', `/craft/favorites/${s89CardId}`, s89CustomerToken, { saved: true }, 200);
+    const s89InitialFavorite = await s89Call('GET', '/craft/favorites?view=ids', s89CustomerToken, undefined, 200);
+    check(s89InitialFavorite.ids.includes(s89CardId), 'S89_INITIAL_FAVORITE_NOT_SAVED');
+
+    const s89Hidden = await s89Call('POST', `/craft/cards/${s89CardId}/review`, s89AdminToken,
+      { approved: false, revision: 1, moderationRevision: 1, reason: 'quality' }, 200);
+    check(!(await s89Call('GET', `/inquiries/${s89Original.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_WITHDRAWN_ORIGIN_STILL_AVAILABLE');
+    const s89HiddenFavorites = await s89Call('GET', '/craft/favorites?view=ids', s89CustomerToken, undefined, 200);
+    check(!s89HiddenFavorites.ids.includes(s89CardId), 'S89_STATUS_WITHDRAWAL_LEFT_FAVORITE');
+    const s89Reapproved = await s89Call('POST', `/craft/cards/${s89CardId}/review`, s89AdminToken,
+      { approved: true, revision: 1, moderationRevision: s89Hidden.moderationRevision, reason: 'reviewed' }, 200);
+    check(s89Reapproved.moderationRevision !== s89Hidden.moderationRevision
+        && !(await s89Call('GET', `/inquiries/${s89Original.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_SAME_CONTENT_REREVIEW_RESURRECTED_ORIGIN');
+    const s89ReapprovedFavorites = await s89Call('GET', '/craft/favorites?view=ids', s89CustomerToken, undefined, 200);
+    check(!s89ReapprovedFavorites.ids.includes(s89CardId), 'S89_REAPPROVAL_RESURRECTED_FAVORITE');
+
+    const s89Current = await s89Call('POST', '/inquiries', s89CustomerToken,
+      s89InspirationPayload(s89CardId, s89Reapproved.moderationRevision), 201);
+    check((await s89Call('GET', `/inquiries/${s89Current.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_CURRENT_REVIEW_SNAPSHOT_NOT_AVAILABLE');
+    await s89Call('PUT', `/craft/favorites/${s89CardId}`, s89CustomerToken, { saved: true }, 200);
+
+    // Model a pre-S89 provenance row without an exact review snapshot. The
+    // NOT VALID legacy constraint preserves it while new rows remain guarded.
+    await client.query('ALTER TABLE inquiry_craft_origins DROP CONSTRAINT inquiry_craft_origins_active_snapshot_required');
+    await client.query('UPDATE inquiry_craft_origins SET source_moderation_revision=NULL WHERE inquiry_id=$1', [s89Current.inquiryId]);
+    await client.query(
+      'ALTER TABLE inquiry_craft_origins ADD CONSTRAINT inquiry_craft_origins_active_snapshot_required CHECK (revoked_at IS NOT NULL OR card_id IS NULL OR source_moderation_revision IS NOT NULL) NOT VALID',
+    );
+    check(!(await s89Call('GET', `/inquiries/${s89Current.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_LEGACY_MISSING_REVIEW_SNAPSHOT_NOT_FAIL_CLOSED');
+
+    // Change only content revision while status stays approved. Both the
+    // transitive moderation token and the favorite trigger must still expire.
+    await client.query('BEGIN');
+    try {
+      await client.query(
+        "SELECT set_config('speziell.craft_actor','SPECIALIST',true),set_config('speziell.craft_actor_user_id',$1,true)",
+        [s66CraftSpecialistUser],
+      );
+      await client.query('UPDATE craft_cards SET revision=revision+1 WHERE id=$1', [s89CardId]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+    const s89RevisionState = (await client.query(
+      'SELECT revision,moderation_revision,status FROM craft_cards WHERE id=$1', [s89CardId],
+    )).rows[0];
+    const s89AfterRevisionFavorites = await s89Call('GET', '/craft/favorites?view=ids', s89CustomerToken, undefined, 200);
+    check(s89RevisionState.revision === 2 && s89RevisionState.moderation_revision > s89Reapproved.moderationRevision
+        && s89RevisionState.status === 'approved' && !s89AfterRevisionFavorites.ids.includes(s89CardId)
+        && !(await s89Call('GET', `/inquiries/${s89Current.inquiryId}/inspiration`, s89CustomerToken, undefined, 200)).inspiration.available,
+      'S89_CONTENT_REVISION_ONLY_LEFT_FAVORITE_OR_ORIGIN');
+
+    const s89UiCardId = randomUUID();
+    const s89UiTitle = 'S89 Browser exact review source';
+    const s89UiBytes = Buffer.from('S89_SYNTHETIC_BROWSER_CARD');
+    await client.query(
+      `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status,revision,moderation_revision)
+       VALUES ($1,$2,'eigene-innovation',$3,'Synthetic S89 browser payload contract.','image/jpeg',$4,$5,now(),now(),'approved',1,1)`,
+      [s89UiCardId, s66CraftSpecialist, s89UiTitle, s89UiBytes, createHash('sha256').update(s89UiBytes).digest('hex')],
+    );
+    const s89UiCustomerId = randomUUID();
+    const s89UiPassword = randomBytes(24).toString('base64url');
+    const s89UiEmail = `s89-browser-${randomUUID()}@example.invalid`;
+    await client.query('INSERT INTO users(id,email,password_hash,role) VALUES($1,$2,$3,\'CUSTOMER\')',
+      [s89UiCustomerId, s89UiEmail, await hashPassword(s89UiPassword)]);
+    const s89UiAccount = { id: s89UiCustomerId, email: s89UiEmail, password: s89UiPassword, role: 'CUSTOMER' };
+    const s89UiPort = await freeLoopbackPort();
+    const s89UiBase = `http://127.0.0.1:${s89UiPort}`;
+    const s89UiSecret = randomBytes(48).toString('hex');
+    const s89UiEnv = {
+      ...safeEnv(), NODE_ENV: 'test', DATABASE_URL: isolatedDsn(target), AUTH_SECRET: s89UiSecret,
+      PORT: String(s89UiPort), BIND_HOST: '127.0.0.1', PUBLIC_URL: s89UiBase,
+      MEDIA_URL: `${s89UiBase}/media`, INTAKE_URL: `${s89UiBase}/anfrage`, TRUST_PROXY_CIDRS: '',
+      STRIPE_WEBHOOK_SECRET: '', LEGAL_IMPRINT_APPROVED: 'false', LEGAL_PRIVACY_APPROVED: 'false', PUBLIC_SIGNUP_APPROVED: 'false',
+    };
+    const s89UiServer = spawn(process.execPath, [resolve('dist/server.js')], {
+      cwd: process.cwd(), env: s89UiEnv, stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    let s89UiServerFailed = false;
+    s89UiServer.on('error', () => { s89UiServerFailed = true; });
+    let s89UiInquiryId;
+    try {
+      await waitFor(async () => {
+        if (s89UiServerFailed || s89UiServer.exitCode !== null) return false;
+        try {
+          const response = await fetch(`${s89UiBase}/health/ready`, { signal: AbortSignal.timeout(1_000) });
+          return response.ok && (await response.json()).status === 'ok';
+        } catch { return false; }
+      }, 'S89_UI_LOOPBACK_SERVER_NOT_READY', 30_000);
+      await withInternalBrowser(s89UiBase, async (browser) => {
+        await browser.go('/');
+        await browser.login(s89UiAccount);
+        await waitFor(
+          () => browser.evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Meisterstücke ansehen')"),
+          'S89_UI_CRAFT_ENTRY_MISSING',
+        );
+        await browser.evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Meisterstücke ansehen').click()");
+        await waitFor(() => browser.visible('#craft-discovery-filter'), 'S89_UI_SEARCH_FORM_MISSING');
+        await browser.evaluate(`(()=>{const f=document.querySelector('#craft-discovery-filter');f.querySelector('[name=q]').value=${JSON.stringify(s89UiTitle)};f.querySelector('button[type=submit]').click();return true})()`);
+        await waitFor(
+          () => browser.evaluate(`document.querySelector('#craft-discovery-filter').dataset.appliedQuery===${JSON.stringify(s89UiTitle)}&&document.querySelectorAll('#craft-discovery-cards .craft-card').length===1`),
+          'S89_UI_SOURCE_NOT_VISIBLE',
+        );
+        await browser.evaluate("Array.from(document.querySelector('#craft-discovery-cards .craft-card').querySelectorAll('button')).find(b=>b.textContent.trim()==='Projekt anfragen').click()");
+        await waitFor(() => browser.visible('#craft-inspiration-form'), 'S89_UI_INSPIRATION_FORM_MISSING');
+        const intent = 'Synthetic S89 browser request with exact moderation snapshot.';
+        await browser.evaluate(`(()=>{const f=document.querySelector('#craft-inspiration-form');f.elements.nicheId.value=${JSON.stringify(nicheId)};f.elements.intent.value=${JSON.stringify(intent)};document.getElementById('craft-inspiration-confirm').click();f.querySelector('button[type=submit]').click();return true})()`);
+        await waitFor(() => browser.visible('#inquiry-inspiration'), 'S89_UI_INSPIRATION_RESPONSE_MISSING');
+        check(await browser.evaluate(`document.querySelector('#inquiry-inspiration').innerText.includes(${JSON.stringify(s89UiTitle)})`),
+          'S89_UI_CURRENT_SOURCE_TITLE_MISSING');
+      });
+      const s89UiOrigin = (await client.query(
+        'SELECT o.inquiry_id,o.source_revision,o.source_moderation_revision,c.moderation_revision,c.status FROM inquiry_craft_origins o JOIN craft_cards c ON c.id=o.card_id WHERE o.customer_id=$1 AND o.original_card_id=$2',
+        [s89UiCustomerId, s89UiCardId],
+      )).rows[0];
+      s89UiInquiryId = s89UiOrigin?.inquiry_id;
+      check(s89UiInquiryId && s89UiOrigin.source_revision === 1
+          && s89UiOrigin.source_moderation_revision === s89UiOrigin.moderation_revision && s89UiOrigin.status === 'approved',
+        'S89_UI_DID_NOT_SEND_EXACT_REVIEW_SNAPSHOT');
+    } finally {
+      if (s89UiServer.exitCode === null && s89UiServer.signalCode === null) {
+        const stopped = new Promise((resolveStop) => s89UiServer.once('exit', resolveStop));
+        s89UiServer.kill('SIGTERM');
+        await Promise.race([stopped, new Promise((resolveWait) => setTimeout(resolveWait, 5_000))]);
+      }
+      if (s89UiServer.exitCode === null && s89UiServer.signalCode === null) {
+        const killed = new Promise((resolveStop) => s89UiServer.once('exit', resolveStop));
+        s89UiServer.kill('SIGKILL');
+        await Promise.race([killed, new Promise((resolveWait) => setTimeout(resolveWait, 1_000))]);
+      }
+      check(s89UiServer.exitCode !== null || s89UiServer.signalCode !== null, 'S89_UI_SERVER_STOP_UNVERIFIED');
+    }
+    const s89UiRead = await new CraftInspirationService(privacyDb.db).get(
+      { userId: s89UiCustomerId, role: 'CUSTOMER' }, s89UiInquiryId,
+    );
+    check(s89UiRead.inspiration?.available === true, 'S89_UI_ORIGIN_NOT_READABLE_AFTER_BROWSER_SUBMIT');
+
+    // Restore the complete synthetic schema after S89 mutations and re-run the
+    // application reads against the restored database, not copied assumptions.
+    if (restoredClient) {
+      await restoredClient.end();
+      restoredClient = undefined;
+    }
+    const s89ArchivePath = join(root, `s89-${suffix}.dump`);
+    const s89Dump = await command(join(bin, 'pg_dump'), [
+      '--format=custom', '--no-owner', '--no-privileges', `--schema=${schema}`,
+      `--file=${s89ArchivePath}`, `--dbname=${database}`,
+    ], { env: pgToolEnv, timeout: 60_000 });
+    check(s89Dump.code === 0 && (await stat(s89ArchivePath)).size > 0, 'S89_POST_TEST_DUMP_FAILED');
+    const s89Restore = await command(join(bin, 'pg_restore'), [
+      '--clean', '--if-exists', '--exit-on-error', '--no-owner', '--no-privileges',
+      `--dbname=${restoreDatabase}`, s89ArchivePath,
+    ], { env: pgToolEnv, timeout: 60_000 });
+    check(s89Restore.code === 0, 'S89_POST_TEST_RESTORE_FAILED');
+    restoredClient = new pg.Client({ connectionString: isolatedDsn(restoreTarget), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+    await restoredClient.connect();
+    await assertSchemaConnection(restoredClient, restoreTarget);
+    const s89RestoreDb = createDb(isolatedDsn(restoreTarget));
+    try {
+      const restoredInspiration = await new CraftInspirationService(s89RestoreDb.db).get(
+        { userId: s66Buyer, role: 'CUSTOMER' }, s89Current.inquiryId,
+      );
+      const restoredFavorites = await new CraftFavoritesService(s89RestoreDb.db).list(
+        { userId: s66Buyer, role: 'CUSTOMER' }, 'ids',
+      );
+      const restoredUiInspiration = await new CraftInspirationService(s89RestoreDb.db).get(
+        { userId: s89UiCustomerId, role: 'CUSTOMER' }, s89UiInquiryId,
+      );
+      check(restoredInspiration.inspiration?.available === false
+          && !restoredFavorites.ids.includes(s89CardId)
+          && restoredUiInspiration.inspiration?.available === true,
+        'S89_RESTORE_RESURRECTED_STALE_ORIGIN_OR_FAVORITE');
+    } finally {
+      await s89RestoreDb.pool.end();
+    }
+    console.log('PASS S89 loopback Chromium UI and PostgreSQL restore: the real customer form sends the exact review revision; an old snapshot stays unavailable after withdrawal/re-approval/revision and restore, while a current UI-created origin remains readable.');
+  } finally {
+    await s89App.close();
+  }
+  console.log('PASS S89 PostgreSQL 16 and real Fastify API: exact source review snapshots become unavailable after withdrawal/re-approval, legacy snapshotless origins fail closed, favorites stay removed, and a revision-only card update invalidates favorites while approval remains unchanged.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

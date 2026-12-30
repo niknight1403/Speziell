@@ -42,7 +42,7 @@ export class CraftService {
       const {rows}=await this.db.query<Record<string,unknown>>(`SELECT ${COLS},c.moderation_revision,c.rights_withdrawn_at FROM ${SOURCE} WHERE ($1::uuid IS NOT NULL) AND ${where} AND ($2::text IS NULL OR c.category=$2) ORDER BY c.submitted_at DESC,c.id LIMIT 60`,[actor.userId,page.category]);
       return {cards:rows.map(safeCard),nextCursor:null};
     }
-    const {rows}=await this.db.query<CursorRow>(`SELECT ${COLS},${cursorTime('c.submitted_at')} AS cursor_at FROM ${SOURCE}
+    const {rows}=await this.db.query<CursorRow>(`SELECT ${COLS},c.moderation_revision,${cursorTime('c.submitted_at')} AS cursor_at FROM ${SOURCE}
       WHERE ($1::uuid IS NOT NULL) AND c.status='approved' AND ($2::text IS NULL OR c.category=$2) AND ($7::uuid IS NULL OR c.specialist_id=$7)
       AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(term) WHERE strpos(lower(concat_ws(' ',c.title,c.description,c.materials,c.technique,c.applications,c.category)),lower(q.term))=0)
       AND ($4::timestamptz IS NULL OR c.submitted_at<$4::timestamptz OR (c.submitted_at=$4::timestamptz AND c.id>$5::uuid))

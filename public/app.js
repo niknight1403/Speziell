@@ -515,7 +515,7 @@ async function showInspiredInquiry(me,row){
   const clientRequestId=crypto.randomUUID(),confirmed=el('input',{type:'checkbox',required:true,className:'craft-checkbox',id:'craft-inspiration-confirm'});
   const control=form([['nicheId','Fachbereich für dein Projekt','select','',[['','Bitte auswählen'],...niches.map(n=>[n.id,n.name_de])]],['intent','Was möchtest du für dein Projekt übernehmen oder verändern? (ohne Kontaktdaten)','textarea','']], 'Anfrage als Inspiration starten',async input=>{
     if(!confirmed.checked)throw new Error('Bitte bestätige die Verwendung als Inspiration.');
-    const result=await api('POST','/inquiries',{nicheId:input.nicheId,inspiration:{cardId:row.id,revision:row.revision,clientRequestId,intent:input.intent,confirmed:true}});
+    const result=await api('POST','/inquiries',{nicheId:input.nicheId,inspiration:{cardId:row.id,revision:row.revision,moderationRevision:row.moderation_revision,clientRequestId,intent:input.intent,confirmed:true}});
     await showInquiry(result.inquiryId,me);
   });
   control.id='craft-inspiration-form';control.elements.nicheId.required=true;control.elements.intent.minLength=10;control.elements.intent.maxLength=500;

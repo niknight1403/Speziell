@@ -22,13 +22,16 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   await review(source.revision);
   const intent='Ich möchte eine ähnlich strukturierte Oberfläche für ein fiktives internes Testprojekt, ohne echten Auftrag. Kontakt test-s38@example.invalid';
   const masked=intent.replace('test-s38@example.invalid','[Kontakt verborgen]');
-  const payload=(card=source,opts={})=>({nicheId:niche,inspiration:{cardId:card.id,revision:card.revision,clientRequestId:randomUUID(),intent,confirmed:true,...opts}});
+  const payload=async(card=source,opts={})=>{
+    const current=(await db.query('SELECT moderation_revision FROM craft_cards WHERE id=$1',[card.id])).rows[0];
+    return {nicheId:niche,inspiration:{cardId:card.id,revision:card.revision,moderationRevision:current?.moderation_revision??card.moderationRevision??1,clientRequestId:randomUUID(),intent,confirmed:true,...opts}};
+  };
   const count=async()=>Number((await db.query('SELECT count(*)::int AS n FROM inquiries WHERE customer_id=$1',[customer.id])).rows[0].n);
   const before=await count();
-  await call('POST','/inquiries',null,payload(),401);await call('POST','/inquiries',ot,payload(),403);
-  await call('POST','/inquiries',ct,payload(pending),409);await call('POST','/inquiries',ct,payload(source,{revision:2}),409);
-  await call('POST','/inquiries',ct,payload(source,{confirmed:false}),400);
-  await call('POST','/inquiries',ct,{...payload(),nicheId:randomUUID()},404);
+  await call('POST','/inquiries',null,await payload(),401);await call('POST','/inquiries',ot,await payload(),403);
+  await call('POST','/inquiries',ct,await payload(pending),409);await call('POST','/inquiries',ct,await payload(source,{revision:2}),409);
+  await call('POST','/inquiries',ct,await payload(source,{confirmed:false}),400);
+  await call('POST','/inquiries',ct,{...await payload(),nicheId:randomUUID()},404);
   check(await count()===before,'S38_INVALID_ORIGIN_CREATED_INQUIRY');
   const ledgerBefore=(await db.query('SELECT count(*)::int AS n FROM credit_ledger')).rows[0].n;
   let first;
@@ -63,7 +66,7 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   check((await db.query('SELECT count(*)::int AS n FROM inquiry_matches WHERE inquiry_id=$1 AND specialist_id=$2',[first.inquiry_id,profile])).rows[0].n===0,'S38_INSPIRATION_BYPASSED_READINESS');
   check((await db.query('SELECT count(*)::int AS n FROM inquiry_contact_consents WHERE inquiry_id=$1',[first.inquiry_id])).rows[0].n===0,'S38_IMPLICIT_CONTACT_GRANT');
   check((await db.query('SELECT count(*)::int AS n FROM credit_ledger')).rows[0].n===ledgerBefore,'S38_UNEXPECTED_CREDITS');
-  const retry=payload(source,{clientRequestId:first.client_request_id});
+  const retry=await payload(source,{clientRequestId:first.client_request_id,moderationRevision:first.source_moderation_revision});
   const replay=await call('POST','/inquiries',ct,retry,200);check(replay.replayed&&replay.inquiryId===first.inquiry_id&&await count()===before+1,'S38_RETRY_DUPLICATE');
   await call('POST','/inquiries',ct,{...retry,inspiration:{...retry.inspiration,intent:'Neue abweichende Beschreibung für einen Test.'}},409);
   await call('GET',origin,pt,undefined,404);await call('DELETE',origin,pt,undefined,404);await call('GET',origin,ot,undefined,403);await call('GET',origin,at,undefined,403);
@@ -72,7 +75,7 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   await call('PUT','/craft/cards/'+source.id,ot,{...details,title:'S38 Neue Fassung A',revision:1});
   const edited=(await call('GET',origin,ct)).inspiration;check(!edited.available&&edited.title===null&&edited.intent===masked&&edited.revision===1,'S38_EDITED_SOURCE_LEAK');
   await call('GET','/craft/cards/'+source.id+'/media?revision='+source.revision,ct,undefined,404);
-  await call('POST','/inquiries',ct,payload(source),409);
+  await call('POST','/inquiries',ct,await payload(source),409);
   await review(2);
   check(!(await call('GET',origin,ct)).inspiration.available,'S38_NEW_REVISION_RESURRECTED_OLD');
   // Real creation waits on identical approval/withdrawal lock and sees the
@@ -86,7 +89,19 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   }catch(e){await db.query('ROLLBACK');if(waiting)await waiting.catch(()=>{});throw e;}
   check((await waiting).status===409&&await count()===before+1,'S38_CONCURRENT_STALE_ORIGIN_CREATED');
   await review(2);
-  const second=await call('POST','/inquiries',ct,payload({...source,revision:2}),201);
+  const second=await call('POST','/inquiries',ct,await payload({...source,revision:2}),201);
+  const sameRevision=await upload(4,'S89 Same-revision moderation probe');
+  await call('POST','/craft/cards/'+sameRevision.id+'/review',at,{approved:true,revision:sameRevision.revision});
+  const sameOrigin=await call('POST','/inquiries',ct,await payload(sameRevision),201);
+  await call('PUT','/craft/favorites/'+sameRevision.id,ct,{saved:true});
+  const sameApproved=(await db.query('SELECT moderation_revision FROM craft_cards WHERE id=$1',[sameRevision.id])).rows[0].moderation_revision;
+  await call('POST','/craft/cards/'+sameRevision.id+'/review',at,{approved:false,revision:sameRevision.revision,moderationRevision:sameApproved,reason:'quality'});
+  check(!(await call('GET','/inquiries/'+sameOrigin.inquiryId+'/inspiration',ct)).inspiration.available,'S89_REVOKED_ORIGIN_STILL_AVAILABLE');
+  check(!(await call('GET','/craft/favorites?view=ids',ct)).ids.includes(sameRevision.id),'S89_REVIEW_REVOKE_LEFT_FAVORITE');
+  const sameHidden=(await db.query('SELECT moderation_revision FROM craft_cards WHERE id=$1',[sameRevision.id])).rows[0].moderation_revision;
+  await call('POST','/craft/cards/'+sameRevision.id+'/review',at,{approved:true,revision:sameRevision.revision,moderationRevision:sameHidden,reason:'reviewed'});
+  check(!(await call('GET','/inquiries/'+sameOrigin.inquiryId+'/inspiration',ct)).inspiration.available,'S89_SAME_REVISION_REREVIEW_RESURRECTED_ORIGIN');
+  check(!(await call('GET','/craft/favorites?view=ids',ct)).ids.includes(sameRevision.id),'S89_REREVIEW_RESURRECTED_FAVORITE');
   await call('DELETE','/craft/cards/'+source.id,ot);
   const retained=(await db.query('SELECT original_card_id,card_id,source_revision FROM inquiry_craft_origins WHERE inquiry_id=$1',[second.inquiryId])).rows[0];
   check(retained.original_card_id===source.id&&retained.card_id===null&&retained.source_revision===2&&!(await call('GET','/inquiries/'+second.inquiryId+'/inspiration',ct)).inspiration.available,'S38_DELETED_CARD_PROVENANCE_LOST');

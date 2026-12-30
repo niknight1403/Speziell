@@ -31,7 +31,7 @@ export function createGetAuthUser(db: DbExecutor, secret: string) {
 
 const Register = z.object({ email: accountEmailSchema, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
 const Login = z.object({ email: accountEmailSchema, password: z.string().min(1).max(200) }).strict();
-const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:safeText(10,500,true),confirmed:z.literal(true)}).strict();
+const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),moderationRevision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:safeText(10,500,true),confirmed:z.literal(true)}).strict();
 const Inquiry = z.object({ nicheId: z.string().uuid(),inspiration:Inspiration.optional() }).strict();
 const InquiryId=z.object({id:z.string().uuid()}).strict();
 const Profile = z.object({
