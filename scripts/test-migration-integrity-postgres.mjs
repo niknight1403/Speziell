@@ -2513,6 +2513,55 @@ try {
               'S100_NON_ADMIN_OR_ANONYMOUS_AUDIT_ACCESS_NOT_DENIED');
           });
           console.log('PASS S100 PostgreSQL/Fastify/Chromium: the overview no longer returns audit evidence; owner-bound 20-row keyset pages expose only event type/time, a second admin sees only its own event, invalid cursors fail closed, and specialist/anonymous requests receive 403/401. The actual Studio panel loads pages on demand without contact, free-text, or secret canaries.');
+          const s101Db = createDb(isolatedDsn(target));
+          try {
+            const s101Service = new ControlWorkService(s101Db.db, {});
+            const s101Actor = { userId: s100AdminA.id, role: 'ADMIN' };
+            const s101Created = await s101Service.create(s101Actor, {
+              requestId: randomUUID(), capability: 'build', brief: 'S101 synthetic internal build checklist.',
+              source: null, confirmed: true,
+            });
+            const s101Prepared = await s101Service.action(s101Actor, s101Created.item.id, { revision: 1, action: 'prepare' });
+            check(s101Prepared.item.state === 'draft_ready' && s101Prepared.item.revision === 2
+                && s101Prepared.item.result?.kind === 'local_checklist',
+              'S101_SYNTHETIC_DRAFT_NOT_PREPARED');
+            const s101Race = await Promise.allSettled([
+              s101Service.action(s101Actor, s101Created.item.id, { revision: 2, action: 'pause' }),
+              s101Service.action(s101Actor, s101Created.item.id, { revision: 2, action: 'stop' }),
+            ]);
+            const s101PauseWon = s101Race[0].status === 'fulfilled';
+            const s101StopResult = s101Race[1];
+            check(s101StopResult.status === 'fulfilled' && s101StopResult.value.item.state === 'stopped'
+                && s101StopResult.value.item.brief === null && s101StopResult.value.item.result === null
+                && (s101PauseWon || (s101Race[0].status === 'rejected'
+                  && s101Race[0].reason?.status === 409 && s101Race[0].reason?.code === 'CONTROL_WORK_STATE')),
+              'S101_PARALLEL_PAUSE_STOP_DID_NOT_END_IN_STOPPED_DRAFT');
+            const s101Revision = s101StopResult.value.item.revision;
+            const s101Replays = await Promise.allSettled([
+              s101Service.action(s101Actor, s101Created.item.id, { revision: 1, action: 'prepare' }),
+              s101Service.action(s101Actor, s101Created.item.id, { revision: s101Revision, action: 'resume' }),
+              s101Service.action(s101Actor, s101Created.item.id, { revision: s101Revision, action: 'stop' }),
+            ]);
+            check(s101Replays.every((result) => result.status === 'rejected'
+                && result.reason?.status === 409 && result.reason?.code === 'CONTROL_WORK_STATE'),
+              'S101_STOPPED_DRAFT_REPLAY_WAS_NOT_REJECTED');
+            const s101Final = (await client.query(
+              'SELECT state,revision,brief,result_kind,result_text,paused_from FROM control_work_items WHERE id=$1 AND owner_user_id=$2',
+              [s101Created.item.id, s100AdminA.id],
+            )).rows[0];
+            const s101Events = (await client.query(
+              'SELECT revision,event FROM control_work_events WHERE work_id=$1 AND owner_user_id=$2 ORDER BY revision',
+              [s101Created.item.id, s100AdminA.id],
+            )).rows.map((row) => [row.revision, row.event]);
+            const s101ExpectedEvents = [[1, 'created'], [2, 'prepared'], ...(s101PauseWon ? [[3, 'paused']] : []), [s101Revision, 'stopped']];
+            check(s101Final.state === 'stopped' && s101Final.revision === s101Revision
+                && s101Final.brief === null && s101Final.result_kind === null && s101Final.result_text === null
+                && s101Final.paused_from === null && JSON.stringify(s101Events) === JSON.stringify(s101ExpectedEvents),
+              'S101_STOPPED_DRAFT_CHANGED_AFTER_REPLAYS_OR_EVENT_HISTORY_WRONG');
+            console.log('PASS S101 PostgreSQL 16: a real synthetic draft raced pause against stop at the same revision; stop succeeded whichever action acquired the lock first, removed the draft, and stale prepare/resume/stop replays left terminal state, exact revision, and event history unchanged.');
+          } finally {
+            await s101Db.pool.end();
+          }
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {

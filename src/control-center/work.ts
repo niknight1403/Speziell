@@ -91,8 +91,9 @@ export class ControlWorkService{
     admin(actor);return lock(this.db,async tx=>{
       const snapshot=await getRow(tx,actor,id),source=ref(snapshot),data=source&&input.action!=='stop'?await currentSource(tx,source):null;
       const row=await getRow(tx,actor,id,true);
-      if(row.revision!==input.revision)throw new ShowcaseError(409,'CONTROL_REVISION_CONFLICT');
       if(row.state==='stopped'||row.state==='blocked')throw new ShowcaseError(409,'CONTROL_WORK_STATE');
+      // A stop is monotonic: a concurrently completed prepare or pause must not defeat the operator's stop.
+      if(row.revision!==input.revision&&!(input.action==='stop'&&input.revision<row.revision))throw new ShowcaseError(409,'CONTROL_REVISION_CONFLICT');
       if(source&&!data&&input.action!=='stop'){
         await tx.query("UPDATE control_work_items SET state='blocked',revision=revision+1,brief=NULL,result_kind=NULL,result_text=NULL,paused_from=NULL,updated_at=now() WHERE id=$1 AND owner_user_id=$2",[id,actor.userId]);return {item:safe(await getRow(tx,actor,id))};
       }
