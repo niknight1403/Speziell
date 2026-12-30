@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { migrationChecksum, planMigrations } from '../src/db/migrationIntegrity.js';
+import { migrationChecksum, planMigrations, sortMigrationFiles, validateMigrationFileOrder } from '../src/db/migrationIntegrity.js';
 
 const source = { name: '20261220_base.sql', sql: 'CREATE TABLE example (id integer);\n' };
+const next = { name: '20261221_next.sql', sql: 'SELECT 1;' };
 
 describe('Migrationsintegrität', () => {
   it('hashes exact UTF-8 source bytes deterministically', () => {
@@ -42,5 +43,18 @@ describe('Migrationsintegrität', () => {
       { name: source.name, checksum: null },
       { name: source.name, checksum: null },
     ])).toThrow('MIGRATION_FILE_MISSING');
+  });
+
+  it('sorts valid migration filenames deterministically and validates execution order', () => {
+    expect(sortMigrationFiles([next.name, source.name])).toEqual([source.name, next.name]);
+    expect(() => validateMigrationFileOrder([next.name, source.name])).toThrow('MIGRATION_ORDER_INVALID');
+    expect(() => planMigrations([next, source], [])).toThrow('MIGRATION_ORDER_INVALID');
+  });
+
+  it('rejects duplicate and invalid migration filenames before planning', () => {
+    expect(() => sortMigrationFiles([source.name, source.name])).toThrow('MIGRATION_SOURCE_INVALID');
+    expect(() => sortMigrationFiles(['migration.sql'])).toThrow('MIGRATION_FILE_NAME_INVALID');
+    expect(() => planMigrations([{ name: '20261220-unsafe.sql', sql: 'SELECT 1;' }], []))
+      .toThrow('MIGRATION_FILE_NAME_INVALID');
   });
 });

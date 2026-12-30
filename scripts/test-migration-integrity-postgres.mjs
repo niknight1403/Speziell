@@ -10,6 +10,7 @@ import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
 import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
+import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -191,15 +192,16 @@ try {
   await access(migrationScript);
   const migrationDirectory = join(workspace, 'migrations');
   const migrationFiles = (await (await import('node:fs/promises')).readdir(migrationDirectory))
-    .filter((name) => name.endsWith('.sql')).sort();
-  check(migrationFiles.length > 0, 'S42_MIGRATIONS_MISSING');
+    .filter((name) => name.endsWith('.sql'));
+  const orderedMigrationFiles = sortMigrationFiles(migrationFiles);
+  check(orderedMigrationFiles.length > 0, 'S42_MIGRATIONS_MISSING');
   const digests = new Map();
-  for (const name of migrationFiles) {
+  for (const name of orderedMigrationFiles) {
     const source = await readFile(join(migrationDirectory, name), 'utf8');
     digests.set(name, createHash('sha256').update(source, 'utf8').digest('hex'));
   }
 
-  const first = migrationFiles[0];
+  const first = orderedMigrationFiles[0];
   const assertLedger = async () => {
     const rows = (await client.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
     check(rows.length === digests.size, 'S42_LEDGER_COUNT_MISMATCH');
@@ -284,9 +286,10 @@ try {
     { mode: 0o600, flag: 'wx' },
   );
   const parallelFiles = (await (await import('node:fs/promises')).readdir(parallelMigrationDirectory))
-    .filter((name) => name.endsWith('.sql')).sort();
+    .filter((name) => name.endsWith('.sql'));
+  const orderedParallelFiles = sortMigrationFiles(parallelFiles);
   const parallelDigests = new Map();
-  for (const name of parallelFiles) {
+  for (const name of orderedParallelFiles) {
     const source = await readFile(join(parallelMigrationDirectory, name), 'utf8');
     parallelDigests.set(name, createHash('sha256').update(source, 'utf8').digest('hex'));
   }
@@ -301,14 +304,14 @@ try {
     ]);
     check(parallelResults.every((result) => result.code === 0), 'S46_CONCURRENT_MIGRATOR_FAILED');
     const ledger = (await parallelClient.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
-    check(ledger.length === parallelFiles.length, 'S46_MIGRATION_LEDGER_COUNT_MISMATCH');
+    check(ledger.length === orderedParallelFiles.length, 'S46_MIGRATION_LEDGER_COUNT_MISMATCH');
     check(ledger.every((row) => parallelDigests.get(row.name) === row.checksum), 'S46_MIGRATION_DIGEST_MISMATCH');
     const probe = (await parallelClient.query("SELECT to_regclass('s46_migration_lock_probe')::text AS relation")).rows[0];
     check(probe.relation !== null, 'S46_LOCK_PROBE_MISSING');
   } finally {
     await parallelClient.end().catch(() => {});
   }
-  console.log(`PASS S46 two concurrent migrator processes serialized on an isolated PostgreSQL 16 database: ${parallelFiles.length} files applied once with matching digests.`);
+  console.log(`PASS S46 two concurrent migrator processes serialized on an isolated PostgreSQL 16 database: ${orderedParallelFiles.length} files applied once with matching digests.`);
 
   const referenceDatabase = `speziell_internal_test_reference_${suffix}`;
   const referenceSchema = `speziell_internal_test_reference_${randomBytes(10).toString('hex')}`;
@@ -335,7 +338,7 @@ try {
   await referenceClient.connect();
   await assertSchemaConnection(referenceClient, referenceTarget);
   await referenceClient.query(`SET search_path TO ${schemaIdentifier(referenceSchema)}, public`);
-  for (const name of migrationFiles) {
+  for (const name of orderedMigrationFiles) {
     await referenceClient.query(await readFile(join(migrationDirectory, name), 'utf8'));
   }
 

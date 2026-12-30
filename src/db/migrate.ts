@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import pg from 'pg';
-import { planMigrations } from './migrationIntegrity.js';
+import { planMigrations, sortMigrationFiles } from './migrationIntegrity.js';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL fehlt.');
@@ -12,7 +12,8 @@ try {
   await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)');
   await client.query('ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text');
 
-  const files = (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort();
+  const discoveredFiles = (await readdir('migrations')).filter((name) => name.endsWith('.sql'));
+  const files = sortMigrationFiles(discoveredFiles);
   const sources = await Promise.all(files.map(async (name) => ({ name, sql: await readFile(`migrations/${name}`, 'utf8') })));
   const ledger = await client.query<{ name: string; checksum: string | null }>('SELECT name, checksum FROM schema_migrations ORDER BY name');
   // Inspect every historical row before executing any pending file. Removed or edited migrations stop safely.

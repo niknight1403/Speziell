@@ -19,12 +19,38 @@ export function migrationChecksum(sql: string): string {
   return createHash('sha256').update(sql, 'utf8').digest('hex');
 }
 
+const migrationFilePattern = /^\d{8}_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/;
+
+function inspectMigrationNames(names: readonly string[], requireOrder: boolean): void {
+  const seen = new Set<string>();
+  let previous: string | undefined;
+  for (const name of names) {
+    if (!migrationFilePattern.test(name)) throw new Error('MIGRATION_FILE_NAME_INVALID');
+    if (seen.has(name)) throw new Error('MIGRATION_SOURCE_INVALID');
+    if (requireOrder && previous !== undefined && name < previous) throw new Error('MIGRATION_ORDER_INVALID');
+    seen.add(name);
+    previous = name;
+  }
+}
+
+/** Sort discovered filenames deterministically after validating their shape and uniqueness. */
+export function sortMigrationFiles(names: readonly string[]): string[] {
+  inspectMigrationNames(names, false);
+  return [...names].sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
+}
+
+/** Reject a source list that could execute migrations in an ambiguous order. */
+export function validateMigrationFileOrder(names: readonly string[]): void {
+  inspectMigrationNames(names, true);
+}
+
 /**
  * Validate the complete applied ledger before any new migration is executed.
  * Null checksums are legacy rows from the previous filename-only ledger and
  * are returned for a one-time baseline; existing non-null values are immutable.
  */
 export function planMigrations(sources: readonly MigrationSource[], applied: readonly AppliedMigration[]): MigrationPlan {
+  validateMigrationFileOrder(sources.map((source) => source.name));
   const sourceByName = new Map<string, MigrationSource & { checksum: string }>();
   for (const source of sources) {
     if (!source.name || sourceByName.has(source.name)) throw new Error('MIGRATION_SOURCE_INVALID');
