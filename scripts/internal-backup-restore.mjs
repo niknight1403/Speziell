@@ -9,6 +9,7 @@ import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,asser
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {assertExactRelationInventory} from '../dist/db/schemaInventory.js';
 import {compareRestoreStructures} from '../dist/db/restoreSchemaComparison.js';
+import {assertRestoreArchiveDigest} from '../dist/db/restoreArchiveIntegrity.js';
 import {canonicalJson} from '../dist/pilot/evidence.js';
 import {tokenDigest} from '../dist/auth/auth.js';
 
@@ -145,8 +146,8 @@ async function verifyArchive(file,expected){
   const info=await lstat(file);
   check(info.isFile()&&!info.isSymbolicLink()&&info.nlink===1&&(info.mode&0o777)===0o600&&info.size>0&&info.size<=MAX_ARCHIVE,'S29_ARCHIVE_FILE_UNSAFE');
   const bytes=await readFile(file);
-  check(bytes.length===info.size&&sha(bytes)===expected,'S29_ARCHIVE_SHA_MISMATCH');
-  return bytes; // same verified bytes go straight to pg_restore; no time-of-check path swap.
+  check(bytes.length===info.size,'S29_ARCHIVE_SHA_MISMATCH');
+  return assertRestoreArchiveDigest(bytes,expected); // same verified bytes go straight to pg_restore; no time-of-check path swap.
 }
 async function reject(expected,fn){
   let blocked=false;
@@ -180,11 +181,14 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     check(originalMarker.length===1&&originalMarker[0].run_id===marker,'S29_SOURCE_MARKER_MISMATCH');
     targetAdmin=connect(pair.restore.adminDsn);await targetAdmin.connect();
     await assertDedicatedEmptyDb(targetAdmin,pair.restore);
-    // Real nonempty-target refusal (probe rolled back, never clearing existing data).
+    // Keep an existing sentinel visible through refusal; rollback only removes this test's own probe.
     await targetAdmin.query('BEGIN');
     try{
-      await targetAdmin.query('CREATE TABLE public.s29_refusal_probe (id int)');
+      await targetAdmin.query('CREATE TABLE public.s29_refusal_probe (id int PRIMARY KEY,marker text NOT NULL)');
+      await targetAdmin.query("INSERT INTO public.s29_refusal_probe (id,marker) VALUES (1,'S124_EXISTING_TARGET_SENTINEL')");
       await reject('INTERNAL_DB_NOT_EMPTY',()=>assertDedicatedEmptyDb(targetAdmin,pair.restore));
+      const sentinel=(await targetAdmin.query('SELECT marker FROM public.s29_refusal_probe WHERE id=1')).rows;
+      check(sentinel.length===1&&sentinel[0].marker==='S124_EXISTING_TARGET_SENTINEL','S124_NONEMPTY_TARGET_DATA_CHANGED');
     }finally{await targetAdmin.query('ROLLBACK');}
     await assertDedicatedEmptyDb(targetAdmin,pair.restore);
     console.log('PASS S29 exact two owned loopback PostgreSQL containers/databases verified; remote, same/wrong target and real nonempty target refused before restore.');
@@ -204,11 +208,15 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     const archive=await docker(['exec',pair.sourceId,'pg_dump','--no-password','--format=custom','--no-owner','--no-acl','--schema='+target.schema,'-U',target.role,'-d',target.database]);
     check(archive.length>5&&archive.subarray(0,5).toString()==='PGDMP','S29_NOT_REAL_CUSTOM_PG_DUMP');
     await writeFile(file,archive,{mode:0o600,flag:'wx'});const digest=sha(archive);
-    await writeFile(tampered,Buffer.concat([archive,Buffer.from([1])]),{mode:0o600,flag:'wx'});
+    const tamperedBytes=Buffer.from(archive);tamperedBytes[tamperedBytes.length-1]^=1;
+    await writeFile(tampered,tamperedBytes,{mode:0o600,flag:'wx'});
     await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(tampered,digest));
     await assertDedicatedEmptyDb(targetAdmin,pair.restore);
+    const wrongDigest=digest==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
+    await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(file,wrongDigest));
+    await assertDedicatedEmptyDb(targetAdmin,pair.restore);
     const verified=await verifyArchive(file,digest);
-    console.log('PASS S29 actual pg_dump custom archive, private 700/600, SHA256 '+digest+', '+verified.length+' bytes; tampered archive refused without target writes.');
+    console.log('PASS S124 actual archive-byte and digest mismatches refused; existing target sentinel preserved; exact verified bytes retained for restore.');
     phase='RESTORE';
     // Restore only the exact verified bytes to the separately attested empty DB.
     await binding(pair.restore,pair.restoreId,pair.marker,'restore');
