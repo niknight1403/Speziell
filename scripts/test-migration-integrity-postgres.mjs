@@ -773,6 +773,221 @@ try {
     await client.query(`DROP TABLE ${quoteIdentifier(s64UnknownTable)}`);
   }
   console.log('PASS S64 PostgreSQL user-FK and retention inventory: old wishes and pilot links are counted; known and newly introduced unknown user FKs both block unused-account erasure without cascading or deleting rows.');
+
+  const s66User = async (label, role) => (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s66-${label}-${suffix}@example.invalid`, 'S66_SYNTHETIC_PASSWORD_HASH', role],
+  )).rows[0].id;
+  const s66Admin = await s66User('admin', 'ADMIN');
+  const s66Buyer = await s66User('buyer', 'CUSTOMER');
+  const s66FavoriteRemoved = await s66User('favorite-removed', 'CUSTOMER');
+  const s66FavoriteSurvivor = await s66User('favorite-survivor', 'CUSTOMER');
+  const s66CraftSpecialistUser = await s66User('craft-owner', 'SPECIALIST');
+  const s66CraftSpecialist = (await client.query(
+    'INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [s66CraftSpecialistUser, 'S66 Synthetic Studio', '10115', 'Berlin', 52.53, 13.38, 20],
+  )).rows[0].id;
+  const s66CraftCard = async (label, digest) => (await client.query(
+    `INSERT INTO craft_cards(specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status)
+     VALUES ($1,'eigene-innovation',$2,'Synthetic S66 internal fixture description.','image/jpeg',$3,$4,now(),now(),'approved') RETURNING id`,
+    [s66CraftSpecialist, `S66 ${label} craft fixture`, Buffer.from(`S66_SYNTHETIC_CRAFT_${label}`), digest],
+  )).rows[0].id;
+
+  const s66StatusCard = await s66CraftCard('status', 'a'.repeat(64));
+  await client.query('INSERT INTO craft_favorites(user_id,card_id) VALUES ($1,$3),($2,$3)',
+    [s66FavoriteRemoved, s66FavoriteSurvivor, s66StatusCard]);
+  await client.query('DELETE FROM users WHERE id=$1', [s66FavoriteRemoved]);
+  const s66UserCascadeCounts = (await client.query(
+    'SELECT count(*) FILTER (WHERE user_id=$1)::int AS removed_user, count(*) FILTER (WHERE user_id=$2)::int AS survivor FROM craft_favorites WHERE card_id=$3',
+    [s66FavoriteRemoved, s66FavoriteSurvivor, s66StatusCard],
+  )).rows[0];
+  check(s66UserCascadeCounts.removed_user === 0 && s66UserCascadeCounts.survivor === 1,
+    'S66_CRAFT_FAVORITE_USER_FK_CASCADE_FAILED');
+  await client.query("UPDATE craft_cards SET status='hidden',rights_withdrawn_at=now() WHERE id=$1", [s66StatusCard]);
+  const s66StatusFavoriteCount = (await client.query(
+    'SELECT count(*)::int AS count FROM craft_favorites WHERE card_id=$1', [s66StatusCard],
+  )).rows[0].count;
+  check(s66StatusFavoriteCount === 0, 'S66_CRAFT_FAVORITE_STATUS_INVALIDATION_FAILED');
+  const s66DeleteCard = await s66CraftCard('delete', 'b'.repeat(64));
+  await client.query('INSERT INTO craft_favorites(user_id,card_id) VALUES ($1,$2)', [s66FavoriteSurvivor, s66DeleteCard]);
+  await client.query('DELETE FROM craft_cards WHERE id=$1', [s66DeleteCard]);
+  const s66DeletedCardFavorite = (await client.query(
+    'SELECT count(*)::int AS count FROM craft_favorites WHERE card_id=$1', [s66DeleteCard],
+  )).rows[0].count;
+  const s66CraftDeletedAudit = (await client.query(
+    "SELECT count(*)::int AS count FROM craft_moderation_events WHERE entity_type='card' AND entity_id=$1 AND event='deleted' AND status='deleted' AND reason='deleted'",
+    [s66DeleteCard],
+  )).rows[0].count;
+  check(s66DeletedCardFavorite === 0 && s66CraftDeletedAudit === 1,
+    'S66_CRAFT_CARD_DELETE_FK_OR_MINIMAL_HISTORY_FAILED');
+
+  await client.query(
+    'INSERT INTO inquiry_contact_consents(inquiry_id,specialist_id) VALUES ($1,$2)', [s62Inquiry, s62Profile],
+  );
+  const s66ConsentBeforeDelete = (await client.query(
+    'SELECT count(*)::int AS count FROM inquiry_contact_consents WHERE inquiry_id=$1 AND specialist_id=$2',
+    [s62Inquiry, s62Profile],
+  )).rows[0].count;
+  await client.query('DELETE FROM inquiry_matches WHERE inquiry_id=$1 AND specialist_id=$2', [s62Inquiry, s62Profile]);
+  const s66ConsentAfterDelete = (await client.query(
+    'SELECT count(*)::int AS count FROM inquiry_contact_consents WHERE inquiry_id=$1 AND specialist_id=$2',
+    [s62Inquiry, s62Profile],
+  )).rows[0].count;
+  check(s66ConsentBeforeDelete === 1 && s66ConsentAfterDelete === 0,
+    'S66_INQUIRY_CONTACT_CONSENT_MATCH_CASCADE_FAILED');
+
+  const s66ApprovedListing = async (label, digest) => {
+    const listingId = (await client.query(
+      `INSERT INTO unikate_listings(owner_user_id,category,title,description,materials,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping)
+       VALUES ($1,'deko-kunst',$2,'Synthetic S66 listing description for local database acceptance tests.','synthetic wood',12345,'unique',1,1,true,false) RETURNING id`,
+      [s66Admin, `S66 ${label} Unikate fixture`],
+    )).rows[0].id;
+    await client.query(
+      'INSERT INTO unikate_media(listing_id,owner_user_id,mime,data,digest) VALUES ($1,$2,$3,$4,$5)',
+      [listingId, s66Admin, 'image/jpeg', Buffer.from(`S66_SYNTHETIC_UNIKATE_MEDIA_${label}`), digest.repeat(64)],
+    );
+    await client.query(
+      `UPDATE unikate_listings SET state='pending',revision=revision+1,submitted_at=now(),reviewed_at=NULL,review_reason=NULL,
+         seller_kind='private',safety_confirmed_at=now(),safety_revision=revision+1 WHERE id=$1`,
+      [listingId],
+    );
+    await client.query(
+      `UPDATE unikate_listings SET state='approved',revision=revision+1,reviewed_at=now(),review_reason='reviewed',safety_revision=revision+1 WHERE id=$1`,
+      [listingId],
+    );
+    return (await client.query('SELECT id,revision FROM unikate_listings WHERE id=$1', [listingId])).rows[0];
+  };
+  const s66Inquiry = async (listing, label) => (await client.query(
+    `INSERT INTO unikate_inquiries(buyer_user_id,seller_user_id,listing_id,original_listing_id,listing_revision,reference_price_cents,client_request_id,message,
+       contact_name,contact_email,contact_phone,contact_granted_at)
+     VALUES ($1,$2,$3,$3,$4,12345,$5,'Synthetic S66 inquiry for local database acceptance tests.','S66 Synthetic Contact',$6,'+490000000000',now()) RETURNING id`,
+    [s66Buyer, s66Admin, listing.id, listing.revision, randomUUID(), `s66-${label}-${suffix}@example.invalid`],
+  )).rows[0].id;
+  const s66Work = async (listing, label) => (await client.query(
+    `INSERT INTO control_work_items(owner_user_id,request_id,request_hash,capability,brief,source_kind,source_id,source_revision)
+     VALUES ($1,$2,$3,'content',$4,'unikate',$5,$6) RETURNING id`,
+    [s66Admin, randomUUID(), 'c'.repeat(64), `Synthetic S66 source-bound work ${label}.`, listing.id, listing.revision],
+  )).rows[0].id;
+  const s66PrepareWork = async (workId, label) => {
+    await client.query(
+      "UPDATE control_work_items SET state='draft_ready',revision=revision+1,result_kind='local_template',result_text=$2,updated_at=now() WHERE id=$1",
+      [workId, `S66 synthetic derived result ${label}.`],
+    );
+  };
+
+  const s66MediaListing = await s66ApprovedListing('media', 'c');
+  await client.query('INSERT INTO unikate_favorites(user_id,listing_id) VALUES ($1,$2)', [s66Buyer, s66MediaListing.id]);
+  const s66MediaInquiry = await s66Inquiry(s66MediaListing, 'media');
+  await client.query('DELETE FROM unikate_media WHERE listing_id=$1', [s66MediaListing.id]);
+  const s66MediaState = (await client.query(
+    'SELECT state,revision,submitted_at,reviewed_at,review_reason,seller_kind,safety_confirmed_at,safety_revision FROM unikate_listings WHERE id=$1',
+    [s66MediaListing.id],
+  )).rows[0];
+  const s66MediaInquiryState = (await client.query(
+    'SELECT listing_id,contact_name,contact_email,contact_phone,contact_revoked_at FROM unikate_inquiries WHERE id=$1',
+    [s66MediaInquiry],
+  )).rows[0];
+  const s66MediaFavoriteCount = (await client.query(
+    'SELECT count(*)::int AS count FROM unikate_favorites WHERE listing_id=$1', [s66MediaListing.id],
+  )).rows[0].count;
+  const s66MediaLeftCount = (await client.query(
+    'SELECT count(*)::int AS count FROM unikate_media WHERE listing_id=$1', [s66MediaListing.id],
+  )).rows[0].count;
+  check(s66MediaState.state === 'draft' && s66MediaState.revision === s66MediaListing.revision + 1
+      && s66MediaState.submitted_at === null && s66MediaState.reviewed_at === null && s66MediaState.review_reason === null
+      && s66MediaState.seller_kind === null && s66MediaState.safety_confirmed_at === null && s66MediaState.safety_revision === null
+      && s66MediaFavoriteCount === 0 && s66MediaLeftCount === 0
+      && s66MediaInquiryState.listing_id === s66MediaListing.id && s66MediaInquiryState.contact_revoked_at !== null
+      && s66MediaInquiryState.contact_name === null && s66MediaInquiryState.contact_email === null && s66MediaInquiryState.contact_phone === null,
+    'S66_UNIKATE_MEDIA_CHANGE_DID_NOT_INVALIDATE_OR_REVOKE');
+
+  const s66DeleteListing = await s66ApprovedListing('delete', 'd');
+  await client.query('INSERT INTO unikate_favorites(user_id,listing_id) VALUES ($1,$2)', [s66Buyer, s66DeleteListing.id]);
+  const s66DeleteInquiry = await s66Inquiry(s66DeleteListing, 'delete');
+  const s66DeleteWork = await s66Work(s66DeleteListing, 'listing-delete');
+  await s66PrepareWork(s66DeleteWork, 'listing-delete');
+  await client.query(
+    'INSERT INTO unikate_reports(reporter_user_id,listing_id,original_listing_id,listing_revision,reason) VALUES ($1,$2,$2,$3,$4)',
+    [s66Buyer, s66DeleteListing.id, s66DeleteListing.revision, 'safety'],
+  );
+  await client.query('DELETE FROM unikate_listings WHERE id=$1', [s66DeleteListing.id]);
+  const s66DeleteInquiryState = (await client.query(
+    'SELECT listing_id,original_listing_id,contact_name,contact_email,contact_phone,contact_revoked_at FROM unikate_inquiries WHERE id=$1',
+    [s66DeleteInquiry],
+  )).rows[0];
+  const s66DeleteReportState = (await client.query(
+    'SELECT listing_id,original_listing_id FROM unikate_reports WHERE reporter_user_id=$1 AND original_listing_id=$2',
+    [s66Buyer, s66DeleteListing.id],
+  )).rows[0];
+  const s66DeleteWorkState = (await client.query(
+    'SELECT state,brief,result_kind,result_text FROM control_work_items WHERE id=$1', [s66DeleteWork],
+  )).rows[0];
+  const s66DeleteWorkEvents = (await client.query(
+    "SELECT count(*)::int AS count FROM control_work_events WHERE work_id=$1 AND event='source_invalidated' AND actor_role='SYSTEM'",
+    [s66DeleteWork],
+  )).rows[0].count;
+  const s66DeleteAudit = (await client.query(
+    "SELECT count(*)::int AS count FROM unikate_audit_events WHERE owner_user_id=$1 AND listing_id=$2 AND event='deleted' AND reason IS NULL",
+    [s66Admin, s66DeleteListing.id],
+  )).rows[0].count;
+  const s66DeleteMediaCount = (await client.query(
+    'SELECT count(*)::int AS count FROM unikate_media WHERE listing_id=$1', [s66DeleteListing.id],
+  )).rows[0].count;
+  const s66DeleteFavoriteCount = (await client.query(
+    'SELECT count(*)::int AS count FROM unikate_favorites WHERE listing_id=$1', [s66DeleteListing.id],
+  )).rows[0].count;
+  check(s66DeleteMediaCount === 0 && s66DeleteFavoriteCount === 0
+      && s66DeleteInquiryState.listing_id === null && s66DeleteInquiryState.original_listing_id === s66DeleteListing.id
+      && s66DeleteInquiryState.contact_revoked_at !== null && s66DeleteInquiryState.contact_name === null
+      && s66DeleteInquiryState.contact_email === null && s66DeleteInquiryState.contact_phone === null
+      && s66DeleteReportState.listing_id === null && s66DeleteReportState.original_listing_id === s66DeleteListing.id
+      && s66DeleteAudit === 1 && s66DeleteWorkState.state === 'blocked' && s66DeleteWorkState.brief === null
+      && s66DeleteWorkState.result_kind === null && s66DeleteWorkState.result_text === null && s66DeleteWorkEvents === 1,
+    'S66_UNIKATE_LISTING_DELETE_FK_TRIGGER_OR_MINIMAL_HISTORY_FAILED');
+  await client.query('DELETE FROM control_work_items WHERE id=$1', [s66DeleteWork]);
+  const s66DeletedWorkEventCount = (await client.query(
+    'SELECT count(*)::int AS count FROM control_work_events WHERE work_id=$1', [s66DeleteWork],
+  )).rows[0].count;
+  check(s66DeletedWorkEventCount === 0, 'S66_CONTROL_WORK_EVENT_FK_CASCADE_FAILED');
+
+  const s66WithdrawListing = await s66ApprovedListing('withdraw', 'e');
+  await client.query('INSERT INTO unikate_favorites(user_id,listing_id) VALUES ($1,$2)', [s66Buyer, s66WithdrawListing.id]);
+  const s66WithdrawInquiry = await s66Inquiry(s66WithdrawListing, 'withdraw');
+  const s66WithdrawWork = await s66Work(s66WithdrawListing, 'rights-withdrawal');
+  await s66PrepareWork(s66WithdrawWork, 'rights-withdrawal');
+  await client.query(
+    `UPDATE unikate_listings SET state='hidden',revision=revision+1,reviewed_at=now(),review_reason='owner_withdrawn',rights_withdrawn_at=now() WHERE id=$1`,
+    [s66WithdrawListing.id],
+  );
+  const s66WithdrawState = (await client.query(
+    'SELECT state,rights_withdrawn_at FROM unikate_listings WHERE id=$1', [s66WithdrawListing.id],
+  )).rows[0];
+  const s66WithdrawInquiryState = (await client.query(
+    'SELECT contact_name,contact_email,contact_phone,contact_revoked_at FROM unikate_inquiries WHERE id=$1',
+    [s66WithdrawInquiry],
+  )).rows[0];
+  const s66WithdrawWorkState = (await client.query(
+    'SELECT state,brief,result_kind,result_text FROM control_work_items WHERE id=$1', [s66WithdrawWork],
+  )).rows[0];
+  const s66WithdrawFavoriteCount = (await client.query(
+    'SELECT count(*)::int AS count FROM unikate_favorites WHERE listing_id=$1', [s66WithdrawListing.id],
+  )).rows[0].count;
+  const s66WithdrawWorkEvents = (await client.query(
+    "SELECT count(*)::int AS count FROM control_work_events WHERE work_id=$1 AND event='source_invalidated' AND actor_role='SYSTEM'",
+    [s66WithdrawWork],
+  )).rows[0].count;
+  const s66WithdrawAudit = (await client.query(
+    "SELECT count(*)::int AS count FROM unikate_audit_events WHERE owner_user_id=$1 AND listing_id=$2 AND event='withdrawn' AND reason='owner_withdrawn'",
+    [s66Admin, s66WithdrawListing.id],
+  )).rows[0].count;
+  check(s66WithdrawState.state === 'hidden' && s66WithdrawState.rights_withdrawn_at !== null
+      && s66WithdrawFavoriteCount === 0 && s66WithdrawInquiryState.contact_revoked_at !== null
+      && s66WithdrawInquiryState.contact_name === null && s66WithdrawInquiryState.contact_email === null
+      && s66WithdrawInquiryState.contact_phone === null && s66WithdrawWorkState.state === 'blocked'
+      && s66WithdrawWorkState.brief === null && s66WithdrawWorkState.result_kind === null
+      && s66WithdrawWorkState.result_text === null && s66WithdrawWorkEvents === 1 && s66WithdrawAudit === 1,
+    'S66_UNIKATE_RIGHTS_WITHDRAWAL_DID_NOT_REVOKE_OR_BLOCK');
+  console.log('PASS S66 PostgreSQL 16: craft favorites cascade on user/card deletion and disappear on status withdrawal; inquiry consents cascade with matches; Unikate media edits invalidate review and revoke derived access; listing deletion applies FK actions and minimal audit; rights withdrawal blocks and clears source-bound work, whose event history cascades on work deletion.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
