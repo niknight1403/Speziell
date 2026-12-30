@@ -35,6 +35,22 @@ assert candidate_manifest == {
     "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
     "distribution": "none", "install_scope": "owned-disposable-android-guest-only"
 }
+gate_report_path = out / "CANDIDATE_GATES.json"
+gate_report = json.loads(gate_report_path.read_text())
+assert gate_report.get("schema") == 1 and gate_report.get("status") == "passed"
+gates = gate_report.get("gates")
+assert isinstance(gates, dict)
+for gate_name in ("browser", "postgresql"):
+    gate = gates.get(gate_name)
+    assert isinstance(gate, dict) and gate.get("status") == "passed"
+    assert gate.get("required_cycles") == 2 and gate.get("completed_cycles") == 2
+    assert isinstance(gate.get("executed_pass_markers"), int) and gate["executed_pass_markers"] >= 2
+android_gate = gates.get("android_candidate")
+assert isinstance(android_gate, dict) and android_gate.get("status") == "passed"
+assert android_gate.get("required_cycles") == 2 and android_gate.get("completed_cycles") == 2
+assert android_gate.get("required_steps_per_cycle") == 11
+assert android_gate.get("required_steps") == 22 and android_gate.get("executed_steps") == 22
+assert android_gate.get("same_artifact_across_cycles") is True
 
 prior = out / "prior-preview.txt"
 prior_text = prior.read_text()
@@ -72,12 +88,13 @@ for number in (1, 2):
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})
     base = out / f"cycle{number}"
     proof = {}
-    for name in ("install.txt","installed-package.txt","launch.txt","app-live.xml","signup-ui.xml","studio-live.xml",
+    for name in ("guest-target-verified.txt","install.txt","installed-package.txt","launch.txt","app-live.xml","signup-ui.xml","studio-live.xml",
                  "candidate-artifact-verified.txt","candidate-test-manifest.json","installed-apk-sha256.txt",
                  "pilot-safe.txt","host-legal-status.json","offline.txt","offline-launch.txt","offline-ui.xml",
                  "recovered-network.txt","recovered-live.xml","recovered-signup.xml"):
         path = base / name
         proof[name] = digest(path)
+    assert (base / "guest-target-verified.txt").read_text().strip() == "PASS S119 install target is the sole owned disposable SpeziellTest emulator."
     assert (base / "candidate-test-manifest.json").read_bytes() == candidate_manifest_path.read_bytes()
     assert (base / "installed-apk-sha256.txt").read_text().strip() == apk_hash
     assert json.loads((base / "host-legal-status.json").read_text()) == {
@@ -104,6 +121,12 @@ manifest = {
     "apk": apk_name, "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
     "android_candidate_test_manifest": {"file": candidate_manifest_path.name, "sha256": digest(candidate_manifest_path),
                                          "distribution": candidate_manifest["distribution"], "install_scope": candidate_manifest["install_scope"]},
+    "candidate_gate_report": {
+        "file": gate_report_path.name, "sha256": digest(gate_report_path),
+        "browser": {"status": gates["browser"]["status"], "completed_cycles": gates["browser"]["completed_cycles"], "required_cycles": gates["browser"]["required_cycles"], "executed_pass_markers": gates["browser"]["executed_pass_markers"]},
+        "postgresql": {"status": gates["postgresql"]["status"], "completed_cycles": gates["postgresql"]["completed_cycles"], "required_cycles": gates["postgresql"]["required_cycles"], "executed_pass_markers": gates["postgresql"]["executed_pass_markers"]},
+        "android_candidate": {"status": android_gate["status"], "completed_cycles": android_gate["completed_cycles"], "required_cycles": android_gate["required_cycles"], "executed_steps": android_gate["executed_steps"], "required_steps": android_gate["required_steps"]}
+    },
     "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
     "transport_certificate_sha256": transport,
     "backend_acceptance": backend, "android_emulator_acceptance": android,

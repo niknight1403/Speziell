@@ -96,6 +96,8 @@ jobs:
           rm -rf "$RUNNER_TEMP/speziell-prior-beta3"
           (cd android-out && sha256sum -c SHA256SUMS)
           echo 'PASS two real emulator acceptance cycles on the exact signed APK.'
+      - name: Report Browser, PostgreSQL, and Android candidate gates
+        run: node scripts/internal-candidate-gates.mjs android-out --require-pass
       - name: Real isolated Android media picker and playback (fresh guest)
         if: ${{ always() && (steps.live_guest.outcome == 'success' || steps.live_guest.outcome == 'failure') }}
         run: |
@@ -172,7 +174,8 @@ jobs:
         if: failure()
         run: |
           set -euo pipefail
-          test -d android-out || exit 0
+          mkdir -p android-out
+          node scripts/internal-candidate-gates.mjs android-out
           cert=android/internal-delivery-beta3.pem
           fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
           test "$fingerprint" = 'EA:AA:2F:4B:E1:A8:89:3C:02:69:04:7B:76:0E:2D:B9:9A:84:06:CF:AC:6C:D8:F2:8A:E6'

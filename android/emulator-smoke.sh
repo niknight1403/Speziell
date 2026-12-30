@@ -12,7 +12,7 @@ CONNECTED_DEVICES="$("$ADB_BIN" devices | awk 'NR>1 && NF>=2 {print $1 " " $2}')
 AVD_NAME="$("$ADB_BIN" -s "$SERIAL" emu avd name | sed -n '1p' | tr -d '\r')"
 CONFIG_PRESENT=false
 if [[ -f "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini" && ! -L "$ANDROID_AVD_HOME/SpeziellTest.avd/config.ini" && -f "$ANDROID_AVD_HOME/SpeziellTest.ini" && ! -L "$ANDROID_AVD_HOME/SpeziellTest.ini" ]]; then CONFIG_PRESENT=true; fi
-node scripts/internal-android-artifact.mjs verify-guest "$RUNNER_TEMP" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$SERIAL" "$AVD_NAME" "$CONNECTED_DEVICES" "$CONFIG_PRESENT"
+node scripts/internal-android-artifact.mjs verify-guest "$RUNNER_TEMP" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$SERIAL" "$AVD_NAME" "$CONNECTED_DEVICES" "$CONFIG_PRESENT" | tee "$OUT/guest-target-verified.txt"
 adb() { "$ADB_BIN" -s "$SERIAL" "$@"; }
 PACKAGE=de.niknight1403.speziell.preview.beta4
 ACTIVITY="$PACKAGE/de.niknight1403.speziell.MainActivity"

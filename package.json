@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:android:candidate": "vitest run tests/android-candidate.test.ts",
+    "test:internal:candidate-gates": "vitest run tests/internal-candidate-gates.test.ts",
     "test:auth-browser": "node scripts/test-auth-browser.mjs",
     "test:refund-policy": "node scripts/test-refund-policy.mjs",
     "test:quotas-media": "node scripts/test-quotas-media.mjs",
