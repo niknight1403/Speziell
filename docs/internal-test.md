@@ -179,6 +179,33 @@ und internen DSN-Guards, Node-Syntaxprüfungen und `git diff --check` bestanden.
 Der separate vollständige interne E2E-Lauf bleibt am vorhandenen
 `S23_UPLOAD_STATUS_201_GOT_400` blockiert; dieser S117-Nachweis ersetzt ihn nicht.
 
+## S118: Cleanupfehler als BLOCKER mit Laufmarker
+
+`scripts/internal-test-cleanup.mjs` beendet zuerst den eigenen Appserver und die
+Test-DB-Verbindung. Nur wenn beides bestätigt wurde, stimmen eigene
+PostgreSQL-Identität und genau ein gespeicherter UUID-Laufmarker, wird exakt das
+eigene Schema entfernt und der dedizierte DB-Zustand erneut geprüft. Scheitert
+Stopp, Verbindungsschluss, Identitäts-/Markerprüfung, Schema-Drop oder Postflight,
+bleibt die Bereinigung nicht-grün; bei unsicherem Serverstopp wird das Schema
+nicht angefasst. `internal-test.mjs` gibt dafür nur
+`INTERNAL_TEST_CLEANUP_UNVERIFIED marker=<UUID>` aus, keine rohe Fehlermeldung.
+
+`npm run test:internal:cleanup` injiziert in einem eigenen Child-Prozess einen
+Fehler beim exakten `DROP SCHEMA` und verlangt Exitcode 1 mit dem zuvor gesetzten
+eigenen Marker. Der Test prüft die aufgezeichneten SQL-Befehle auf genau dieses
+Schema, keine Datenbank-weite Löschung, keinen Rohfehler-Canary und dass ein
+fehlgeschlagener Serverstopp jede Schema-Löschung verhindert. Zusätzlich
+kontrolliert er, dass die Docker-Hülle ausschließlich die beiden eigenen
+Container-IDs stoppt/entfernt und Cleanup-Blocker mit dem Laufmarker ausgibt.
+Der Probe-Test verwendet weder DB, Docker noch externe Netzwerkziele.
+
+`npm run test:internal:cleanup`, `npm run test:migration-integrity:postgres`,
+`npm test` (49 Dateien/349 Tests), Typecheck, Build, Fixture-/S115-Netzwerk-/DSN-
+Guards, Node-/Shell-Syntaxprüfungen und `git diff --check` bestanden. Der
+separate vollständige interne E2E-Lauf bleibt am S23-Fehler
+`S23_UPLOAD_STATUS_201_GOT_400` blockiert; S21/S22-Docker wurde mangels lokalem
+`postgres:16`-Image nicht gestartet.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige

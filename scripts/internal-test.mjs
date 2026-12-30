@@ -6,7 +6,8 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {readFile,readdir} from 'node:fs/promises';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection} from './internal-fixture-guard.mjs';
-import {formatInternalTestFailure} from './internal-test-report.mjs';
+import {formatInternalCleanupFailure,formatInternalTestFailure} from './internal-test-report.mjs';
+import {cleanupOwnedFixture} from './internal-test-cleanup.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {testBackupRestore,backupTargetPair} from './internal-backup-restore.mjs';
 import {testAccessibility} from './internal-accessibility.mjs';
@@ -332,22 +333,10 @@ try{
 }catch(e){
   error=formatInternalTestFailure(e);
 }finally{
-  try {
-    await stopChild(server);
-    if(db)await db.end();
-    if(created&&admin){
-      // Only remove the exact schema this process created, after its marker
-      // is checked on the original verified local database connection.
-      const schema=schemaIdentifier(target.schema);
-      const identity=(await admin.query('SELECT current_database() AS database,current_user AS role')).rows[0];
-      check(identity.database===target.database&&identity.role===target.role,'CLEANUP_IDENTITY_MISMATCH');
-      const markerRows=(await admin.query('SELECT run_id::text FROM '+schema+'.internal_fixture_run')).rows;
-      check(markerRows.length===1&&markerRows[0].run_id===marker,'CLEANUP_MARKER_MISMATCH');
-      await admin.query('DROP SCHEMA '+schema+' CASCADE');
-      await assertDedicatedEmptyDb(admin,target);
-      console.log('PASS own schema marker checked and only this fixture schema removed; dedicated DB empty.');
-    }
-  }catch{error='INTERNAL_TEST_CLEANUP_UNVERIFIED';}
-  finally{if(admin)await admin.end().catch(()=>{});}
+  let cleanup;
+  try{cleanup=await cleanupOwnedFixture({stopServer:()=>stopChild(server),db,admin,target,marker,created});}
+  catch{cleanup={ok:false,schemaRemoved:false};}
+  if(!cleanup.ok)error=formatInternalCleanupFailure(marker);
+  else if(cleanup.schemaRemoved)console.log('PASS own schema marker checked and only this fixture schema removed; dedicated DB empty.');
 }
 if(error){console.error(error);process.exitCode=1;}

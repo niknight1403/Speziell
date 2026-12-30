@@ -22,22 +22,23 @@ restore_password="$(openssl rand -hex 24)"
 if [[ "${CI:-}" == true ]]; then printf '::add-mask::%s\n' "$password" "$restore_password"; fi
 cid=''
 restore_cid=''
+cleanup_failure() { printf '%s marker=%s\n' "$1" "$suffix" >&2; }
 cleanup_one() {
   local own="$1" kind="$2"
   [[ -z "$own" ]] && return 0
-  [[ "$own" =~ ^[0-9a-f]{64}$ ]] || { echo 'INTERNAL_CONTAINER_ID_INVALID' >&2; return 1; }
+  [[ "$own" =~ ^[0-9a-f]{64}$ ]] || { cleanup_failure INTERNAL_CONTAINER_ID_INVALID; return 1; }
   docker_local stop -t 10 "$own" >/dev/null 2>&1 || true
   local remaining verified=0 attempt
   for attempt in $(seq 1 40); do
     if ! remaining="$(docker_local ps -a --no-trunc --filter "id=$own" --format '{{.ID}}' 2>/dev/null)"; then
-      echo 'INTERNAL_CONTAINER_CLEANUP_UNVERIFIED' >&2; return 1
+      cleanup_failure INTERNAL_CONTAINER_CLEANUP_UNVERIFIED; return 1
     fi
     if [[ -z "$remaining" ]]; then verified=1; break; fi
-    [[ "$remaining" == "$own" ]] || { echo 'INTERNAL_CONTAINER_ID_MISMATCH' >&2; return 1; }
+    [[ "$remaining" == "$own" ]] || { cleanup_failure INTERNAL_CONTAINER_ID_MISMATCH; return 1; }
     if [[ "$attempt" == 20 ]]; then docker_local rm -f "$own" >/dev/null 2>&1 || true; fi
     sleep .25
   done
-  [[ "$verified" == 1 ]] || { echo 'INTERNAL_CONTAINER_CLEANUP_FAILED' >&2; return 1; }
+  [[ "$verified" == 1 ]] || { cleanup_failure INTERNAL_CONTAINER_CLEANUP_FAILED; return 1; }
   if [[ "$kind" == source ]]; then echo 'PASS ephemeral dedicated PostgreSQL container removed.'
   else echo 'PASS S29 ephemeral dedicated restore PostgreSQL container removed.'; fi
 }

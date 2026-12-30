@@ -19,7 +19,8 @@
     "maintenance": "node --env-file-if-exists=.env scripts/maintenance.mjs",
     "privacy": "node --env-file-if-exists=.env scripts/privacy-request.mjs",
     "smoke:studio": "node scripts/smoke-studio.mjs",
-    "test:internal": "node scripts/test-synthetic-fixtures.mjs && node scripts/test-internal-network-guards.mjs && node scripts/test-internal-guards.mjs && node --import=./scripts/internal-network-preload.mjs scripts/internal-test.mjs",
+    "test:internal": "node scripts/test-synthetic-fixtures.mjs && node scripts/test-internal-cleanup.mjs && node scripts/test-internal-network-guards.mjs && node scripts/test-internal-guards.mjs && node --import=./scripts/internal-network-preload.mjs scripts/internal-test.mjs",
+    "test:internal:cleanup": "node scripts/test-internal-cleanup.mjs",
     "test:internal:docker": "bash scripts/internal-test-docker.sh",
     "test:migration-integrity:postgres": "node --import=./scripts/internal-network-preload.mjs scripts/test-migration-integrity-postgres.mjs"
   },

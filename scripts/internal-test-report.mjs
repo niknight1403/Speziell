@@ -23,6 +23,13 @@ export function formatInternalTestFailure(error) {
   return `INTERNAL_TEST_FAILURE:${safeErrorCode(error)}`;
 }
 
+const RUN_MARKER = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function formatInternalCleanupFailure(marker) {
+  const safeMarker = typeof marker === 'string' && RUN_MARKER.test(marker) ? marker : 'UNKNOWN';
+  return `INTERNAL_TEST_CLEANUP_UNVERIFIED marker=${safeMarker}`;
+}
+
 export function installSafeTestFailureHandler() {
   let reported = false;
   const report = (error) => {
