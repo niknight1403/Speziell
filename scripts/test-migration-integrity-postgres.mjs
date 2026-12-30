@@ -1723,6 +1723,16 @@ try {
         PORT: String(s90UiPort), BIND_HOST: '127.0.0.1', PUBLIC_URL: s90UiBase,
         MEDIA_URL: `${s90UiBase}/media`, INTAKE_URL: `${s90UiBase}/anfrage`, TRUST_PROXY_CIDRS: '',
         STRIPE_WEBHOOK_SECRET: '', LEGAL_IMPRINT_APPROVED: 'false', LEGAL_PRIVACY_APPROVED: 'false', PUBLIC_SIGNUP_APPROVED: 'false',
+        SPEZIELL_CAPABILITY_CONTENT_ENABLED: 'true',
+        SPEZIELL_CAPABILITY_CONTENT_ENDPOINT: 'https://synthetic.invalid/content',
+        SPEZIELL_CAPABILITY_CONTENT_TOKEN: 'S94_SYNTHETIC_CONTENT_TOKEN_NOT_REAL',
+        SPEZIELL_CAPABILITY_CONTENT_COST_POLICY: 'strict-free',
+        SPEZIELL_CAPABILITY_ENGINEERING_ENABLED: 'false',
+        SPEZIELL_CAPABILITY_BUILD_ENABLED: 'true',
+        SPEZIELL_CAPABILITY_ROUTING_ENABLED: 'true',
+        SPEZIELL_CAPABILITY_ROUTING_ENDPOINT: 'https://synthetic.invalid/routing',
+        SPEZIELL_CAPABILITY_ROUTING_TOKEN: 'S94_SYNTHETIC_ROUTING_TOKEN_NOT_REAL',
+        SPEZIELL_CAPABILITY_ROUTING_COST_POLICY: 'paid',
       };
       const s90UiServer = spawn(process.execPath, [resolve('dist/server.js')], {
         cwd: process.cwd(), env: s90UiEnv, stdio: ['ignore', 'ignore', 'ignore'],
@@ -1955,6 +1965,21 @@ try {
             "document.querySelectorAll('#control-center [data-control-metric]').length>0&&!!document.querySelector('#control-center .center-time')",
           ), 'S93_CENTER_DID_NOT_RECOVER_AFTER_DATABASE_RESTORATION');
           console.log('PASS S93 PostgreSQL/Chromium: an actual table-query failure returns a bounded 503; the refreshed UI shows no stale metrics or current timestamp, then reloads the live snapshot after database restoration.');
+
+          const s94Capabilities = await browser.evaluate(
+            "(()=>{const root=document.querySelector('#control-center');const states=Object.fromEntries(Array.from(root?.querySelectorAll('[data-control-capability]')||[]).map(n=>[n.dataset.controlCapability,n.dataset.controlState]));return {states,text:root?.innerText||''}})()",
+          );
+          check(s94Capabilities.states.craft === 'available_local'
+              && s94Capabilities.states.content === 'configured_unverified'
+              && s94Capabilities.states.engineering === 'disabled'
+              && s94Capabilities.states.build === 'blocked'
+              && s94Capabilities.states.routing === 'blocked'
+              && s94Capabilities.states.revenue === 'not_configured', 'S94_CAPABILITY_STATES_MISSING_OR_MISLEADING');
+          check(!s94Capabilities.text.includes('synthetic.invalid')
+              && !s94Capabilities.text.includes('S94_SYNTHETIC_CONTENT_TOKEN_NOT_REAL')
+              && !s94Capabilities.text.includes('S94_SYNTHETIC_ROUTING_TOKEN_NOT_REAL'),
+            'S94_CAPABILITY_CONFIGURATION_LEAKED_TO_UI');
+          console.log('PASS S94 Chromium/Capability Registry: local, unconfigured, disabled, blocked, and configured-unverified states are distinct; synthetic endpoint/token values stay hidden and the loopback-only browser observed no provider request.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
