@@ -9,6 +9,18 @@ Einordnung erstellt am `2026-12-30`, geprüft auf Basisrevision `337655aae5d9bdf
 | [Sprints 11–20](SPRINTS_11-20.md) | Frühere Funktionsübersicht. Die Liste beschreibt damalige Endpunkte und Dateien, nicht deren aktuellen Implementierungs- oder Teststatus. |
 | [Speziell Evolution S32–S41](SPEZIELL_EVOLUTION_S32-S41.md) | Historische Planung und damalige CI-/Kandidaten-Evidence. Die aufgeführten Pass-Angaben beziehen sich auf die jeweils genannten damaligen Revisionen und Läufe; sie sind keine aktuellen Testergebnisse oder Betriebsfreigaben. |
 
+## API- und Datenbanksicherheitsinvarianten
+
+Die Tabelle verlinkt aktuelle Implementierungs- und Testpfade als Einstiegspunkte. Sie dokumentiert, wo die Verträge liegen, nicht den Erfolg eines gerade ausgeführten Integrationslaufs.
+
+| Invariante | Implementierung | Tests |
+|---|---|---|
+| Rollen- und Routenautorisierung | [`src/routes/wishes.ts`](../src/routes/wishes.ts), [`src/routes/studio.ts`](../src/routes/studio.ts) | [`tests/authorization-matrix.test.ts`](../tests/authorization-matrix.test.ts) |
+| Bearer-Authentifizierung und CSRF-Grenze | [`src/auth/auth.ts`](../src/auth/auth.ts), [`src/routes/core.ts`](../src/routes/core.ts) | [`tests/auth.test.ts`](../tests/auth.test.ts), [`tests/csrf-auth.test.ts`](../tests/csrf-auth.test.ts) |
+| Sitzungswiderruf | [`src/auth/revocations.ts`](../src/auth/revocations.ts) | [`tests/session-revocation.test.ts`](../tests/session-revocation.test.ts) |
+| DB-Transaktionen und Rollback | [`src/db/transaction.ts`](../src/db/transaction.ts) | [`tests/db-transaction.test.ts`](../tests/db-transaction.test.ts) |
+| Migrationsreihenfolge und Checksum-Drift | [`src/db/migrationIntegrity.ts`](../src/db/migrationIntegrity.ts) | [`tests/migration-integrity.test.ts`](../tests/migration-integrity.test.ts) |
+
 ## Aktuelle lokale Testbefehle
 
 Diese Befehle sind die reproduzierbaren Einstiegspunkte des Repositorys. Ihre Nennung allein behauptet nicht, dass ein Lauf erfolgreich war; den jeweiligen Laufstatus separat festhalten.
