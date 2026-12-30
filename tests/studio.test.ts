@@ -45,7 +45,7 @@ describe('Dateiprüfung', () => {
     const real=checkFile(genuine)!;expect(decode(real.data).width).toBe(8);expect(real.data.includes('GEHEIM')).toBe(false);
     expect(checkFile(Buffer.from('<svg onload=alert(1)>'))).toBe(null);
     expect(checkFile(Buffer.alloc(0))).toBe(null);
-    expect(checkFile(Buffer.from('%PDF-1.7 x'))!.ext).toBe('pdf');
+    expect(checkFile(Buffer.from('%PDF-1.7\nx'))!.ext).toBe('pdf');
   });
   it('weist abgeschnittene Marker, ungültige Frame-Längen und übergroße Dimensionen vor dem Decode ab',()=>{
     const eoi=genuine.indexOf(EOI);expect(eoi).toBeGreaterThan(0);
@@ -57,6 +57,13 @@ describe('Dateiprüfung', () => {
     expect(checkFile(withFrameDimensions(genuine,0,8))).toBeNull();
     expect(checkFile(withFrameDimensions(genuine,2001,8))).toBeNull();
     expect(checkFile(withFrameDimensions(genuine,8,2001))).toBeNull();
+  });
+  it('prüft PDF-Headerform, ohne den Dokumentinhalt als PDF zu validieren',()=>{
+    const headerOnly=Buffer.from('%PDF-1.7\nkein echter PDF-Inhalt');
+    const accepted=checkFile(headerOnly);
+    expect(accepted).toMatchObject({mime:'application/pdf',ext:'pdf'});
+    expect(accepted?.data.equals(headerOnly)).toBe(true);
+    for(const fake of ['%PDF-','%PDF-1.x\nFake','%PDF-1.7 Fake','%PDF-not-a-document\n'])expect(checkFile(Buffer.from(fake))).toBeNull();
   });
 });
 

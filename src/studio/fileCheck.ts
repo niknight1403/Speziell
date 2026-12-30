@@ -2,6 +2,12 @@ import { decode, encode } from 'jpeg-js';
 
 const FRAME_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
+/** Recognize only the header shape; this does not parse or validate PDF contents. */
+function hasPdfHeader(input: Buffer): boolean {
+  if (input.length < 9 || input.subarray(0, 8).toString('latin1').match(/^%PDF-\d\.\d$/) === null) return false;
+  return input[8] === 0x0a || input[8] === 0x0d;
+}
+
 /** Check the JPEG frame header before the decoder allocates its pixel buffer. */
 function readFrameDimensions(input: Buffer): { width: number; height: number } | null {
   if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) return null;
@@ -85,6 +91,6 @@ export function checkFile(input: Buffer): { mime: 'image/jpeg' | 'application/pd
       return {mime:'image/jpeg',ext:'jpg',data};
     } catch { return null; }
   }
-  if (input.subarray(0, 5).toString('latin1') === '%PDF-') return { mime: 'application/pdf', ext: 'pdf', data: input };
+  if (hasPdfHeader(input)) return { mime: 'application/pdf', ext: 'pdf', data: input };
   return null;
 }
