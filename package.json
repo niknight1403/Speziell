@@ -8,6 +8,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
+    "check:staged-private-files": "node scripts/check-staged-private-files.mjs",
     "test": "vitest run",
     "test:android:candidate": "vitest run tests/android-candidate.test.ts",
     "test:internal:candidate-gates": "vitest run tests/internal-candidate-gates.test.ts",
