@@ -27,6 +27,7 @@ import { ControlWorkService } from '../dist/control-center/work.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 import { withInternalBrowser, waitFor } from './internal-browser.mjs';
 import { syntheticJpeg } from './synthetic-jpeg.mjs';
+import { testCraftQuality } from './internal-craft-quality.mjs';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -2562,6 +2563,98 @@ try {
           } finally {
             await s101Db.pool.end();
           }
+          const s102TabOrder = async (label) => {
+            const count = await browser.evaluate(
+              "(()=>{const nodes=Array.from(document.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex]')).filter(node=>{const closed=node.closest('details:not([open])');return node.tabIndex>=0&&!node.matches(':disabled')&&node.getClientRects().length&&getComputedStyle(node).visibility==='visible'&&!(node.matches('input[type=radio]')&&!node.checked)&&!node.closest('[aria-hidden=true]')&&(!closed||(node.matches('summary')&&node.parentElement===closed&&!node.parentElement.parentElement?.closest('details:not([open])')))});if(nodes.some(node=>node.tabIndex>0))return -1;nodes.forEach((node,index)=>node.setAttribute('data-s102-tab-stop',String(index)));return nodes.length;})()",
+            );
+            check(Number.isInteger(count) && count > 0 && count <= 250, `S102_${label}_FOCUSABLE_INVENTORY_INVALID`);
+            await browser.evaluate("document.body.setAttribute('tabindex','-1');document.body.focus();document.body.removeAttribute('tabindex');true");
+            for (let index = 0; index < count; index += 1) {
+              let focused;
+              for (let attempt = 0; attempt < 5; attempt += 1) {
+                await browser.keyboard('Tab');
+                focused = await browser.evaluate(
+                  `(()=>{const describe=node=>node?{order:node.getAttribute('data-s102-tab-stop'),tag:node.tagName,id:node.id,className:typeof node.className==='string'?node.className.slice(0,60):'',text:node.textContent.trim().replace(/\\s+/g,' ').slice(0,80),type:node.type||'',tabIndex:node.tabIndex,disabled:node.matches(':disabled'),inert:!!node.closest('[inert]'),hidden:!!node.closest('[hidden]'),ariaHidden:!!node.closest('[aria-hidden=true]'),display:getComputedStyle(node).display,visibility:getComputedStyle(node).visibility}:null;return {active:describe(document.activeElement),expected:describe(document.querySelector('[data-s102-tab-stop="${index}"]'))}})()`,
+                );
+                if (focused.active.order === String(index)) break;
+                check(index > 0 && focused.active.order === String(index - 1), `S102_${label}_DOM_TAB_ORDER_${index}_${JSON.stringify(focused)}`);
+              }
+              check(focused.active.order === String(index), `S102_${label}_DOM_TAB_ORDER_${index}_${JSON.stringify(focused)}`);
+            }
+            await browser.evaluate("document.querySelectorAll('[data-s102-tab-stop]').forEach(node=>node.removeAttribute('data-s102-tab-stop'));true");
+            return count;
+          };
+          await browser.logout('studio-token');
+          await browser.evaluate("sessionStorage.removeItem('token');true");
+          await browser.go('/');
+          await waitFor(() => browser.visible('#entry input[type=email]'), 'S102_APP_LOGIN_NOT_READY');
+          await s102TabOrder('APP_LOGIN');
+          await browser.evaluate(
+            `(()=>{const email=document.querySelector('#entry input[type=email]'),password=document.querySelector('#entry input[type=password]');if(!email||!password)throw Error('form');email.value=${JSON.stringify(s100AdminA.email)};password.value=${JSON.stringify(s100AdminA.password)};email.focus();return true})()`,
+          );
+          await browser.keyboard('Tab');
+          check(await browser.evaluate("document.activeElement.matches('#entry input[type=password]')"), 'S102_APP_LOGIN_PASSWORD_ORDER');
+          await browser.keyboard('Tab');
+          check(await browser.evaluate("document.activeElement.matches('#entry button[type=submit]')"), 'S102_APP_LOGIN_SUBMIT_ORDER');
+          await browser.keyboard('Enter');
+          await waitFor(() => browser.visible('#inquiry-list'), 'S102_APP_LOGIN_DID_NOT_REACH_HOME');
+          check(await browser.evaluate("document.activeElement.matches('#view h1,#view h2,#view h3')"), 'S102_APP_LOGIN_FOCUS_LOST');
+          const s102AppStops = await s102TabOrder('APP_HOME');
+          await browser.evaluate("document.body.setAttribute('tabindex','-1');document.body.focus();document.body.removeAttribute('tabindex');true");
+          let s102InquiryNavFocused = false;
+          for (let index = 0; index < s102AppStops; index += 1) {
+            await browser.keyboard('Tab');
+            if (await browser.evaluate("document.activeElement.matches('#section-nav [data-nav=inquiries]')")) {
+              s102InquiryNavFocused = true;
+              break;
+            }
+          }
+          check(s102InquiryNavFocused, 'S102_APP_NAV_NOT_KEYBOARD_REACHABLE');
+          await browser.keyboard('Enter');
+          await waitFor(() => browser.evaluate("document.activeElement.matches('#inquiry-list h2')"), 'S102_APP_NAVIGATION_FOCUS_LOST');
+          await browser.go('/studio');
+          await waitFor(() => browser.visible('#main input[type=email]'), 'S102_STUDIO_LOGIN_NOT_READY');
+          await s102TabOrder('STUDIO_LOGIN');
+          await browser.evaluate(
+            `(()=>{const email=document.querySelector('#main input[type=email]'),password=document.querySelector('#main input[type=password]');if(!email||!password)throw Error('form');email.value=${JSON.stringify(s100AdminA.email)};password.value=${JSON.stringify(s100AdminA.password)};email.focus();return true})()`,
+          );
+          await browser.keyboard('Tab');
+          check(await browser.evaluate("document.activeElement.matches('#main input[type=password]')"), 'S102_STUDIO_LOGIN_PASSWORD_ORDER');
+          await browser.keyboard('Tab');
+          check(await browser.evaluate("document.activeElement.matches('#main button[type=submit]')"), 'S102_STUDIO_LOGIN_SUBMIT_ORDER');
+          await browser.keyboard('Enter');
+          await waitFor(() => browser.visible('#control-work-section'), 'S102_STUDIO_LOGIN_DID_NOT_REACH_ADMIN');
+          check(await browser.evaluate("document.activeElement.matches('#main h1,#main h2,#main h3')"), 'S102_STUDIO_LOGIN_FOCUS_LOST');
+          const s102StudioStops = await s102TabOrder('STUDIO_ADMIN');
+          await browser.evaluate("document.body.setAttribute('tabindex','-1');document.body.focus();document.body.removeAttribute('tabindex');true");
+          let s102PilotNavFocused = false;
+          for (let index = 0; index < s102StudioStops; index += 1) {
+            await browser.keyboard('Tab');
+            if (await browser.evaluate("document.activeElement.matches('button')&&document.activeElement.textContent.trim()==='Pilot öffnen'")) {
+              s102PilotNavFocused = true;
+              break;
+            }
+          }
+          check(s102PilotNavFocused, 'S102_STUDIO_NAV_NOT_KEYBOARD_REACHABLE');
+          await browser.keyboard('Enter');
+          await waitFor(() => browser.visible('#pilot-audit-history'), 'S102_STUDIO_NAVIGATION_FAILED');
+          check(await browser.evaluate("document.activeElement.matches('#main h1,#main h2,#main h3')"), 'S102_STUDIO_NAVIGATION_FOCUS_LOST');
+          const s102Customer = await s92CreateAccount('s102-media-customer', 'CUSTOMER');
+          const s102FakeAccount = async (accountRole) => {
+            const id = randomUUID();
+            const email = `s102-media-${accountRole.toLowerCase()}-${randomUUID()}@example.invalid`;
+            const password = randomBytes(24).toString('base64url');
+            await client.query('INSERT INTO users(id,email,password_hash,role) VALUES($1,$2,$3,$4)',
+              [id, email, await hashPassword(password), accountRole]);
+            return { id, email, password, role: accountRole };
+          };
+          await testCraftQuality({
+            db: { query: (sql, params) => client.query(sql, params) },
+            base: s90UiBase,
+            accounts: [s102Customer, s92Admin],
+            fakeAccount: s102FakeAccount,
+          });
+          console.log('PASS S102 Chromium: actual Tab traversal matches visible DOM order on app/Studio login and authenticated App/Studio screens; keyboard navigation returns focus to destination headings, and the real synthetic Craft preview keyboard-close regression restores focus to its opener.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
