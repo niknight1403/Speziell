@@ -25,6 +25,7 @@
     "smoke:studio": "node scripts/smoke-studio.mjs",
     "test:internal": "node scripts/test-synthetic-fixtures.mjs && node scripts/test-internal-cleanup.mjs && node scripts/test-internal-network-guards.mjs && node scripts/test-internal-guards.mjs && node --import=./scripts/internal-network-preload.mjs scripts/internal-test.mjs",
     "report:internal": "node scripts/internal-run-report.mjs",
+    "report:sprint-evidence": "node scripts/sprint-evidence-report.mjs",
     "test:internal:cleanup": "node scripts/test-internal-cleanup.mjs",
     "test:internal:docker": "bash scripts/internal-test-docker.sh",
     "test:migration-integrity:postgres": "node --import=./scripts/internal-network-preload.mjs scripts/test-migration-integrity-postgres.mjs"
