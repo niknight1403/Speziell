@@ -19,13 +19,14 @@ import { controlBusinessRoutes } from './routes/controlBusiness.js';
 import { controlWorkRoutes } from './routes/controlWork.js';
 import { webRoutes } from './routes/web.js';
 import { sendSafeApiError } from './db/apiError.js';
+import { safeLoggerOptions } from './logger.js';
 
 const config = parseStartupConfig(process.env);
 const secret = config.authSecret;
 const publicUrl = config.publicUrl;
 const { db, pool } = createDb(config.databaseUrl);
 const getAuthUser = createGetAuthUser(db, secret);
-const app = Fastify({logger:{redact:{paths:['req.headers.authorization','req.headers.cookie','res.headers["set-cookie"]','req.body.password','req.body.token'],censor:'[redacted]'}}, trustProxy: config.trustedProxy });
+const app = Fastify({logger:safeLoggerOptions(), trustProxy: config.trustedProxy });
 
 app.setErrorHandler((err, request, reply) => {
   return sendSafeApiError(err, reply, request.log);
