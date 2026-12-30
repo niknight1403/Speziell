@@ -4,7 +4,7 @@ import {ShowcaseError} from '../showcase/showcaseService.js';
 export const denialReasons=['rights_unverified','privacy','quality','other'] as const;
 export type ReviewReason='reviewed'|typeof denialReasons[number];
 export async function moderationActor(tx:DbExecutor,actor:Actor,reason:string){
-  await tx.query("SELECT set_config('speziell.craft_actor',$1,true),set_config('speziell.craft_reason',$2,true)",[actor.role,reason]);
+  await tx.query("SELECT set_config('speziell.craft_actor',$1,true),set_config('speziell.craft_actor_user_id',$2,true),set_config('speziell.craft_reason',$3,true)",[actor.role,actor.userId,reason]);
 }
 export function checkReason(approved:boolean,reason:ReviewReason){
   if(approved ? reason!=='reviewed' : !denialReasons.includes(reason as typeof denialReasons[number]))throw new ShowcaseError(400,'VALIDATION_FAILED');

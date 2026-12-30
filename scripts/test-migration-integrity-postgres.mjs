@@ -1209,6 +1209,83 @@ try {
     await s86App.close();
   }
   console.log('PASS S86 real loopback PostgreSQL HTTP: committed edits reject stale GET/HEAD; GET and HEAD hold FOR SHARE through onSend, and concurrent edit/revoke wait until response completion.');
+
+  const s87OtherUser = await s66User('craft-second-owner', 'SPECIALIST');
+  const s87OtherProfile = (await client.query(
+    'INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+    [s87OtherUser, 'S87 Synthetic Studio B', '20095', 'Hamburg', 53.55, 10.0, 20],
+  )).rows[0].id;
+  const s87CardId = randomUUID();
+  const s87Bytes = Buffer.from('S87_SYNTHETIC_PRIVATE_MEDIA_B');
+  const s87Digest = createHash('sha256').update(s87Bytes).digest('hex');
+  await client.query(
+    `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest)
+     VALUES ($1,$2,'eigene-innovation','S87 Synthetic owner B','Synthetic S87 owner-binding test media.','image/jpeg',$3,$4)`,
+    [s87CardId, s87OtherProfile, s87Bytes, s87Digest],
+  );
+  const s87BoundOwner = (await client.query(
+    'SELECT owner_user_id FROM craft_cards WHERE id=$1', [s87CardId],
+  )).rows[0]?.owner_user_id;
+  check(s87BoundOwner === s87OtherUser, 'S87_CARD_OWNER_NOT_BOUND_TO_PROFILE_USER');
+  const s87Service = new CraftService(privacyDb.db);
+  const s87OwnerEdit = await s87Service.edit({ userId: s87OtherUser, role: 'SPECIALIST' }, s87CardId, {
+    category: 'eigene-innovation', title: 'S87 Synthetic owner B edited',
+    description: 'Synthetic S87 second-owner update through the real service.', rights: true,
+    revision: 1, moderationRevision: 1,
+  });
+  check(s87OwnerEdit.revision === 2, 'S87_VALID_OWNER_UPDATE_REJECTED');
+
+  const s87Snapshot = async () => {
+    const row = (await client.query(
+      'SELECT specialist_id,owner_user_id,title,data,digest,revision,moderation_revision,status FROM craft_cards WHERE id=$1',
+      [s87CardId],
+    )).rows[0];
+    const events = (await client.query(
+      "SELECT count(*)::int AS count FROM craft_moderation_events WHERE entity_type='card' AND entity_id=$1",
+      [s87CardId],
+    )).rows[0].count;
+    return { row, events };
+  };
+  const s87RejectUnchanged = async (label, sql, values, expectedSqlState, actorUserId) => {
+    const before = await s87Snapshot();
+    await client.query('BEGIN');
+    try {
+      if (actorUserId) {
+        await client.query(
+          "SELECT set_config('speziell.craft_actor','SPECIALIST',true),set_config('speziell.craft_actor_user_id',$1,true)",
+          [actorUserId],
+        );
+      }
+      let rejection;
+      try { await client.query(sql, values); } catch (error) { rejection = error; }
+      check(rejection?.code === expectedSqlState, `${label}_DB_REJECTION_MISMATCH`);
+    } finally {
+      await client.query('ROLLBACK');
+    }
+    const after = await s87Snapshot();
+    check(after.row && before.row.specialist_id === after.row.specialist_id
+        && before.row.owner_user_id === after.row.owner_user_id && before.row.title === after.row.title
+        && before.row.data.equals(after.row.data) && before.row.digest === after.row.digest
+        && before.row.revision === after.row.revision && before.row.moderation_revision === after.row.moderation_revision
+        && before.row.status === after.row.status && before.events === after.events,
+      `${label}_CHANGED_ROW_OR_HISTORY`);
+  };
+  const s87BadInsertId = randomUUID();
+  const s87BadBytes = Buffer.from('S87_SYNTHETIC_INVALID_OWNER_PAIR');
+  await s87RejectUnchanged('S87_COMPOSITE_FK',
+    `INSERT INTO craft_cards(id,specialist_id,owner_user_id,category,title,description,mime,data,digest)
+     VALUES ($1,$2,$3,'eigene-innovation','S87 Invalid owner pair','Synthetic invalid owner pair for S87.','image/jpeg',$4,$5)`,
+    [s87BadInsertId, s87OtherProfile, s66CraftSpecialistUser, s87BadBytes, createHash('sha256').update(s87BadBytes).digest('hex')],
+    '23503');
+  await s87RejectUnchanged('S87_OWNER_PAIR_IMMUTABLE',
+    'UPDATE craft_cards SET specialist_id=$2,owner_user_id=$3 WHERE id=$1',
+    [s87CardId, s66CraftSpecialist, s66CraftSpecialistUser], '23514');
+  await s87RejectUnchanged('S87_FOREIGN_OWNER_UPDATE',
+    "UPDATE craft_cards SET title='S87 rejected foreign edit' WHERE id=$1",
+    [s87CardId], '23514', s66CraftSpecialistUser);
+  await s87RejectUnchanged('S87_FOREIGN_OWNER_DELETE',
+    'DELETE FROM craft_cards WHERE id=$1', [s87CardId], '23514', s66CraftSpecialistUser);
+  console.log('PASS S87 PostgreSQL 16: two synthetic specialists bind cards to profile/user pairs; mismatched composite-FK inserts, owner-pair reassignment, and foreign-owner update/delete are rejected with the card and audit history unchanged.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

@@ -68,7 +68,7 @@ export class CraftService {
       const same=await tx.query<{id:string}>('SELECT id FROM craft_cards WHERE specialist_id=$1 AND digest=$2',[id,digest]);
       if(same.rows[0])throw new ShowcaseError(409,'CRAFT_DUPLICATE');
       checkUsage((await tx.query<Usage>(usageSql,[id])).rows[0]!,data.length);
-      const saved=await tx.query<{id:string}>(`INSERT INTO craft_cards(specialist_id,category,title,description,mime,data,digest,materials,technique,applications) SELECT id,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM specialist_profiles WHERE id=$1 AND user_id=$2 RETURNING id`,[id,actor.userId,category,title,description,input.mime,data,digest,materials,technique,applications]);
+      const saved=await tx.query<{id:string}>(`INSERT INTO craft_cards(specialist_id,owner_user_id,category,title,description,mime,data,digest,materials,technique,applications) SELECT id,user_id,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM specialist_profiles WHERE id=$1 AND user_id=$2 RETURNING id`,[id,actor.userId,category,title,description,input.mime,data,digest,materials,technique,applications]);
       if(!saved.rows[0])throw new ShowcaseError(404,'NOT_FOUND');
       return {id:saved.rows[0].id,status:'pending',revision:1,moderationRevision:1};
     });
