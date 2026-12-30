@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
 import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {assertExactRelationInventory} from '../dist/db/schemaInventory.js';
+import {compareRestoreStructures} from '../dist/db/restoreSchemaComparison.js';
 import {canonicalJson} from '../dist/pilot/evidence.js';
 import {tokenDigest} from '../dist/auth/auth.js';
 
@@ -114,50 +115,6 @@ async function hashDatabase(client,target){
   const manifest={relations,tables:data,views,sequences:seq,structureSha256:sha(canonicalJson(structure)),imageSha256:sha(canonicalJson(imageHashes)),imageCount:images.length};
   return {manifest,structure,relations,digest:sha(canonicalJson(manifest)),rows:Object.values(data).reduce((n,t)=>n+t.count,0),tableCount:tables.length};
 }
-// PostgreSQL's dump/reparse of the known readiness view can flatten a nested
-// mutually associative AND group. Accept only exactly one redundant matching
-// parenthesis pair, with the enclosed expression and its parent both positive
-// AND groups, no OR/NOT at their own level, and the group as a whole operand.
-// No generic whitespace/parenthesis stripping or arbitrary view differences.
-function parens(sql){
-  const stack=[],pairs=[];let quote=null;
-  for(let i=0;i<sql.length;i++){
-    const c=sql[i];
-    if(quote){if(c===quote){if(sql[i+1]===quote)i++;else quote=null;}continue;}
-    if(c==="'"||c==='"'){quote=c;continue;}
-    if(c==='(')stack.push(i);
-    if(c===')'){const open=stack.pop();if(open===undefined)return [];pairs.push({open,close:i,parent:stack.at(-1)});}
-  }
-  return stack.length||quote?[]:pairs;
-}
-function topWords(sql){
-  let depth=0,quote=null,words=[];
-  for(let i=0;i<sql.length;i++){
-    const c=sql[i];if(quote){if(c===quote){if(sql[i+1]===quote)i++;else quote=null;}continue;}
-    if(c==="'"||c==='"'){quote=c;continue;}
-    if(c==='('){depth++;continue;}if(c===')'){depth--;continue;}
-    if(depth===0&&/[a-zA-Z_]/.test(c)){let j=i+1;while(j<sql.length&&/[a-zA-Z0-9_]/.test(sql[j]))j++;words.push(sql.slice(i,j).toUpperCase());i=j-1;}
-  }
-  return words;
-}
-function associativeAndOnly(a,b){
-  const [long,short]=a.length>b.length?[a,b]:[b,a];
-  if(long.length-short.length!==2)return false;
-  const begin=long.indexOf('AS enabled,'),end=long.indexOf('AS profile_valid',begin);
-  if(begin<0||end<=begin)return false;
-  const pairs=parens(long);
-  for(const pair of pairs){
-    if(pair.parent===undefined||pair.open<begin||pair.close>=end)continue;
-    if(long.slice(0,pair.open)+long.slice(pair.open+1,pair.close)+long.slice(pair.close+1)!==short)continue;
-    const parent=pairs.find(x=>x.open===pair.parent);
-    if(!parent)continue;
-    const inside=topWords(long.slice(pair.open+1,pair.close)),outside=topWords(long.slice(parent.open+1,parent.close));
-    if(!inside.includes('AND')||!outside.includes('AND')||inside.some(x=>x==='OR'||x==='NOT')||outside.some(x=>x==='OR'||x==='NOT'))continue;
-    const before=long.slice(parent.open+1,pair.open).trim(),after=long.slice(pair.close+1,parent.close).trim();
-    if((!before||/\bAND$/i.test(before))&&(!after||/^AND\b/i.test(after)))return true;
-  }
-  return false;
-}
 function compareDatabases(source,restored){
   assertExactRelationInventory(source.relations,restored.relations);
   const left=source.manifest,right=restored.manifest;
@@ -168,14 +125,15 @@ function compareDatabases(source,restored){
     throw new Error('S29_FINGERPRINT_MISMATCH_'+category);
   }
   if(ls===rs)return source.digest;
-  const l=new Map(source.structure.map(x=>[x.kind+':'+x.key,x.definition]));
-  const r=new Map(restored.structure.map(x=>[x.kind+':'+x.key,x.definition]));
-  const keys=[...new Set([...l.keys(),...r.keys()])],diff=keys.filter(k=>l.get(k)!==r.get(k));
-  const viewKey='view:specialist_niche_readiness';
-  if(diff.length!==1||diff[0]!==viewKey||!associativeAndOnly(l.get(viewKey)??'',r.get(viewKey)??'')){
-    console.log('S29 STRUCTURE DIFFERENCE '+diff.slice(0,8).map(x=>x.replace(/[^a-zA-Z0-9_ :(),.-]/g,'?')).join(','));
+  const comparison=compareRestoreStructures(source.structure,restored.structure);
+  if(comparison.acceptedNormalization!=='specialist_niche_readiness_associative_and'){
+    const differences=comparison.differences.map(({kind,key,status})=>({kind,key:key.replace(/[^a-zA-Z0-9_ :(),.-]/g,'?'),status}));
+    console.log(`S123 RESTORE STRUCTURE DIFFERENCES ${JSON.stringify(differences)}`);
     throw new Error('S29_FINGERPRINT_MISMATCH_STRUCTURE');
   }
+  const l=new Map(source.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+  const r=new Map(restored.structure.map(x=>[x.kind+':'+x.key,x.definition]));
+  const viewKey='view:specialist_niche_readiness';
   // Both manifests have identical view values and output-column fingerprints.
   // Choose the shorter (constant associative) representation for the single
   // proven PostgreSQL deparse/reparse difference. All other definitions exact.
@@ -206,7 +164,15 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     await reject('UNSAFE_INTERNAL_TEST_DSN',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_DATABASE_URL:unsafe.href},target));
     await reject('S29_RESTORE_MUST_BE_DISTINCT',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_DATABASE_URL:target.adminDsn},target));
     await reject('S29_RESTORE_MUST_BE_DISTINCT',()=>backupTargetPair({...process.env,SPEZIELL_INTERNAL_TEST_RESTORE_CONTAINER_ID:pair.sourceId},target));
-    check(associativeAndOnly('SELECT x AS enabled, ((a AND b) AND c) AS profile_valid','SELECT x AS enabled, (a AND b AND c) AS profile_valid')&&!associativeAndOnly('SELECT x AS enabled, ((a OR b) AND c) AS profile_valid','SELECT x AS enabled, (a OR b AND c) AS profile_valid')&&!associativeAndOnly('SELECT ((a AND b) AND c) AS other','SELECT (a AND b AND c) AS other'),'S29_AND_NORMALIZATION_CONTROL_FAILED');
+    const readinessKey='specialist_niche_readiness';
+    const readinessExpected={kind:'view',key:readinessKey,definition:'SELECT x AS enabled, ((a AND b) AND c) AS profile_valid'};
+    const readinessActual={...readinessExpected,definition:'SELECT x AS enabled, (a AND b AND c) AS profile_valid'};
+    const normalized=compareRestoreStructures([readinessExpected],[readinessActual]);
+    const orChanged=compareRestoreStructures([{...readinessExpected,definition:'SELECT x AS enabled, ((a OR b) AND c) AS profile_valid'}],[{...readinessActual,definition:'SELECT x AS enabled, (a OR b AND c) AS profile_valid'}]);
+    const otherView=compareRestoreStructures([{...readinessExpected,key:'other_view'}],[{...readinessActual,key:'other_view'}]);
+    const extraDrift=compareRestoreStructures([readinessExpected,{kind:'constraint',key:'users.users_email_key',definition:'UNIQUE (email)'}],[readinessActual,{kind:'constraint',key:'users.users_email_key',definition:'UNIQUE (lower(email))'}]);
+    check(normalized.acceptedNormalization==='specialist_niche_readiness_associative_and'&&orChanged.acceptedNormalization===null&&
+      otherView.acceptedNormalization===null&&extraDrift.acceptedNormalization===null,'S123_AND_NORMALIZATION_CONTROL_FAILED');
     await binding(target,pair.sourceId,pair.marker,'source');await binding(pair.restore,pair.restoreId,pair.marker,'restore');
     await reject('S29_DOCKER_OWNERSHIP_MISMATCH',()=>binding(pair.restore,pair.sourceId,pair.marker,'restore'));
     await assertSchemaConnection(db,target);
