@@ -12,6 +12,9 @@ import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolate
 import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
+import { createDb } from '../dist/db/pool.js';
+import { createGetAuthUser } from '../dist/routes/core.js';
+import { createToken, tokenDigest } from '../dist/auth/auth.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -253,6 +256,62 @@ try {
   check((await client.query("SELECT to_regclass('s42_pending_must_not_run')::text AS relation")).rows[0].relation === null,
     'S51_PENDING_PREFLIGHT_EXECUTED_MIGRATION');
   console.log('PASS S51 read-only PostgreSQL preflight reported ready and pending states inside READ ONLY transactions without changing the ledger or running DDL.');
+
+  const s55UserId = (await client.query(
+    'INSERT INTO users(email,password_hash,role) VALUES ($1,$2,$3) RETURNING id',
+    [`s55-race-${suffix}@example.invalid`, 'synthetic-s55-hash', 'CUSTOMER'],
+  )).rows[0].id;
+  const s55Secret = randomBytes(32).toString('hex');
+  const s55Token = createToken(s55UserId, s55Secret);
+  const s55Digest = tokenDigest(s55Token);
+  const s55Db = createDb(databaseUrl);
+  const revoker = new pg.Client({ connectionString: databaseUrl, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  let revocationOpen = false;
+  let signalLockAttempt;
+  const lockAttemptStarted = new Promise((resolveSignal) => { signalLockAttempt = resolveSignal; });
+  try {
+    await revoker.connect();
+    await revoker.query('BEGIN');
+    revocationOpen = true;
+    await revoker.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [s55Digest]);
+    await revoker.query(
+      'INSERT INTO revoked_sessions (token_hash,expires_at) VALUES ($1,to_timestamp($2)) ON CONFLICT DO NOTHING',
+      [s55Digest, Math.floor(Date.now() / 1000) + 12 * 3600],
+    );
+
+    const instrumentedAuthDb = {
+      query: (...args) => s55Db.db.query(...args),
+      transaction: (operation) => s55Db.db.transaction((tx) => operation({
+        query: (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) signalLockAttempt();
+          return tx.query(sql, params);
+        },
+      })),
+    };
+    const getAuthUser = createGetAuthUser(instrumentedAuthDb, s55Secret);
+    const inFlightAuth = getAuthUser({ headers: { authorization: `Bearer ${s55Token}` } });
+    await lockAttemptStarted;
+    let observedWait = false;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const wait = (await client.query(
+        "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%'",
+      )).rows[0];
+      if (wait.count > 0) { observedWait = true; break; }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+    }
+    check(observedWait, 'S55_AUTH_DID_NOT_WAIT_FOR_REVOCATION_LOCK');
+    await revoker.query('COMMIT');
+    revocationOpen = false;
+    check(await inFlightAuth === null, 'S55_STALE_AUTHORIZATION_SUCCEEDED');
+    check((await client.query('SELECT count(*)::int AS count FROM revoked_sessions WHERE token_hash=$1', [s55Digest])).rows[0].count === 1,
+      'S55_REVOCATION_NOT_COMMITTED');
+  } finally {
+    if (revocationOpen) await revoker.query('ROLLBACK').catch(() => {});
+    await revoker.end().catch(() => {});
+    await s55Db.pool.end().catch(() => {});
+  }
+  console.log('PASS S55 concurrent PostgreSQL transaction held the token advisory lock; the waiting auth recheck observed the committed revocation and denied stale access.');
+
   const originalDigest = digests.get(first);
   const probeLedgerCount = (await client.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n;
   await client.query('UPDATE schema_migrations SET checksum=$2 WHERE name=$1', [first, '0'.repeat(64)]);

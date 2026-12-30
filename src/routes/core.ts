@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { createToken, hashPassword, readAuthorization, verifyPassword } from '../auth/auth.js';
-import type { DbExecutor } from '../billing/entitlementService.js';
+import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
 import { readSpecialistReadiness } from '../studio/readiness.js';
@@ -15,10 +15,13 @@ export function createGetAuthUser(db: DbExecutor, secret: string) {
     const session=readAuthorization(request.headers['authorization'],secret,request.raw?.rawHeaders);
     if(!session)return null;
     // Role stays database-authoritative; a revoked or deleted identity never authenticates.
-    const {rows}=await db.query<{role:Actor['role']}>(
-      `SELECT role FROM users WHERE id=$1 AND NOT EXISTS
-        (SELECT 1 FROM revoked_sessions WHERE token_hash=$2)`,[session.userId,session.digest]);
-    return rows[0]&&['CUSTOMER','SPECIALIST','ADMIN'].includes(rows[0].role)?{userId:session.userId,role:rows[0].role}:null;
+    return inTransaction(db,async(tx)=>{
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[session.digest]);
+      const {rows}=await tx.query<{role:Actor['role']}>(
+        `SELECT role FROM users WHERE id=$1 AND NOT EXISTS
+          (SELECT 1 FROM revoked_sessions WHERE token_hash=$2)`,[session.userId,session.digest]);
+      return rows[0]&&['CUSTOMER','SPECIALIST','ADMIN'].includes(rows[0].role)?{userId:session.userId,role:rows[0].role}:null;
+    });
 
   };
 }
@@ -86,8 +89,11 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     if(!session)return reply.code(401).send({error:'UNAUTHORIZED'});
     try{
       // Idempotent even after successful prior revocation, with the original expiry.
-      await db.query('INSERT INTO revoked_sessions (token_hash,expires_at) VALUES ($1,to_timestamp($2)) ON CONFLICT DO NOTHING',
-        [session.digest,session.expiresAtSec]);
+      await inTransaction(db,async(tx)=>{
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[session.digest]);
+        await tx.query('INSERT INTO revoked_sessions (token_hash,expires_at) VALUES ($1,to_timestamp($2)) ON CONFLICT DO NOTHING',
+          [session.digest,session.expiresAtSec]);
+      });
       return reply.code(200).send({revoked:true});
     }catch{
       request.log.error('Serverseitige Sitzungsabmeldung fehlgeschlagen');
