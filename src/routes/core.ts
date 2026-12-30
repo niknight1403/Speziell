@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { createToken, hashPassword, readAuthorization, verifyPassword } from '../auth/auth.js';
+import { loginRateLimitKey } from '../auth/loginRateLimit.js';
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
 import { legalStatus, publicSignupAllowed, readLegalConfig, type LegalEnv } from '../legal/config.js';
@@ -72,7 +73,7 @@ export const coreRoutes: FastifyPluginAsync<CoreRouteOptions> = async (app: Fast
     reply.header('cache-control','private, no-store');
     const body = Login.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'VALIDATION_FAILED' });
-    if (!allowAuth(`login:${request.ip}:${body.data.email}`)) return reply.code(429).send({ error: 'RATE_LIMITED' });
+    if (!allowAuth(loginRateLimitKey(request.ip, body.data.email))) return reply.code(429).send({ error: 'RATE_LIMITED' });
     const { rows } = await db.query<{ id: string; password_hash: string }>(
       'SELECT id, password_hash FROM users WHERE email = $1', [body.data.email]);
     if (!rows[0] || !(await verifyPassword(body.data.password, rows[0].password_hash))) {
