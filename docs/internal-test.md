@@ -80,6 +80,28 @@ und PUBLIC_SIGNUP_APPROVED bleiben im Test explizit false.
    entfernt. Bei unklarer Identität/Marker oder nicht verifizierter Bereinigung
    bricht der Lauf ab und meldet den Blocker, keine pauschale Löschung.
 
+## S113: parallele E2E-Fixtures
+
+Mit `SPEZIELL_INTERNAL_TEST_S113_ONLY=1` endet der reale interne Lauf nach den
+S21-/S22-Prüfungen. Die späteren Suiten werden dabei ausdrücklich übersprungen;
+der übliche `finally`-Pfad prüft trotzdem die DB-Identität und UUID-Marker, löscht
+nur das eigene Schema und beendet die eigenen Container. Für die parallele
+Abnahme zwei Prozesse gleichzeitig starten:
+
+```bash
+SPEZIELL_INTERNAL_TEST=1 SPEZIELL_INTERNAL_TEST_S113_ONLY=1 npm run test:internal:docker &
+first=$!
+SPEZIELL_INTERNAL_TEST=1 SPEZIELL_INTERNAL_TEST_S113_ONLY=1 npm run test:internal:docker &
+second=$!
+wait "$first"; first_status=$?
+wait "$second"; second_status=$?
+test "$first_status" -eq 0 && test "$second_status" -eq 0
+```
+
+Das ist ein gezielter Isolationsnachweis und ersetzt nicht den vollständigen
+`npm run test:internal:docker`-Lauf. Der Browser-Harness verwendet `CHROME_BIN`,
+falls gesetzt, sonst `google-chrome`, `chromium` oder `chromium-browser`.
+
 ## Grenzen
 
 S21 beweist reproduzierbaren isolierten Einstieg; noch keine vollständige

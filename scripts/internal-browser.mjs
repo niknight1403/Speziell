@@ -11,8 +11,14 @@ export async function waitFor(fn,label,timeout=20000){
   do{try{const result=await fn();if(result)return result;}catch{}await sleep(200);}while(Date.now()<end);
   throw new Error(label);
 }
-const browserEnv=()=>Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','XDG_RUNTIME_DIR','SYSTEMROOT'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-const chromePath=()=>process.env.CHROME_BIN||execFileSync('which',['google-chrome'],{encoding:'utf8',env:browserEnv()}).trim();
+const browserEnv=(env=process.env)=>Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','XDG_RUNTIME_DIR','SYSTEMROOT'].filter(k=>env[k]).map(k=>[k,env[k]]));
+export function chromePath(env=process.env,run=execFileSync){
+  if(typeof env.CHROME_BIN==='string'&&env.CHROME_BIN)return env.CHROME_BIN;
+  for(const candidate of ['google-chrome','chromium','chromium-browser']){
+    try{const found=run('which',[candidate],{encoding:'utf8',env:browserEnv(env)}).trim();if(found)return found;}catch{}
+  }
+  throw new Error('CHROME_NOT_FOUND');
+}
 export async function withInternalBrowser(base,work) {
   const origin=new URL(base);
   if(origin.protocol!=='http:'||origin.hostname!=='127.0.0.1'||!origin.port||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password) throw new Error('BROWSER_NOT_LOOPBACK');

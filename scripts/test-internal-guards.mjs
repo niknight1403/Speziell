@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {internalTarget,isolatedDsn,schemaIdentifier} from './internal-fixture-guard.mjs';
+import {chromePath} from './internal-browser.mjs';
 // Synthetic parser inputs only. No connection is attempted by these tests.
 const parserOnly=randomBytes(24).toString('hex');
 const env={SPEZIELL_INTERNAL_TEST:'1',
@@ -10,6 +11,11 @@ const valid=internalTarget(env);
 assert.equal(valid.database,'speziell_internal_test_fixturedb');
 assert.equal(new URL(isolatedDsn(valid)).searchParams.get('options'),'-c search_path=speziell_internal_test_fixtureschema');
 assert.equal(schemaIdentifier(valid.schema),'"speziell_internal_test_fixtureschema"');
+assert.equal(chromePath({CHROME_BIN:'/opt/chromium'},()=>{throw new Error('explicit path must win');}),'/opt/chromium');
+const browserCandidates=[];
+assert.equal(chromePath({},(_command,args)=>{browserCandidates.push(args[0]);if(args[0]==='chromium')return '/usr/bin/chromium\n';throw new Error('binary not installed');}),'/usr/bin/chromium');
+assert.deepEqual(browserCandidates,['google-chrome','chromium']);
+assert.throws(()=>chromePath({},()=>{throw new Error('binary not installed');}),err=>err.message==='CHROME_NOT_FOUND');
 const cases=[
   [{...env,SPEZIELL_INTERNAL_TEST:undefined},'INTERNAL_TEST_OPT_IN_REQUIRED'],
   [{...env,SPEZIELL_INTERNAL_TEST:'true'},'INTERNAL_TEST_OPT_IN_REQUIRED'],

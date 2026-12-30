@@ -221,6 +221,9 @@ try{
   console.log('PASS zero inquiry/message/credit/candidate writes and pilot still ready/locked; no provider/outreach or business launch.');
   stage='S22-customer-journey';
   await testCustomerJourney({db,base,accounts,profile,fakeAccount});
+  if(process.env.SPEZIELL_INTERNAL_TEST_S113_ONLY==='1'){
+    console.log('PASS S113 isolated E2E checkpoint after S21/S22; later suites intentionally skipped.');
+  }else{
   stage='S23-specialist-readiness';
   await testSpecialistReadiness({db,base,accounts,fakeAccount});
   stage='S24-quote-integrity';
@@ -321,6 +324,7 @@ try{
   };
   await testBackupRestore({db,target,marker,accounts,profile,sessionProof,startRestored,
     migrateRestored:async restoredTarget=>runNode('dist/db/migrate.js',childEnv({DATABASE_URL:isolatedDsn(restoredTarget)}))});
+  }
 }catch(e){
   const safeCode=/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:/^[A-Z0-9_]+$/.test(e?.code??'')?e.code:['TypeError','RangeError','SyntaxError','DOMException'].includes(e?.name)?e.name:'';
   error=e instanceof InternalFixtureError?e.code:('INTERNAL_TEST_FAILED_AT_'+stage+(safeCode?':'+safeCode:''));
