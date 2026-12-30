@@ -11,6 +11,7 @@ import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import {CraftInspirationService} from '../craft/inspiration.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {sendSafeApiError} from '../db/apiError.js';
+import {safeText} from '../text/safeText.js';
 
 export function createGetAuthUser(db: DbExecutor, secret: string) {
   return async (request: { headers: Record<string, unknown>; raw?: { rawHeaders?: readonly string[] } }): Promise<Actor | null> => {
@@ -30,14 +31,14 @@ export function createGetAuthUser(db: DbExecutor, secret: string) {
 
 const Register = z.object({ email: accountEmailSchema, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
 const Login = z.object({ email: accountEmailSchema, password: z.string().min(1).max(200) }).strict();
-const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:z.string().trim().min(10).max(500),confirmed:z.literal(true)}).strict();
+const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:safeText(10,500,true),confirmed:z.literal(true)}).strict();
 const Inquiry = z.object({ nicheId: z.string().uuid(),inspiration:Inspiration.optional() }).strict();
 const InquiryId=z.object({id:z.string().uuid()}).strict();
 const Profile = z.object({
-  companyName: z.string().trim().min(2).max(120), postalCode: z.string().regex(/^[0-9]{4,5}$/), city: z.string().trim().min(2).max(80),
+  companyName: safeText(2,120), postalCode: z.string().regex(/^[0-9]{4,5}$/), city: safeText(2,80),
   latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), serviceRadiusKm: z.number().int().min(1).max(500),
-  nicheId: z.string().uuid(), methodSummary: z.string().trim().max(500),
-  portfolioTitle: z.string().trim().min(3).max(120).optional(),
+  nicheId: z.string().uuid(), methodSummary: safeText(0,500,true),
+  portfolioTitle: safeText(3,120).optional(),
   portfolioImageKey: z.string().regex(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/).optional(),
 }).strict();
 

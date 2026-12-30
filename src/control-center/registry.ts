@@ -1,6 +1,7 @@
 /** Generic contracts only: never serialize endpoint addresses, credentials or
  * provider names. I01 classifies configuration, not remote-service health.
  * Actual probes/adapters are separate and must prove safe, free operation. */
+import { containsUnsafeUnicodeControls } from '../text/safeText.js';
 export const externalCapabilities=[
   {id:'content',prefix:'SPEZIELL_CAPABILITY_CONTENT',label:'Content-Studio',purpose:'Interne Präsentations- und Textentwürfe'},
   {id:'engineering',prefix:'SPEZIELL_CAPABILITY_ENGINEERING',label:'Entwicklungs-Agenten',purpose:'Begrenzte Entwicklungsaufträge und nachvollziehbare Ergebnisse'},
@@ -15,7 +16,7 @@ export type CapabilityView={id:CapabilityId|'craft'|'unikate'|'inquiries'|'pilot
 const loopback=new Set(['127.0.0.1','[::1]']);
 function endpointIsSyntacticallySafe(raw:string){
   // Syntactic gate only, not host authorization, DNS/SSRF or health proof.
-  if(raw.length>1024||raw.trim()!==raw||/[\u0000-\u0020\u007f]/.test(raw))return false;
+  if(raw.length>1024||raw.trim()!==raw||raw.includes(' ')||containsUnsafeUnicodeControls(raw))return false;
   try{const u=new URL(raw);return !u.username&&!u.password&&!u.search&&!u.hash&&(u.protocol==='https:'||u.protocol==='http:'&&loopback.has(u.hostname));}catch{return false;}
 }
 export function configuredCapabilities(env:IntegrationEnv):CapabilityView[]{
@@ -26,7 +27,7 @@ export function configuredCapabilities(env:IntegrationEnv):CapabilityView[]{
     if(!enabled&&!endpoint&&!token&&!cost)return {...base,status:'not_configured',reason:'MISSING_CONFIGURATION'};
     if(enabled!=='true'||!endpoint||!token||!cost)return {...base,status:'blocked',reason:'INCOMPLETE_CONFIGURATION'};
     if(cost!=='strict-free')return {...base,status:'blocked',reason:'COST_POLICY_REQUIRED'};
-    if(!endpointIsSyntacticallySafe(endpoint)||token.length<16||token.length>2048||/[\u0000-\u0020\u007f]/.test(token))return {...base,status:'blocked',reason:'UNSAFE_CONFIGURATION'};
+    if(!endpointIsSyntacticallySafe(endpoint)||token.length<16||token.length>2048||token.includes(' ')||containsUnsafeUnicodeControls(token))return {...base,status:'blocked',reason:'UNSAFE_CONFIGURATION'};
     return {...base,status:'configured_unverified',reason:'CONNECTION_NOT_VERIFIED'};
   });
 }

@@ -4,6 +4,7 @@ import type { DbExecutor } from '../billing/entitlementService.js';
 import { sendSafeApiError } from '../db/apiError.js';
 import { FeatureError, MarketplaceService, type Actor, type FeatureErrorCode } from '../marketplace/marketplaceService.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
+import { safeText } from '../text/safeText.js';
 
 export interface MarketplaceRouteOptions {
   db: DbExecutor;
@@ -12,6 +13,7 @@ export interface MarketplaceRouteOptions {
 
 const STATUS: Record<FeatureErrorCode, number> = {
   BAD_CURSOR: 400,
+  INVALID_INPUT: 400,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   NOT_ALLOWED_NOW: 409,
@@ -24,7 +26,7 @@ const ThreadParams = z.object({ inquiryId: id, specialistId: id });
 const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().max(300).optional() });
 const MessageListQuery=z.object({limit:z.coerce.number().int().min(1).max(200).default(200),cursor:z.string().max(300).optional()}).strict();
 const ReadBody=z.object({messageId:id}).strict();
-const MessageBody = z.object({ body: z.string().trim().min(1).max(2000), clientMessageId: id }).strict();
+const MessageBody = z.object({ body: safeText(1,2000,true), clientMessageId: id }).strict();
 const MonthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 
 export const marketplaceRoutes: FastifyPluginAsync<MarketplaceRouteOptions> = async (fastify: FastifyInstance, opts) => {

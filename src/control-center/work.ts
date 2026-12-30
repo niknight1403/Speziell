@@ -6,13 +6,14 @@ import {ShowcaseError} from '../showcase/showcaseService.js';
 import {adapterAvailable,AdapterFailure,prepareWithAdapter} from './adapter.js';
 import type {IntegrationEnv} from './registry.js';
 import {maskContacts} from '../monetization/rules.js';
+import {containsUnsafeUnicodeControls,safeText} from '../text/safeText.js';
 const revision=z.number().int().min(1).max(2147483647);
 const capability=z.enum(['content','engineering','build','routing','revenue']);
 const sourceSchema=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('craft'),id:z.string().uuid(),revision,reviewRevision:revision}).strict(),
  z.object({kind:z.literal('unikate'),id:z.string().uuid(),revision,reviewRevision:z.null()}).strict(),
 ]);
-export const createWorkSchema=z.object({requestId:z.string().uuid(),capability,brief:z.string().trim().max(500),source:sourceSchema.nullable(),confirmed:z.literal(true)}).strict().refine(v=>(v.source===null?v.brief.length>=10:v.capability==='content'));
+export const createWorkSchema=z.object({requestId:z.string().uuid(),capability,brief:safeText(0,500,true),source:sourceSchema.nullable(),confirmed:z.literal(true)}).strict().refine(v=>(v.source===null?v.brief.length>=10:v.capability==='content'));
 export const servicePrepareSchema=z.object({revision,confirmed:z.literal(true)}).strict();
 export const workActionSchema=z.object({revision,action:z.enum(['prepare','review','pause','resume','stop'])}).strict();
 type Source=z.infer<typeof sourceSchema>;type Create=z.infer<typeof createWorkSchema>;type Action=z.infer<typeof workActionSchema>;
@@ -24,7 +25,7 @@ const EVENTS="(SELECT COALESCE(jsonb_agg(jsonb_build_object('revision',x.revisio
 const LOCK=1851716091,MAX_OWN=40,MAX_TOTAL=200;
 const credentialLike=/\b(?:Bearer\s+|sk[-_](?:proj[-_])?|gh[pousr]_|AIza|xox[baprs]-)[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:postgres(?:ql)?|mysql):\/\/[^\s]+|\b(?:api[_ -]?key|password|token|secret)\s*[:=]\s*\S+/i;
 function admin(actor:Actor){if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');}
-export function normalizedBrief(value:string){const s=value.trim();if(s.length>500||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s)||maskContacts(s)!==s||credentialLike.test(s))throw new ShowcaseError(400,'CONTROL_BRIEF_PRIVATE');return s;}
+export function normalizedBrief(value:string){const s=value.trim();if(s.length>500||containsUnsafeUnicodeControls(s,true)||maskContacts(s)!==s||credentialLike.test(s))throw new ShowcaseError(400,'CONTROL_BRIEF_PRIVATE');return s;}
 function sourceText(value:string){const s=maskContacts(value);return credentialLike.test(s)?'[Vertraulicher Inhalt entfernt]':s;}
 function ref(row:Row):Source|null{if(row.source_kind==='craft')return {kind:'craft',id:row.source_id!,revision:row.source_revision!,reviewRevision:row.source_review_revision!};if(row.source_kind==='unikate')return {kind:'unikate',id:row.source_id!,revision:row.source_revision!,reviewRevision:null};return null;}
 function safe(row:Row){return {id:row.id,capability:row.capability,brief:row.brief,source:ref(row),state:row.state,pausedFrom:row.paused_from,revision:row.revision,result:row.result_kind&&row.result_text?{kind:row.result_kind,text:row.result_text}:null,createdAt:row.created_at,updatedAt:row.updated_at,serviceAttempt:row.service_attempt??null,events:row.events??[]};}

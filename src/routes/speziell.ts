@@ -8,6 +8,7 @@ import { projectPage, seoPage, sitemap, type PageConfig } from '../showcase/page
 import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
 import { ShowcaseError, ShowcaseService } from '../showcase/showcaseService.js';
 import { sendSafeApiError } from '../db/apiError.js';
+import { safeText } from '../text/safeText.js';
 
 export interface SpeziellRouteOptions extends PageConfig {
   db: DbExecutor;
@@ -17,7 +18,7 @@ export interface SpeziellRouteOptions extends PageConfig {
 
 const id = z.string().uuid();
 const slug = z.string().regex(/^[a-z0-9-]{2,40}$/);
-const text = (min: number, max: number) => z.string().trim().min(min).max(max);
+const text = (min: number, max: number, allowTextWhitespace = false) => safeText(min,max,allowTextWhitespace);
 const fileKey = z.string().regex(/^[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*\.(jpg|jpeg|png|webp|pdf)$/).max(200);
 const ById = z.object({ id });
 const Profile = z.object({ tags: z.array(slug).min(1).max(10), freeKm: z.number().int().min(0).max(500), eurPerKm: z.number().min(0).max(20) }).strict();
@@ -28,7 +29,7 @@ const Project = z.object({
   durationDays: z.number().int().min(1).max(730), beforeKey: fileKey, afterKey: fileKey,
 }).strict().refine((p) => p.budgetMaxEur >= p.budgetMinEur);
 const Details = z.object({
-  tags: z.array(slug).min(1).max(5).refine(tags=>new Set(tags).size===tags.length), region: slug, description: text(80, 3000),
+  tags: z.array(slug).min(1).max(5).refine(tags=>new Set(tags).size===tags.length), region: slug, description: text(80, 3000, true),
   contactName: text(2, 100), contactEmail: z.string().email().max(200), contactPhone: z.string().trim().regex(/^\+?[0-9 ()\/-]{7,25}$/).refine(phone=>phone.replace(/\D/g,'').length>=7),
 }).strict();
 

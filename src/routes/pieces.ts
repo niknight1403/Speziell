@@ -5,13 +5,14 @@ import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import type { MarketplaceRouteOptions } from './marketplace.js';
 
 import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
+import { safeText } from '../text/safeText.js';
 
 const listing=z.object({
- title:z.string().trim().min(3).max(90), details:z.string().trim().min(10).max(1200),
+ title:safeText(3,90), details:safeText(10,1200,true),
  category:z.enum(['Möbel','Licht','Keramik','Schmuck','Textilien','Kunst','Garten','Sonstiges']),
  cents:z.number().int().positive().max(99999999), photo:z.string().max(950000)
 }).strict();
-const contact=z.object({message:z.string().trim().min(3).max(600), consent:z.literal(true)}).strict();
+const contact=z.object({message:safeText(3,600,true), consent:z.literal(true)}).strict();
 const key=z.object({id:z.string().uuid()});
 
 export const piecesRoutes:FastifyPluginAsync<MarketplaceRouteOptions>=async(app,opts)=>{

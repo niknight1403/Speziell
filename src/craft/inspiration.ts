@@ -2,6 +2,7 @@ import type {DbExecutor} from '../billing/entitlementService.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {containsUnsafeUnicodeControls} from '../text/safeText.js';
 
 type Source={cardId:string;revision:number;clientRequestId:string;intent:string;confirmed:true};
 const requireCustomer=(actor:Actor)=>{if(actor.role!=='CUSTOMER')throw new ShowcaseError(403,'FORBIDDEN');};
@@ -11,7 +12,7 @@ export class CraftInspirationService{
     requireCustomer(actor);
     const intent=maskContacts(source.intent.trim()),cardId=source.cardId.toLowerCase(),clientRequestId=source.clientRequestId.toLowerCase();
     nicheId=nicheId.toLowerCase();
-    if(!source.confirmed||intent.length<10||intent.length>500||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(intent))throw new ShowcaseError(400,'VALIDATION_FAILED');
+    if(!source.confirmed||intent.length<10||intent.length>500||containsUnsafeUnicodeControls(intent,true))throw new ShowcaseError(400,'VALIDATION_FAILED');
     // Do not create an inquiry without atomic provenance. Existing production
     // PostgreSQL executor supports this; no partial success on other executors.
     if(!this.db.transaction)throw new ShowcaseError(503,'CRAFT_INSPIRATION_UNAVAILABLE');

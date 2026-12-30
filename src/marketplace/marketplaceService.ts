@@ -1,9 +1,10 @@
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import { maskKnownContacts } from '../monetization/rules.js';
 import { cursorTime, isUtcMicrosecondTimestamp } from '../db/cursor.js';
+import { safeText } from '../text/safeText.js';
 
 export interface Actor { userId: string; role: 'CUSTOMER' | 'SPECIALIST' | 'ADMIN' }
-export type FeatureErrorCode = 'BAD_CURSOR' | 'FORBIDDEN' | 'NOT_FOUND' | 'NOT_ALLOWED_NOW' | 'DUPLICATE_MESSAGE_ID';
+export type FeatureErrorCode = 'BAD_CURSOR' | 'INVALID_INPUT' | 'FORBIDDEN' | 'NOT_FOUND' | 'NOT_ALLOWED_NOW' | 'DUPLICATE_MESSAGE_ID';
 
 export class FeatureError extends Error {
   constructor(public readonly code: FeatureErrorCode) {
@@ -182,6 +183,9 @@ export class MarketplaceService {
 
   /** Serialize sequence allocation for a thread; replay cannot create another message. */
   async sendMessage(inquiryId:string,specialistId:string,actor:Actor,body:string,clientMessageId:string){
+    const parsedBody=safeText(1,2000,true).safeParse(body);
+    if(!parsedBody.success)throw new FeatureError('INVALID_INPUT');
+    body=parsedBody.data;
     return inTransaction(this.db,async db=>{
       const thread=await this.loadThread(inquiryId,specialistId,db,true);
       if(!this.participant(thread,actor))throw new FeatureError(actor.role==='ADMIN'?'FORBIDDEN':'NOT_FOUND');

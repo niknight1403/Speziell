@@ -8,6 +8,7 @@ import {discovery,cursorPage,type DiscoveryInput,type CursorRow} from './discove
 import {cursorTime} from '../db/cursor.js';
 import {safeCard} from './profiles.js';
 import {moderationActor,checkReason,type ReviewReason} from './moderation.js';
+import {containsUnsafeUnicodeControls} from '../text/safeText.js';
 
 export const categories = ['besondere-boeden','fugenlos-stein-marmor','led-licht','wasser-glas','bewegliche-boeden','eigene-innovation'] as const;
 export type Category = typeof categories[number];
@@ -18,7 +19,7 @@ function cleanDetails(input:Details){
   const title=maskContacts(input.title.trim()),description=maskContacts(input.description.trim());
   const normalize=(text:string|undefined,max:number)=>{
     const value=(text??'').trim();
-    if(/[\u0000-\u001f\u007f]/.test(value))throw new ShowcaseError(400,'VALIDATION_FAILED');
+    if(containsUnsafeUnicodeControls(value))throw new ShowcaseError(400,'VALIDATION_FAILED');
     const cleaned=maskContacts(value);if(cleaned.length>max)throw new ShowcaseError(400,'VALIDATION_FAILED');return cleaned;
   };
   if(title.length<3||title.length>100||description.length<15||description.length>1200)throw new ShowcaseError(400,'VALIDATION_FAILED');

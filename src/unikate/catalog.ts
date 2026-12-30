@@ -7,6 +7,7 @@ import {maskContacts} from '../monetization/rules.js';
 import {cursorTime,isUtcMicrosecondTimestamp} from '../db/cursor.js';
 import {safeMerchantLabel,safeRegion} from '../craft/profiles.js';
 import {COLUMNS,MEDIA_SUMMARY,safeDraft,requireOwner,lockedUnikate,unikateCategories,type DraftRow} from './drafts.js';
+import {containsUnsafeUnicodeControls} from '../text/safeText.js';
 
 const digits=z.string().regex(/^(?:0|[1-9][0-9]{0,6})$/).transform(Number).pipe(z.number().int().min(0).max(9999999));
 export const catalogSchema=z.object({category:z.enum(unikateCategories).optional(),q:z.string().max(100).optional(),min:digits.optional(),max:digits.optional(),
@@ -18,7 +19,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const invalid=()=>new ShowcaseError(400,'UNIKATE_CURSOR_INVALID');
 export function catalogPage(input:CatalogInput){
   const q=input.q??'';
-  if(/[\u0000-\u001f\u007f]/.test(q)||q.length>100)throw new ShowcaseError(400,'VALIDATION_FAILED');
+  if(containsUnsafeUnicodeControls(q)||q.length>100)throw new ShowcaseError(400,'VALIDATION_FAILED');
   const terms=[...new Set(q.normalize('NFC').trim().toLocaleLowerCase('de-DE').split(/\s+/).filter(Boolean))].sort();
   if(terms.length>6||input.min!==undefined&&input.max!==undefined&&input.min>input.max)throw new ShowcaseError(400,'VALIDATION_FAILED');
   const category=input.category??null,min=input.min??null,max=input.max??null,available=input.available==='1',seller=input.seller??null,limit=input.limit??6;

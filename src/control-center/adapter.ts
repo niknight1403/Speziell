@@ -3,6 +3,7 @@ import {request} from 'node:http';
 import {z} from 'zod';
 import {configuredCapabilities,externalCapabilities,type CapabilityId,type IntegrationEnv} from './registry.js';
 import {normalizedBrief} from './work.js';
+import {safeText} from '../text/safeText.js';
 // A trusted, operator-approved same-machine process is the only allowed transport.
 // Direct literal IPv4 avoids DNS, proxy, redirects, rebinding and arbitrary hosts.
 // External HTTPS endpoints remain configured/unverified until a separate reviewed transport exists.
@@ -11,7 +12,7 @@ export class AdapterFailure extends Error{constructor(readonly reason:AdapterRea
 const protocol='speziell-capability-v1';
 const base=z.object({protocol:z.literal(protocol),nonce:z.string().uuid(),capability:z.enum(['content','engineering','build','routing','revenue']),costCents:z.literal(0),sideEffects:z.literal(false),privateLocal:z.literal(true)});
 const health=base.extend({status:z.literal('ready'),operation:z.literal('prepare_only')}).strict();
-const result=base.extend({status:z.literal('draft_ready'),operation:z.literal('prepare_only'),requestId:z.string().regex(/^[a-f0-9]{64}$/),draft:z.string().trim().min(10).max(1500)}).strict();
+const result=base.extend({status:z.literal('draft_ready'),operation:z.literal('prepare_only'),requestId:z.string().regex(/^[a-f0-9]{64}$/),draft:safeText(10,1500,true)}).strict();
 export function adapterConfig(id:CapabilityId,env:IntegrationEnv){
   const entry=externalCapabilities.find(x=>x.id===id)!;const p=entry.prefix;
   if(configuredCapabilities(env).find(x=>x.id===id)?.status!=='configured_unverified')throw new AdapterFailure('NOT_CONFIGURED');

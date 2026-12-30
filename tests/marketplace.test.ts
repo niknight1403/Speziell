@@ -88,6 +88,21 @@ describe('Sprints 14-19', () => {
     const { db } = scripted(['JOIN inquiry_matches m', [{ ...thread, match_status: 'DECLINED' }]]);
     await expect(new MarketplaceService(db).sendMessage(INQ, SPEC, customer, 'x', MSG)).rejects.toMatchObject({ code: 'NOT_ALLOWED_NOW' });
   });
+  it('weist Unicode-Steuer- und Bidi-Zeichen vor jedem Datenbankzugriff ab', async () => {
+    const { db, calls } = scripted();
+    const service = new MarketplaceService(db);
+    for (const body of ['Text\u0000', 'Text\u0085', 'Text\u202e']) {
+      await expect(service.sendMessage(INQ, SPEC, customer, body, MSG)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    }
+    expect(calls).toHaveLength(0);
+  });
+  it('bewahrt erlaubte Zeilenumbrüche und Markup als reinen Nachrichtentext', async () => {
+    const body = 'Erste Zeile\n<b>Keine HTML-Ausführung</b>';
+    const { db, calls } = scripted(['JOIN inquiry_matches m', [thread]], ['INSERT INTO inquiry_messages', [{ ...message, body }]]);
+    const saved = await new MarketplaceService(db).sendMessage(INQ, SPEC, customer, body, MSG);
+    expect(calls[1]?.[3]).toBe(body);
+    expect(saved.body).toBe(body);
+  });
   it('wiederverwendete Nachrichten-ID mit anderem Text wird abgelehnt', async () => {
     const { db } = scripted(['JOIN inquiry_matches m', [thread]], ['INSERT INTO inquiry_messages', [message]]);
     await expect(new MarketplaceService(db).sendMessage(INQ, SPEC, customer, 'Neu', MSG)).rejects.toMatchObject({ code: 'DUPLICATE_MESSAGE_ID' });
@@ -147,6 +162,12 @@ describe('Routen und Sprint 20', () => {
   it('400 bei leerer Nachricht und falschem Monat', async () => {
     expect((await call(scripted().db, customer, 'POST', url, { body: '  ', clientMessageId: MSG })).statusCode).toBe(400);
     expect((await call(scripted().db, admin, 'GET', '/reports/platform-fees?month=2026-13')).statusCode).toBe(400);
+  });
+  it('weist gefährliches Unicode im Request vor dem DB-Zugriff ab', async () => {
+    const { db, calls } = scripted();
+    const response = await call(db, customer, 'POST', url, { body: 'Text\u2066vertauscht', clientMessageId: MSG });
+    expect(response.statusCode).toBe(400);
+    expect(calls).toHaveLength(0);
   });
   it('200 beim Senden', async () => {
     const { db } = scripted(['JOIN inquiry_matches m', [thread]], ['INSERT INTO inquiry_messages', [message]]);

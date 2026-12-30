@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import type {Category} from './service.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {isUtcMicrosecondTimestamp} from '../db/cursor.js';
+import {containsUnsafeUnicodeControls} from '../text/safeText.js';
 export type Scope='feed'|'own'|'review';
 export type DiscoveryInput={category?:Category;q?:string;limit?:number;cursor?:string;specialist?:string};
 export type CursorRow=Record<string,unknown>&{id:string;cursor_at:string};
@@ -10,7 +11,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function discovery(scope:Scope,input:DiscoveryInput,kind:'cards'|'collections'){
   if(scope!=='feed'&&(input.q!==undefined||input.limit!==undefined||input.cursor!==undefined||input.specialist!==undefined))throw new ShowcaseError(400,'VALIDATION_FAILED');
   const raw=input.q??'';
-  if(raw.length>100||/[\u0000-\u001f\u007f]/.test(raw))throw new ShowcaseError(400,'VALIDATION_FAILED');
+  if(raw.length>100||containsUnsafeUnicodeControls(raw))throw new ShowcaseError(400,'VALIDATION_FAILED');
   const terms=[...new Set(raw.normalize('NFC').trim().toLocaleLowerCase('de-DE').split(/\s+/).filter(Boolean))].sort();
   if(terms.length>6)throw new ShowcaseError(400,'VALIDATION_FAILED');
   const limit=input.limit??6;if(!Number.isInteger(limit)||limit<1||limit>24)throw new ShowcaseError(400,'VALIDATION_FAILED');

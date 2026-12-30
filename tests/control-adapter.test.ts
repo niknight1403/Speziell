@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {createServer} from 'node:http';
 import {adapterAvailable,adapterConfig,prepareWithAdapter} from '../src/control-center/adapter.js';
 const p='SPEZIELL_CAPABILITY_ENGINEERING_';
 const env=(changes:Record<string,string>)=>Object.fromEntries(Object.entries({ENABLED:'true',ENDPOINT:'http://127.0.0.1:31001/capability/v1',TOKEN:'synthetic-local-test-token',COST_POLICY:'strict-free',LOCAL_APPROVED:'true',...changes}).map(([k,v])=>[p+k,v]));
@@ -18,5 +19,26 @@ describe('I03 local transport authorization',()=>{
     await expect(prepareWithAdapter('engineering',env({LOCAL_APPROVED:'false'}),'Synthetische Aufgabe prüfen.','a'.repeat(64))).rejects.toThrow('LOCAL_APPROVAL_REQUIRED');
     await expect(prepareWithAdapter('engineering',env({ENDPOINT:'https://example.invalid/capability/v1'}),'Synthetische Aufgabe prüfen.','a'.repeat(64))).rejects.toThrow('UNSUPPORTED_ENDPOINT');
     await expect(prepareWithAdapter('engineering',env({}),'synthetic-local-test-token als Auftrag','a'.repeat(64))).rejects.toThrow('PRIVATE_RESPONSE');
+  });
+  it('rejects bidi controls in a synthetically returned draft from loopback',async()=>{
+    const server=createServer((request,response)=>{
+      let input='';request.setEncoding('utf8');request.on('data',chunk=>input+=chunk);
+      request.on('end',()=>{
+        const payload=JSON.parse(input) as {operation:string;nonce:string;capability:string;requestId?:string};
+        response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+          protocol:'speziell-capability-v1',nonce:payload.nonce,capability:payload.capability,costCents:0,sideEffects:false,privateLocal:true,
+          status:payload.operation==='health'?'ready':'draft_ready',operation:'prepare_only',
+          ...(payload.operation==='health'?{}:{requestId:payload.requestId,draft:'Entwurf\u202everdreht'}),
+        }));
+      });
+    });
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();if(!address||typeof address==='string')throw new Error('LOOPBACK_TEST_SERVER_UNAVAILABLE');
+    try{
+      await expect(prepareWithAdapter('engineering',env({ENDPOINT:`http://127.0.0.1:${address.port}/capability/v1`}),'Synthetische Aufgabe prüfen.','a'.repeat(64)))
+        .rejects.toMatchObject({reason:'INVALID_CONTRACT'});
+    }finally{
+      await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+    }
   });
 });

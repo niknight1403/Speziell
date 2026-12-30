@@ -5,11 +5,12 @@ import type { StudioRouteOptions } from './studio.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import { PilotError, PilotService } from '../pilot/service.js';
 import { sendSafeApiError } from '../db/apiError.js';
+import { safeText } from '../text/safeText.js';
 
-const note = z.string().trim().min(12).max(1000);
+const note = safeText(12,1000,true);
 const id = z.string().uuid();
 const candidate = z.object({
-  name: z.string().trim().min(2).max(160), city: z.string().trim().min(2).max(120),
+  name: safeText(2,160), city: safeText(2,120),
   niche: z.enum(['mikrozement','sonderanfertigung']), sourceUrl: z.string().url().max(500),
   evidence: note, status: z.literal('candidate'),
 }).strict();

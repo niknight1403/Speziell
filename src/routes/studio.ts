@@ -7,6 +7,7 @@ import { ShowcaseError } from '../showcase/showcaseService.js';
 import { StudioService } from '../studio/studioService.js';
 import { sendSafeApiError } from '../db/apiError.js';
 import { staticFile } from './staticFile.js';
+import { safeText } from '../text/safeText.js';
 
 export interface StudioRouteOptions {
   db: DbExecutor;
@@ -17,7 +18,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const ById = z.object({ id: z.string().uuid() });
 const ByKey = z.object({ key: z.string().regex(/^[0-9a-f-]{36}\.(jpg|pdf)$/) });
 const Portfolio = z.object({
-  nicheId:z.string().uuid().optional(), title: z.string().trim().min(3).max(120), fileKey: z.string().regex(/^[0-9a-f-]{36}\.jpg$/),
+  nicheId:z.string().uuid().optional(), title: safeText(3,120), fileKey: z.string().regex(/^[0-9a-f-]{36}\.jpg$/),
 }).strict();
 const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; media-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 

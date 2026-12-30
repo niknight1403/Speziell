@@ -3,12 +3,13 @@ import type {DbExecutor} from '../billing/entitlementService.js';
 import type {Actor} from '../marketplace/marketplaceService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
+import {containsUnsafeUnicodeControls,safeText} from '../text/safeText.js';
 
 export const unikateCategories=['tische','moebel','leuchten','deko-kunst','keramik-glas','schmuck-textil','garten','sonstiges'] as const;
 const mm=z.number().int().min(1).max(10000);
 export const draftDetailsSchema=z.object({
-  category:z.enum(unikateCategories),title:z.string().trim().min(3).max(100),
-  description:z.string().trim().min(15).max(1200),materials:z.string().trim().min(2).max(180),
+  category:z.enum(unikateCategories),title:safeText(3,100),
+  description:safeText(15,1200,true),materials:safeText(2,180),
   dimensions:z.object({widthMm:mm,heightMm:mm,depthMm:mm}).strict().nullable(),
   priceCents:z.number().int().min(1).max(9999999),pieceKind:z.enum(['unique','series']),
   quantityTotal:z.number().int().min(1).max(10),quantityAvailable:z.number().int().min(0).max(10),
@@ -38,7 +39,7 @@ export function safeDraft(row:DraftRow){
 export function requireOwner(actor:Actor){if(actor.role!=='CUSTOMER'&&actor.role!=='SPECIALIST')throw new ShowcaseError(403,'FORBIDDEN');}
 function cleanText(text:string,min:number,max:number,multi=false){
   const value=text.trim();
-  if((multi?/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/:/[\u0000-\u001f\u007f]/).test(value))throw new ShowcaseError(400,'VALIDATION_FAILED');
+  if(containsUnsafeUnicodeControls(value,multi))throw new ShowcaseError(400,'VALIDATION_FAILED');
   const masked=maskContacts(value);
   if(masked.length<min||masked.length>max)throw new ShowcaseError(400,'VALIDATION_FAILED');
   return masked;

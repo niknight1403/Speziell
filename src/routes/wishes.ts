@@ -4,15 +4,16 @@ import { publicSignupAllowed,readLegalConfig } from '../legal/config.js';
 import { maskContacts } from '../monetization/rules.js';
 import { createRateLimiter } from '../marketplace/rateLimiter.js';
 import type { MarketplaceRouteOptions } from './marketplace.js';
+import { safeText } from '../text/safeText.js';
 
 const key=z.object({id:z.string().uuid()});
-const plain=(min:number,max:number)=>z.string().trim().min(min).max(max)
+const plain=(min:number,max:number,allowTextWhitespace=false)=>safeText(min,max,allowTextWhitespace)
   .refine(value=>maskContacts(value)===value && !/@|\d(?:[ .()+/-]*\d){6}/.test(value));
 const wish=z.object({
- title:plain(5,90),region:plain(2,60),description:plain(30,1200),
+ title:plain(5,90),region:plain(2,60),description:plain(30,1200,true),
  budget:z.number().int().min(1).max(1000000),consent:z.literal(true)
 }).strict();
-const response=z.object({message:z.string().trim().min(5).max(600),consent:z.literal(true)}).strict();
+const response=z.object({message:safeText(5,600,true),consent:z.literal(true)}).strict();
 
 export const wishesRoutes:FastifyPluginAsync<MarketplaceRouteOptions>=async(app,opts)=>{
  const allow=createRateLimiter(12,60000);

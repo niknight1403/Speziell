@@ -4,9 +4,10 @@ import type {Actor} from '../marketplace/marketplaceService.js';
 import {ShowcaseError} from '../showcase/showcaseService.js';
 import {maskContacts} from '../monetization/rules.js';
 import {requireOwner,lockedUnikate,revisionSchema} from './drafts.js';
+import {containsUnsafeUnicodeControls,safeText} from '../text/safeText.js';
 
-export const inquirySchema=z.object({listingId:z.string().uuid(),revision:revisionSchema,clientRequestId:z.string().uuid(),message:z.string().trim().min(10).max(600),confirmed:z.literal(true)}).strict();
-export const contactSchema=z.object({granted:z.literal(true),name:z.string().trim().max(80),email:z.string().trim().email().max(254),phone:z.string().trim().max(40).refine(v=>!v||/^[+\d ()/-]+$/.test(v)),confirmed:z.literal(true)}).strict();
+export const inquirySchema=z.object({listingId:z.string().uuid(),revision:revisionSchema,clientRequestId:z.string().uuid(),message:safeText(10,600,true),confirmed:z.literal(true)}).strict();
+export const contactSchema=z.object({granted:z.literal(true),name:safeText(0,80),email:z.string().trim().email().max(254).refine(v=>!containsUnsafeUnicodeControls(v)),phone:safeText(0,40).refine(v=>!v||/^[+\d ()/-]+$/.test(v)),confirmed:z.literal(true)}).strict();
 type InquiryInput=z.infer<typeof inquirySchema>;
 type ContactInput=z.infer<typeof contactSchema>;
 type InquiryRow={id:string;buyer_user_id:string;seller_user_id:string;listing_id:string|null;original_listing_id:string;listing_revision:number;reference_price_cents:number;message:string;state:'open'|'withdrawn';created_at:Date;withdrawn_at:Date|null;contact_name:string|null;contact_email:string|null;contact_phone:string|null;contact_granted_at:Date|null;contact_revoked_at:Date|null;current_title:string|null;current_available:number|null};
@@ -30,7 +31,7 @@ export class UnikateInquiryService{
   async create(actor:Actor,input:InquiryInput){
     requireOwner(actor);
     const message=maskContacts(input.message.trim()),listingId=input.listingId.toLowerCase(),clientRequestId=input.clientRequestId.toLowerCase();
-    if(message.length<10||message.length>600||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(message))throw new ShowcaseError(400,'VALIDATION_FAILED');
+    if(message.length<10||message.length>600||containsUnsafeUnicodeControls(message,true))throw new ShowcaseError(400,'VALIDATION_FAILED');
     return lockedUnikate(this.db,async tx=>{
       const old=(await tx.query<{id:string;original_listing_id:string;listing_revision:number;message:string;state:string}>('SELECT id,original_listing_id,listing_revision,message,state FROM unikate_inquiries WHERE buyer_user_id=$1 AND client_request_id=$2',[actor.userId,clientRequestId])).rows[0];
       if(old){if(old.original_listing_id!==listingId||old.listing_revision!==input.revision||old.message!==message||old.state!=='open')throw new ShowcaseError(409,'UNIKATE_INQUIRY_CONFLICT');return {inquiry:output(await lookup(tx,old.id,actor),actor),replayed:true};}
@@ -54,7 +55,7 @@ export class UnikateInquiryService{
   async get(actor:Actor,id:string){requireOwner(actor);return {inquiry:output(await lookup(this.db,id,actor),actor)};}
   async grant(actor:Actor,id:string,input:ContactInput){
     requireOwner(actor);
-    if(/[\u0000-\u001f\u007f]/.test(input.name)||/[\u0000-\u001f\u007f]/.test(input.email)||/[\u0000-\u001f\u007f]/.test(input.phone))throw new ShowcaseError(400,'VALIDATION_FAILED');
+    if([input.name,input.email,input.phone].some(value=>containsUnsafeUnicodeControls(value)))throw new ShowcaseError(400,'VALIDATION_FAILED');
     return lockedUnikate(this.db,async tx=>{
       const row=await lookup(tx,id,actor);
       if(row.buyer_user_id!==actor.userId)throw new ShowcaseError(403,'FORBIDDEN');

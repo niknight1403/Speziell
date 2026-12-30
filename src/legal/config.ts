@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { containsUnsafeUnicodeControls } from '../text/safeText.js';
 export type LegalEnv = Readonly<Record<string, string | undefined>>;
 export interface Imprint {
   name: string; street: string; postalCode: string; city: string; country: string; email: string;
@@ -13,7 +14,7 @@ export interface LegalConfig { imprint: Imprint | null; privacy: PrivacyDetails 
 const PLACEHOLDER = /^(?:[-–—]+|tbd|todo|n\/a|unbekannt|offen|nicht konfiguriert|platzhalter|muster(?:text|firma|straße)?|change[ _-]?me|your[ _-].+|<[^<>]+>)$/i;
 function value(env: LegalEnv, key: string, min: number, max: number, multiline = false): string | null {
   const x = env[key]?.replace(/\r\n/g, '\n').trim();
-  if (!x || x.length < min || x.length > max || PLACEHOLDER.test(x) || /\b(?:TODO|TBD)\b|\[(?:eintragen|ausfüllen|hier einfügen)\]/i.test(x) || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(x) ||
+  if (!x || x.length < min || x.length > max || PLACEHOLDER.test(x) || /\b(?:TODO|TBD)\b|\[(?:eintragen|ausfüllen|hier einfügen)\]/i.test(x) || containsUnsafeUnicodeControls(x,true) ||
       (!multiline && /[\n\t]/.test(x))) return null;
   return x;
 }

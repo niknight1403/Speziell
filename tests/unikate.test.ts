@@ -60,6 +60,10 @@ describe('M02 internal media and approval',()=>{
 });
 
 describe('M03 private discovery and inquiry scope',()=>{
+  it('verwirft Unicode-Steuerzeichen im Katalogfilter und erhält harmlose Markup-Zeichen als Suchtext',()=>{
+    for(const q of ['Text\u0085','Text\u202e'])expect(()=>catalogPage({q})).toThrow('VALIDATION_FAILED');
+    expect(catalogPage({q:'Tisch <b>Text</b>'}).terms).toEqual(['<b>text</b>','tisch']);
+  });
   it('round-trips only canonical UTC cursors with full microseconds',()=>{
     const input={q:'S68 Cursor',limit:1},time='2026-12-25T09:00:00.123456Z',filter=catalogPage(input).filter;
     const token=Buffer.from(JSON.stringify([1,time,owner,filter])).toString('base64url');
