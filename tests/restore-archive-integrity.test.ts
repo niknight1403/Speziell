@@ -49,8 +49,8 @@ describe('S124 Restore-Archivintegrität', () => {
   it('führt Byte-, Digest- und falsches-Ziel-Abweisungen vor jedem pg_restore aus', () => {
     const restore = readFileSync(new URL('../scripts/internal-backup-restore.mjs', import.meta.url), 'utf8');
     const byteTamper = restore.indexOf('tamperedBytes[tamperedBytes.length-1]^=1');
-    const byteReject = restore.indexOf("verifyArchive(tampered,digest)");
-    const digestReject = restore.indexOf('verifyArchive(file,wrongDigest)');
+    const byteReject = restore.indexOf("verifyArchive(tampered,digest,folder)");
+    const digestReject = restore.indexOf('verifyArchive(file,wrongDigest,folder)');
     const targetReject = restore.indexOf("SPEZIELL_INTERNAL_TEST_RESTORE_DATABASE_URL:target.adminDsn");
     const sentinelCheck = restore.indexOf('S124_NONEMPTY_TARGET_DATA_CHANGED');
     const targetConnect = restore.indexOf('targetAdmin=connect(pair.restore.adminDsn)');

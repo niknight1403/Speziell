@@ -2,7 +2,7 @@
 import pg from 'pg';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {mkdtemp,chmod,writeFile,readFile,stat,lstat,rm,access} from 'node:fs/promises';
+import {mkdtemp,chmod,writeFile,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {internalTarget,isolatedDsn,schemaIdentifier,assertDedicatedEmptyDb,assertSchemaConnection,InternalFixtureError} from './internal-fixture-guard.mjs';
@@ -10,6 +10,7 @@ import {withInternalBrowser,waitFor,check} from './internal-browser.mjs';
 import {assertExactRelationInventory} from '../dist/db/schemaInventory.js';
 import {compareRestoreStructures} from '../dist/db/restoreSchemaComparison.js';
 import {assertRestoreArchiveDigest} from '../dist/db/restoreArchiveIntegrity.js';
+import {assertPrivateRestoreArchive,assertPrivateRestoreDirectory,removePrivateRestoreDirectory} from '../dist/db/restoreTempArtifacts.js';
 import {canonicalJson} from '../dist/pilot/evidence.js';
 import {tokenDigest} from '../dist/auth/auth.js';
 
@@ -142,11 +143,10 @@ function compareDatabases(source,restored){
   console.log('PASS S29 exact schema definitions except one proven associative AND deparse grouping; view rows and output columns exact.');
   return sha(canonicalJson({...left,structureSha256:sha(canonicalJson(canonical))}));
 }
-async function verifyArchive(file,expected){
-  const info=await lstat(file);
-  check(info.isFile()&&!info.isSymbolicLink()&&info.nlink===1&&(info.mode&0o777)===0o600&&info.size>0&&info.size<=MAX_ARCHIVE,'S29_ARCHIVE_FILE_UNSAFE');
+async function verifyArchive(file,expected,folder){
+  const size=await assertPrivateRestoreArchive(file,folder,tmpdir(),MAX_ARCHIVE);
   const bytes=await readFile(file);
-  check(bytes.length===info.size,'S29_ARCHIVE_SHA_MISMATCH');
+  check(bytes.length===size,'S29_ARCHIVE_SHA_MISMATCH');
   return assertRestoreArchiveDigest(bytes,expected); // same verified bytes go straight to pg_restore; no time-of-check path swap.
 }
 async function reject(expected,fn){
@@ -203,19 +203,19 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     check((await db.query('SELECT count(*)::int AS n FROM revoked_sessions WHERE token_hash=$1',[tokenDigest(sessionProof.revokedToken)])).rows[0].n===1,'S29_KNOWN_REVOKED_SESSION_MISSING');
     phase='ARCHIVE';
     folder=await mkdtemp(join(tmpdir(),'speziell-s29-backup-'));await chmod(folder,0o700);
-    check(((await stat(folder)).mode&0o777)===0o700,'S29_ARCHIVE_DIRECTORY_PERMISSIONS');
+    await assertPrivateRestoreDirectory(folder,tmpdir());
     const file=join(folder,'fixture.dump'),tampered=join(folder,'tampered.dump');
     const archive=await docker(['exec',pair.sourceId,'pg_dump','--no-password','--format=custom','--no-owner','--no-acl','--schema='+target.schema,'-U',target.role,'-d',target.database]);
     check(archive.length>5&&archive.subarray(0,5).toString()==='PGDMP','S29_NOT_REAL_CUSTOM_PG_DUMP');
     await writeFile(file,archive,{mode:0o600,flag:'wx'});const digest=sha(archive);
     const tamperedBytes=Buffer.from(archive);tamperedBytes[tamperedBytes.length-1]^=1;
     await writeFile(tampered,tamperedBytes,{mode:0o600,flag:'wx'});
-    await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(tampered,digest));
+    await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(tampered,digest,folder));
     await assertDedicatedEmptyDb(targetAdmin,pair.restore);
     const wrongDigest=digest==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
-    await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(file,wrongDigest));
+    await reject('S29_ARCHIVE_SHA_MISMATCH',()=>verifyArchive(file,wrongDigest,folder));
     await assertDedicatedEmptyDb(targetAdmin,pair.restore);
-    const verified=await verifyArchive(file,digest);
+    const verified=await verifyArchive(file,digest,folder);
     console.log('PASS S124 actual archive-byte and digest mismatches refused; existing target sentinel preserved; exact verified bytes retained for restore.');
     phase='RESTORE';
     // Restore only the exact verified bytes to the separately attested empty DB.
@@ -337,9 +337,7 @@ export async function testBackupRestore({db,target,marker,accounts,profile,sessi
     finally{if(targetAdmin)await targetAdmin.end().catch(()=>{});}
     try{
       if(folder){
-        await rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:100});
-        let absent=false;try{await access(folder);}catch(e){absent=e.code==='ENOENT';}
-        check(absent,'S29_DUMP_CLEANUP_UNVERIFIED');
+        await removePrivateRestoreDirectory(folder,tmpdir());
         console.log('PASS S29 own private dump/tamper folder removed; no raw archive publication.');
       }
     }catch{failure='S29_DUMP_CLEANUP_UNVERIFIED';}
