@@ -17,6 +17,7 @@ import { assertExactRelationInventory, compareRelationInventories, compareSchema
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
+import { MarketplaceService } from '../dist/marketplace/marketplaceService.js';
 import { CraftService } from '../dist/craft/service.js';
 import { CraftCollectionService } from '../dist/craft/collections.js';
 import { CraftFavoritesService } from '../dist/craft/favorites.js';
@@ -302,6 +303,63 @@ async function testMaintenanceConcurrency(connectionString) {
     await webDb.pool.end().catch(() => {});
     if (blockerConnected) await blocker.end().catch(() => {});
   }
+}
+
+async function testInquiryCustomerIndexPlan() {
+  const targetCustomerId = randomUUID();
+  const noiseCustomerIds = Array.from({ length: 128 }, () => randomUUID());
+  const customerIds = [targetCustomerId, ...noiseCustomerIds];
+  const targetCount = 64;
+  const noiseCount = 12_000;
+  const targetInquiryIds = Array.from({ length: targetCount }, () => randomUUID());
+  const noiseInquiryIds = Array.from({ length: noiseCount }, () => randomUUID());
+  const inquiryIds = [...targetInquiryIds, ...noiseInquiryIds];
+  const inquiryOwners = [
+    ...Array(targetCount).fill(targetCustomerId),
+    ...noiseInquiryIds.map((_id, index) => noiseCustomerIds[index % noiseCustomerIds.length]),
+  ];
+  const nicheId = '33333333-3333-4333-8333-333333333301';
+
+  await client.query(
+    `INSERT INTO users (id,email,password_hash,role)
+     SELECT id,'s131-' || id::text || '@example.invalid','s131-synthetic-hash','CUSTOMER'
+     FROM unnest($1::uuid[]) AS fixture(id)`,
+    [customerIds],
+  );
+  await client.query(
+    `INSERT INTO inquiries (id,customer_id,niche_id,status,updated_at)
+     SELECT fixture.inquiry_id,fixture.customer_id,$3::uuid,'SUBMITTED',
+       now()-fixture.ordinality*interval '1 second'
+     FROM unnest($1::uuid[],$2::uuid[]) WITH ORDINALITY AS fixture(inquiry_id,customer_id,ordinality)`,
+    [inquiryIds, inquiryOwners, nicheId],
+  );
+  await client.query('ANALYZE inquiries');
+
+  let capturedSql;
+  let capturedParams;
+  const captureDb = {
+    query: async (sql, params) => {
+      capturedSql = sql;
+      capturedParams = params;
+      return { rows: [] };
+    },
+  };
+  await new MarketplaceService(captureDb).listInquiries({ userId: targetCustomerId, role: 'CUSTOMER' }, 100);
+  check(typeof capturedSql === 'string' && Array.isArray(capturedParams), 'S131_REAL_QUERY_NOT_CAPTURED');
+
+  const explained = await client.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${capturedSql}`, capturedParams);
+  const root = explained.rows[0]?.['QUERY PLAN']?.[0];
+  check(Boolean(root?.Plan), 'S131_EXPLAIN_PLAN_MISSING');
+  const nodes = [];
+  const visit = (node) => {
+    nodes.push(node);
+    for (const child of node.Plans ?? []) visit(child);
+  };
+  visit(root.Plan);
+  const customerIndexNodes = nodes.filter((node) => node['Index Name'] === 'inquiries_customer_updated_idx');
+  check(customerIndexNodes.length > 0, 'S131_CUSTOMER_INQUIRY_INDEX_NOT_USED');
+  check(root.Plan['Actual Rows'] === targetCount, 'S131_EXPLAIN_FIXTURE_RESULT_MISMATCH');
+  console.log(`PASS S131 actual MarketplaceService.listInquiries customer query used inquiries_customer_updated_idx on ${inquiryIds.length} synthetic inquiries; EXPLAIN actual rows=${root.Plan['Actual Rows']}, no performance claim.`);
 }
 
 async function runMigrator(script, cwd, databaseUrl) {
@@ -3076,6 +3134,7 @@ try {
   }
   console.log('PASS S89 PostgreSQL 16 and real Fastify API: exact source review snapshots become unavailable after withdrawal/re-approval, legacy snapshotless origins fail closed, favorites stay removed, and a revision-only card update invalidates favorites while approval remains unchanged.');
   await testMaintenanceConcurrency(databaseUrl);
+  await testInquiryCustomerIndexPlan();
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
