@@ -2730,6 +2730,24 @@ try {
           const s106ClearedOne = await browser.evaluate("(()=>{const email=document.querySelector('#entry input[type=email]'),password=document.querySelector('#entry input[type=password]');if(!email||!password)return false;const id=email.getAttribute('aria-errormessage');email.value="+JSON.stringify(s104Customer.email)+";email.dispatchEvent(new Event('input',{bubbles:true}));const passwordId=password.getAttribute('aria-errormessage');return !email.hasAttribute('aria-invalid')&&!email.hasAttribute('aria-errormessage')&&!document.getElementById(id)&&password.getAttribute('aria-invalid')==='true'&&!!passwordId&&(password.getAttribute('aria-describedby')||'').split(/\\s+/).includes(passwordId)&&!!document.getElementById(passwordId)})()");
           check(s106ClearedOne, 'S106_FIELD_ERROR_CLEAR_SCOPE_WRONG');
           console.log('PASS S106 Chromium validation: two invalid login fields each expose a unique aria-errormessage and aria-describedby target; focus lands on the first, and fixing email clears only its own error.');
+          const s107CheckMotion = async (path, statusSelector) => {
+            const label = path === '/' ? 'APP' : 'STUDIO';
+            await browser.setReducedMotion(false);
+            await browser.go(path);
+            await waitFor(() => browser.evaluate('!!document.querySelector(' + JSON.stringify(statusSelector) + ')'), 'S107_' + label + '_STATUS_REGION_MISSING');
+            const fixtureReady = await browser.evaluate("(()=>{const status=document.querySelector(" + JSON.stringify(statusSelector) + ");if(!status)return false;status.textContent='S107 Fortschritt bleibt sichtbar.';status.dataset.phase='progress';const probe=document.createElement('div');probe.id='s107-motion-probe';probe.style.animationDuration='8s';probe.style.animationIterationCount='infinite';probe.style.transitionDuration='8s';probe.style.scrollBehavior='smooth';document.body.append(probe);return true})()");
+            check(fixtureReady, 'S107_' + label + '_FIXTURE_MISSING');
+            const before = await browser.evaluate("(()=>{const style=getComputedStyle(document.getElementById('s107-motion-probe'));return {animationDuration:style.animationDuration,animationIterationCount:style.animationIterationCount,transitionDuration:style.transitionDuration,scrollBehavior:style.scrollBehavior}})()");
+            check(before.animationDuration === '8s' && before.animationIterationCount === 'infinite' && before.transitionDuration === '8s' && before.scrollBehavior === 'smooth', 'S107_' + label + '_BASE_MOTION_NOT_SET');
+            await browser.setReducedMotion(true);
+            const after = await browser.evaluate("(()=>{const probe=document.getElementById('s107-motion-probe'),status=document.querySelector(" + JSON.stringify(statusSelector) + ");if(!probe||!status)return null;const style=getComputedStyle(probe);return {animationDuration:style.animationDuration,animationIterationCount:style.animationIterationCount,transitionDuration:style.transitionDuration,scrollBehavior:style.scrollBehavior,statusText:status.textContent,role:status.getAttribute('role'),live:status.getAttribute('aria-live'),phase:status.dataset.phase}})()");
+            check(after && Number.parseFloat(after.animationDuration) > 0 && Number.parseFloat(after.animationDuration) <= 0.00002 && after.animationIterationCount === '1' && Number.parseFloat(after.transitionDuration) > 0 && Number.parseFloat(after.transitionDuration) <= 0.00002 && after.scrollBehavior === 'auto', 'S107_' + label + '_MOTION_NOT_REDUCED');
+            check(after.statusText === 'S107 Fortschritt bleibt sichtbar.' && after.role === 'status' && after.live === 'polite' && after.phase === 'progress', 'S107_' + label + '_STATUS_LOST');
+            await browser.setReducedMotion(false);
+          };
+          await s107CheckMotion('/', '#msg');
+          await s107CheckMotion('/studio', '#message');
+          console.log('PASS S107 Chromium reduced-motion: App and Studio emulate prefers-reduced-motion, shorten animation/transition and disable smooth scrolling, while live progress/status text remains intact.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {

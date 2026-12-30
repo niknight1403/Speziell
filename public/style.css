@@ -289,6 +289,11 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
 .unikate-contact-state{font-weight:750}
 .unikate-contact-form,#unikate-inquiry-form{min-width:0;border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}
 
+/* S107: honor reduced-motion preferences without hiding progress or status. */
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+
 /* M04: private reporting, safety and revision history. */
 #unikate-report-form{min-width:0;border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}
 #unikate-reports{min-width:0;display:grid;gap:.65rem;overflow-wrap:anywhere}
