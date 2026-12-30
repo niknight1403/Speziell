@@ -36,6 +36,7 @@
     document.getElementById(id)?.remove();
     const ids=(input.getAttribute('aria-describedby')||'').split(/\s+/).filter(x=>x&&x!==id);
     if(ids.length)input.setAttribute('aria-describedby',ids.join(' '));else input.removeAttribute('aria-describedby');
+    if(input.getAttribute('aria-errormessage')===id)input.removeAttribute('aria-errormessage');
     input.removeAttribute('aria-invalid');delete input.dataset.a11yError;
   }
   function prepare(root){
@@ -73,6 +74,7 @@
       (input.closest('label')||input).insertAdjacentElement('afterend',error);
       input.dataset.a11yError=error.id;
       input.setAttribute('aria-invalid','true');
+      input.setAttribute('aria-errormessage',error.id);
       input.setAttribute('aria-describedby',[input.getAttribute('aria-describedby'),error.id].filter(Boolean).join(' '));
     },true);
     for(const event of ['input','change'])form.addEventListener(event,e=>{if(e.target.validity)clearInvalid(e.target);});

@@ -2720,6 +2720,16 @@ try {
           await waitFor(() => browser.axNamed('button', s105SavedName), 'S105_AX_FAVORITE_SAVED_NAME_MISSING');
           check(await browser.axState('button', s105SavedName, 'pressed', true), 'S105_AX_FAVORITE_PRESSED_STATE_MISSING');
           console.log('PASS S105 Chromium AX tree: icon navigation and brand link have names; synthetic piece image has alt text; bookmark remains role=button with action-specific name and pressed=false/true state.');
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/');
+          await waitFor(() => browser.visible('#entry input[type=email]'), 'S106_LOGIN_FORM_MISSING');
+          await browser.evaluate("document.querySelector('#entry button[type=submit]')?.click();true");
+          await waitFor(() => browser.evaluate("document.querySelectorAll('#entry input[aria-invalid=true]').length>=2"), 'S106_MULTIPLE_FIELDS_NOT_MARKED');
+          const s106LinkedErrors = await browser.evaluate("(()=>{const fields=Array.from(document.querySelectorAll('#entry input[aria-invalid=true]'));const ids=fields.map(input=>input.getAttribute('aria-errormessage'));return {count:fields.length,focused:document.activeElement===fields[0],linked:fields.every(input=>{const id=input.getAttribute('aria-errormessage');const error=id&&document.getElementById(id);return !!id&&input.dataset.a11yError===id&&(input.getAttribute('aria-describedby')||'').split(/\\s+/).includes(id)&&!!error?.textContent.trim()}),unique:new Set(ids).size===fields.length}})()");
+          check(s106LinkedErrors.count>=2&&s106LinkedErrors.focused&&s106LinkedErrors.linked&&s106LinkedErrors.unique, 'S106_FIELD_ERRORS_NOT_LINKED_OR_FOCUSED');
+          const s106ClearedOne = await browser.evaluate("(()=>{const email=document.querySelector('#entry input[type=email]'),password=document.querySelector('#entry input[type=password]');if(!email||!password)return false;const id=email.getAttribute('aria-errormessage');email.value="+JSON.stringify(s104Customer.email)+";email.dispatchEvent(new Event('input',{bubbles:true}));const passwordId=password.getAttribute('aria-errormessage');return !email.hasAttribute('aria-invalid')&&!email.hasAttribute('aria-errormessage')&&!document.getElementById(id)&&password.getAttribute('aria-invalid')==='true'&&!!passwordId&&(password.getAttribute('aria-describedby')||'').split(/\\s+/).includes(passwordId)&&!!document.getElementById(passwordId)})()");
+          check(s106ClearedOne, 'S106_FIELD_ERROR_CLEAR_SCOPE_WRONG');
+          console.log('PASS S106 Chromium validation: two invalid login fields each expose a unique aria-errormessage and aria-describedby target; focus lands on the first, and fixing email clears only its own error.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
