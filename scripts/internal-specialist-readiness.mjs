@@ -47,7 +47,7 @@ export async function testSpecialistReadiness({db,base,accounts,fakeAccount}){
     return res.json();
   }
   await upload(st,Buffer.from([0xff,0xd8,0xff,0xda,0x00,0x02,0x01,0x02,0xff,0xd9]),'image/jpeg',400);
-  const pdf=(await upload(st,Buffer.from('%PDF-1.7 synthetic'),'application/pdf')).fileKey;
+  const pdf=(await upload(st,Buffer.from('%PDF-1.7\nsynthetic'),'application/pdf')).fileKey;
   const key=(await upload(foreignToken,syntheticJpeg(11))).fileKey;
   const reference=(fileKey,token=st,status=200)=>call('PUT','/studio/portfolio',token,{nicheId:niche,title:'Synthetische Referenz',fileKey},status);
   await reference(key,st,400);
