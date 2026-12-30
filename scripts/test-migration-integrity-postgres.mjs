@@ -15,6 +15,7 @@ import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { CraftService } from '../dist/craft/service.js';
+import { CraftCollectionService } from '../dist/craft/collections.js';
 import { craftRoutes } from '../dist/routes/craft.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
@@ -1286,6 +1287,123 @@ try {
   await s87RejectUnchanged('S87_FOREIGN_OWNER_DELETE',
     'DELETE FROM craft_cards WHERE id=$1', [s87CardId], '23514', s66CraftSpecialistUser);
   console.log('PASS S87 PostgreSQL 16: two synthetic specialists bind cards to profile/user pairs; mismatched composite-FK inserts, owner-pair reassignment, and foreign-owner update/delete are rejected with the card and audit history unchanged.');
+
+  const s88Owner = { userId: s66CraftSpecialistUser, role: 'SPECIALIST' };
+  const s88Admin = { userId: s66Admin, role: 'ADMIN' };
+  const s88Craft = new CraftService(privacyDb.db);
+  const s88Collections = new CraftCollectionService(privacyDb.db);
+  const s88Card = async (label) => {
+    const id = randomUUID();
+    const bytes = Buffer.from(`S88_SYNTHETIC_MEDIA_${label}`);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    await client.query(
+      `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status)
+       VALUES ($1,$2,'eigene-innovation',$3,'Synthetic S88 collection lifecycle fixture.','image/jpeg',$4,$5,now(),now(),'approved')`,
+      [id, s66CraftSpecialist, `S88 ${label}`, bytes, digest],
+    );
+    return { id, bytes };
+  };
+  const s88CreateApprovedGroup = async (title, cards) => {
+    const created = await s88Collections.create(s88Owner, {
+      title, description: 'Synthetic S88 gallery lifecycle with two approved members.',
+      cardIds: cards.map((card) => card.id), rights: true,
+    });
+    const approved = await s88Collections.review(s88Admin, created.id, true, created.revision, 'reviewed');
+    return { id: created.id, revision: approved.revision };
+  };
+  const s88GroupState = async (id) => (await client.query(
+    'SELECT status,revision,member_revision,expected_count FROM craft_collections WHERE id=$1', [id],
+  )).rows[0];
+  const s88Members = async (id) => (await client.query(
+    `SELECT i.card_id,c.status,c.data FROM craft_collection_items i
+     LEFT JOIN craft_cards c ON c.id=i.card_id AND c.specialist_id=i.specialist_id
+     WHERE i.collection_id=$1 ORDER BY i.position`, [id],
+  )).rows;
+  const s88AssertServiceError = async (label, operation, expected) => {
+    let code;
+    try { await operation(); } catch (error) { code = error.code; }
+    check(code === expected, label);
+  };
+
+  const s88EditMember = await s88Card('edit-member');
+  const s88EditKeep = await s88Card('edit-keep');
+  const s88EditGroup = await s88CreateApprovedGroup('S88 Edit and restore gallery', [s88EditMember, s88EditKeep]);
+  const s88Edited = await s88Craft.edit(s88Owner, s88EditMember.id, {
+    category: 'eigene-innovation', title: 'S88 Edited member',
+    description: 'Synthetic S88 edit invalidates exact gallery membership review.', rights: true,
+    revision: 1, moderationRevision: 1,
+  });
+  let s88State = await s88GroupState(s88EditGroup.id);
+  let s88Rows = await s88Members(s88EditGroup.id);
+  check(s88State.status === 'hidden' && s88State.member_revision === 2 && s88Rows.length === 2
+      && s88Rows.filter((row) => row.status === 'pending').length === 1
+      && s88Rows.some((row) => row.card_id === s88EditMember.id && row.data.equals(s88EditMember.bytes)),
+    'S88_EDIT_DID_NOT_HIDE_GROUP_OR_PRESERVE_MEMBER_MEDIA');
+  const s88RestoredMember = await s88Craft.review(
+    s88Admin, s88EditMember.id, true, s88Edited.revision, s88Edited.moderationRevision, 'reviewed',
+  );
+  s88State = await s88GroupState(s88EditGroup.id);
+  s88Rows = await s88Members(s88EditGroup.id);
+  check(s88State.status === 'hidden' && s88Rows.length === 2 && s88Rows.every((row) => row.status === 'approved'),
+    'S88_MEMBER_REAPPROVAL_RESURRECTED_GROUP');
+  await s88AssertServiceError('S88_STALE_GROUP_REVIEW_ACCEPTED',
+    () => s88Collections.review(s88Admin, s88EditGroup.id, true, s88EditGroup.revision, 'reviewed'),
+    'CRAFT_REVISION_CONFLICT');
+  const s88ExplicitRestore = await s88Collections.review(s88Admin, s88EditGroup.id, true, s88State.revision, 'reviewed');
+  s88State = await s88GroupState(s88EditGroup.id);
+  check(s88State.status === 'approved' && s88State.revision === s88ExplicitRestore.revision && s88Rows.length === 2,
+    'S88_EXPLICIT_GROUP_REVIEW_DID_NOT_RESTORE_EXACT_MEMBERS');
+
+  const s88Revoked = await s88Craft.review(
+    s88Admin, s88EditMember.id, false, s88RestoredMember.revision, s88RestoredMember.moderationRevision, 'quality',
+  );
+  s88State = await s88GroupState(s88EditGroup.id);
+  s88Rows = await s88Members(s88EditGroup.id);
+  check(s88State.status === 'hidden' && s88Rows.length === 2 && s88Rows.some((row) => row.status === 'hidden'),
+    'S88_REVIEW_REVOKE_LEFT_VISIBLE_GROUP_WITH_HIDDEN_MEMBER');
+  await s88AssertServiceError('S88_HIDDEN_MEMBER_GROUP_REAPPROVED',
+    () => s88Collections.review(s88Admin, s88EditGroup.id, true, s88State.revision, 'reviewed'),
+    'COLLECTION_NOT_READY');
+  const s88RestoredAgain = await s88Craft.review(
+    s88Admin, s88EditMember.id, true, s88Revoked.revision, s88Revoked.moderationRevision, 'reviewed',
+  );
+  s88State = await s88GroupState(s88EditGroup.id);
+  s88Rows = await s88Members(s88EditGroup.id);
+  check(s88State.status === 'hidden' && s88Rows.length === 2 && s88Rows.every((row) => row.status === 'approved'),
+    'S88_RESTORING_MEMBER_RESURRECTED_GROUP');
+  await s88Collections.review(s88Admin, s88EditGroup.id, true, s88State.revision, 'reviewed');
+  await s88Collections.remove(s88Owner, s88EditGroup.id);
+  const s88DeletedGroupRows = (await client.query(
+    `SELECT (SELECT count(*)::int FROM craft_collection_items WHERE collection_id=$1) AS items,
+            (SELECT count(*)::int FROM craft_cards WHERE id=ANY($2::uuid[])) AS cards`,
+    [s88EditGroup.id, [s88EditMember.id, s88EditKeep.id]],
+  )).rows[0];
+  check(s88DeletedGroupRows.items === 0 && s88DeletedGroupRows.cards === 2,
+    'S88_COLLECTION_DELETE_REMOVED_MEMBER_MEDIA_OR_LEFT_ITEMS');
+
+  const s88DeleteMember = await s88Card('delete-member');
+  const s88DeleteKeep = await s88Card('delete-keep');
+  const s88DeleteGroup = await s88CreateApprovedGroup('S88 Delete gallery', [s88DeleteMember, s88DeleteKeep]);
+  await s88Craft.remove(s88Owner, s88DeleteMember.id);
+  s88State = await s88GroupState(s88DeleteGroup.id);
+  s88Rows = await s88Members(s88DeleteGroup.id);
+  const s88Orphans = (await client.query(
+    `SELECT count(*)::int AS count FROM craft_collection_items i LEFT JOIN craft_cards c
+       ON c.id=i.card_id AND c.specialist_id=i.specialist_id WHERE c.id IS NULL AND i.collection_id=$1`,
+    [s88DeleteGroup.id],
+  )).rows[0].count;
+  const s88DeletedCardCount = (await client.query(
+    'SELECT count(*)::int AS count FROM craft_cards WHERE id=$1', [s88DeleteMember.id],
+  )).rows[0].count;
+  const s88DeleteData = (await client.query('SELECT data FROM craft_cards WHERE id=$1', [s88DeleteKeep.id])).rows[0]?.data;
+  check(s88State.status === 'hidden' && s88State.expected_count === 2 && s88Rows.length === 1
+      && s88Rows[0].card_id === s88DeleteKeep.id && s88Rows[0].data.equals(s88DeleteKeep.bytes)
+      && s88Orphans === 0 && s88DeletedCardCount === 0 && s88DeleteData.equals(s88DeleteKeep.bytes),
+    'S88_CARD_DELETE_ORPHANED_MEMBER_OR_REMOVED_SURVIVING_MEDIA');
+  await s88AssertServiceError('S88_INCOMPLETE_GROUP_REAPPROVED',
+    () => s88Collections.review(s88Admin, s88DeleteGroup.id, true, s88State.revision, 'reviewed'),
+    'COLLECTION_NOT_READY');
+  console.log('PASS S88 PostgreSQL 16: card edit and review revoke hide approved galleries; member re-approval does not resurrect them, stale group reviews conflict, and explicit review requires all members approved. Card deletion cascades its member/media while collection deletion removes only member links and preserves card bytes; no orphan rows remain.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});
