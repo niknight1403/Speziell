@@ -15,6 +15,7 @@ import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
+import { ControlBusiness } from '../dist/control-center/business.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 
 const role = 'speziell_internal_test';
@@ -988,6 +989,44 @@ try {
       && s66WithdrawWorkState.result_text === null && s66WithdrawWorkEvents === 1 && s66WithdrawAudit === 1,
     'S66_UNIKATE_RIGHTS_WITHDRAWAL_DID_NOT_REVOKE_OR_BLOCK');
   console.log('PASS S66 PostgreSQL 16: craft favorites cascade on user/card deletion and disappear on status withdrawal; inquiry consents cascade with matches; Unikate media edits invalidate review and revoke derived access; listing deletion applies FK actions and minimal audit; rights withdrawal blocks and clears source-bound work, whose event history cascades on work deletion.');
+
+  const s67Business = new ControlBusiness(privacyDb.db);
+  const s67Actor = { userId: s66Admin, role: 'ADMIN' };
+  const s67ExistingSource = (await s67Business.dashboard(s67Actor)).sources.find((source) => source.id === s62Inquiry);
+  check(s67ExistingSource, 'S67_SOURCE_FIXTURE_MISSING');
+  const s67Key = randomUUID();
+  const s67Original = await s67Business.create(s67Actor, {
+    requestId: s67Key, inquiryId: s62Inquiry, sourceVersion: s67ExistingSource.sourceVersion, confirmed: true,
+  });
+  const s67NormalizedReplay = await s67Business.create(s67Actor, {
+    requestId: s67Key.toUpperCase(), inquiryId: s62Inquiry.toUpperCase(), sourceVersion: s67ExistingSource.sourceVersion, confirmed: true,
+  });
+  let s67ConflictCode = null;
+  try {
+    await s67Business.create(s67Actor, {
+      requestId: s67Key, inquiryId: s62Inquiry, sourceVersion: 'f'.repeat(64), confirmed: true,
+    });
+  } catch (error) {
+    s67ConflictCode = error?.code;
+  }
+  const s67ParallelInquiry = (await client.query(
+    'INSERT INTO inquiries(customer_id,niche_id) VALUES ($1,$2) RETURNING id', [s66Buyer, nicheId],
+  )).rows[0].id;
+  const s67ParallelSource = (await s67Business.dashboard(s67Actor)).sources.find((source) => source.id === s67ParallelInquiry);
+  check(s67ParallelSource, 'S67_PARALLEL_SOURCE_FIXTURE_MISSING');
+  const s67ParallelRequest = {
+    requestId: randomUUID(), inquiryId: s67ParallelInquiry, sourceVersion: s67ParallelSource.sourceVersion, confirmed: true,
+  };
+  const s67Race = await Promise.all([
+    s67Business.create(s67Actor, s67ParallelRequest),
+    s67Business.create(s67Actor, s67ParallelRequest),
+  ]);
+  check(s67Original.replayed === false && s67NormalizedReplay.replayed === true
+      && s67NormalizedReplay.item.id === s67Original.item.id && s67ConflictCode === 'FOLLOWUP_REQUEST_CONFLICT'
+      && s67Race.map((result) => result.replayed).sort().join(',') === 'false,true'
+      && s67Race[0].item.id === s67Race[1].item.id,
+    'S67_IDEMPOTENCY_NORMALIZATION_CONFLICT_OR_RACE_FAILED');
+  console.log('PASS S67 PostgreSQL 16: canonical UUID casing replays the same normalized follow-up request; changed source content conflicts; two simultaneous identical requests create one row and replay the same ID.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

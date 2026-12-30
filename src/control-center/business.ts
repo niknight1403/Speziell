@@ -54,19 +54,23 @@ export class ControlBusiness{
   const followups=(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE owner_user_id=$1 ORDER BY updated_at DESC,id LIMIT 50`,[actor.userId])).rows.map(show);
   return {snapshot,sources,followups,scope:'internal_database_snapshot',actualPlatformRevenueCents:null,livePaymentsVerified:false,followupLimit:50};
  });}
- async create(actor:Actor,v:z.infer<typeof followupCreateSchema>){admin(actor);if(!this.db.transaction)throw new ShowcaseError(503,'CONTROL_BUSINESS_UNAVAILABLE');return this.db.transaction(async tx=>{
-   const source=await lockSource(tx,v.inquiryId);
+ async create(actor:Actor,v:z.infer<typeof followupCreateSchema>){
+  admin(actor);if(!this.db.transaction)throw new ShowcaseError(503,'CONTROL_BUSINESS_UNAVAILABLE');
+  const requestId=v.requestId.toLowerCase(),inquiryId=v.inquiryId.toLowerCase();
+  return this.db.transaction(async tx=>{
+   const source=await lockSource(tx,inquiryId);
    await tx.query('SELECT pg_advisory_xact_lock($1)',[1851716092]);
-   const prior=(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE owner_user_id=$1 AND request_id=$2`,[actor.userId,v.requestId])).rows[0];
-   if(prior){if(prior.inquiry_id!==v.inquiryId||prior.source_version!==v.sourceVersion)throw new ShowcaseError(409,'FOLLOWUP_REQUEST_CONFLICT');return {item:show(prior),replayed:true};}
+   const prior=(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE owner_user_id=$1 AND request_id=$2`,[actor.userId,requestId])).rows[0];
+   if(prior){if(prior.inquiry_id!==inquiryId||prior.source_version!==v.sourceVersion)throw new ShowcaseError(409,'FOLLOWUP_REQUEST_CONFLICT');return {item:show(prior),replayed:true};}
    if(!source||source.source_version!==v.sourceVersion)throw new ShowcaseError(409,'FOLLOWUP_SOURCE_STALE');
-   const existing=(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE owner_user_id=$1 AND inquiry_id=$2 AND source_version=$3`,[actor.userId,v.inquiryId,v.sourceVersion])).rows[0];
+   const existing=(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE owner_user_id=$1 AND inquiry_id=$2 AND source_version=$3`,[actor.userId,inquiryId,v.sourceVersion])).rows[0];
    if(existing)throw new ShowcaseError(409,'FOLLOWUP_ALREADY_EXISTS');
    const limits=(await tx.query<{own:number;total:number}>('SELECT count(*) FILTER(WHERE owner_user_id=$1)::int AS own,count(*)::int AS total FROM control_followups',[actor.userId])).rows[0]!;
    if(limits.own>=50||limits.total>=250)throw new ShowcaseError(409,'FOLLOWUP_LIMIT');
-   const row=(await tx.query<Followup>(`INSERT INTO control_followups(owner_user_id,inquiry_id,request_id,source_version,source_status,source_qualified,source_quotes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${FIELDS}`,[actor.userId,v.inquiryId,v.requestId,source.source_version,source.status,source.qualified,source.quote_count])).rows[0]!;
+   const row=(await tx.query<Followup>(`INSERT INTO control_followups(owner_user_id,inquiry_id,request_id,source_version,source_status,source_qualified,source_quotes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${FIELDS}`,[actor.userId,inquiryId,requestId,source.source_version,source.status,source.qualified,source.quote_count])).rows[0]!;
    return {item:show(row),replayed:false};
- });}
+  });
+ }
  async action(actor:Actor,id:string,v:z.infer<typeof followupActionSchema>){admin(actor);if(!this.db.transaction)throw new ShowcaseError(503,'CONTROL_BUSINESS_UNAVAILABLE');return this.db.transaction(async tx=>{
    const get=async(lock=false)=>(await tx.query<Followup>(`SELECT ${FIELDS} FROM control_followups WHERE id=$1 AND owner_user_id=$2${lock?' FOR UPDATE':''}`,[id,actor.userId])).rows[0];
    const first=await get();if(!first)throw new ShowcaseError(404,'NOT_FOUND');
