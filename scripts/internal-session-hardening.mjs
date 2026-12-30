@@ -88,7 +88,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,logout}=browser;
         await go(studio?'/studio':'/');await login(studio?admin:customer);
-        const store=studio?'sessionStorage':'localStorage',key=studio?'studio-token':'token',endpoint=studio?'/studio/me':'/me';
+        const store='sessionStorage',key=studio?'studio-token':'token',endpoint=studio?'/studio/me':'/me';
         const digest=await evaluate("(async()=>{window.__s27old="+store+".getItem("+JSON.stringify(key)+");const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(window.__s27old));return Array.from(new Uint8Array(d)).map(x=>x.toString(16).padStart(2,'0')).join('')})()");
         check(typeof digest==='string'&&digest.length===64,'S27_BROWSER_DIGEST_MISSING');
         await logout(key);
@@ -103,7 +103,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,logout,simulateLogoutNetworkFailure,simulateLogoutProxyFailure}=browser;
         await go(studio?'/studio':'/');await login(customer);
-        const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',msgId=studio?'message':'msg';
+        const key=studio?'studio-token':'token',store='sessionStorage',msgId=studio?'message':'msg';
         await evaluate("window.__s27old="+store+".getItem("+JSON.stringify(key)+");true");
         simulateLogoutNetworkFailure();
         await logout(key,'failed');
@@ -112,7 +112,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
         // Fixture cleanup: explicitly revoke this synthetic token after proving the failure.
         check(await evaluate("(async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:{authorization:'Bearer '+window.__s27old}});delete window.__s27old;return r.status})()")===200,'S27_FAILED_LOGOUT_FIXTURE_CLEANUP');
         if(!studio){
-          phase='APP_PROXY_RELOGIN';await login(customer);await evaluate("window.__s27old=localStorage.getItem('token');true");
+          phase='APP_PROXY_RELOGIN';await login(customer);await evaluate("window.__s27old=sessionStorage.getItem('token');true");
           phase='APP_PROXY_FAILURE';simulateLogoutProxyFailure();await logout(key,'failed');
           check(await evaluate("document.getElementById('msg').textContent.includes('kann bis zu ihrem Ablauf noch gültig sein')"),'S27_PROXY_DENIAL_FALSE_CONFIRMATION');
           check(await evaluate("(async()=>{const r=await fetch('/me',{headers:{authorization:'Bearer '+window.__s27old}});return r.status})()")===200,'S27_PROXY_DENIAL_ACTUAL_SESSION_WRONG');
@@ -128,7 +128,7 @@ export async function testSessionHardening({db,base,accounts,authSecret,startSib
       await withInternalBrowser(base,async browser=>{
         const {go,login,evaluate,role,logout,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse}=browser;
         await go(studio?'/studio':'/');await login(studio?admin:customer);
-        const key=studio?'studio-token':'token',store=studio?'sessionStorage':'localStorage',endpoint=studio?'/studio/pilot':'/me',statusId=studio?'message':'msg';
+        const key=studio?'studio-token':'token',store='sessionStorage',endpoint=studio?'/studio/pilot':'/me',statusId=studio?'message':'msg';
         const digest=await evaluate("(async()=>{const t="+store+".getItem("+JSON.stringify(key)+");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))).map(x=>x.toString(16).padStart(2,'0')).join('')})()");
         phase=label+'_RACE_HOLD';holdSessionRequests(endpoint);
         if(studio){

@@ -68,7 +68,7 @@ export async function testAccessibility({db,base,accounts,profile,fakeAccount}){
   async function keyboardLogout(b,studio=false){
     await press(b,'#logout');
     await waitFor(()=>b.evaluate("document.getElementById("+JSON.stringify(studio?'message':'msg')+").dataset.logoutStatus==='confirmed'"),'S28_KEYBOARD_LOGOUT_FAILED');
-    check(await b.evaluate((studio?'sessionStorage':'localStorage')+'.getItem('+JSON.stringify(studio?'studio-token':'token')+')===null'),'S28_LOGOUT_TOKEN_RETAINED');
+    check(await b.evaluate('sessionStorage.getItem('+JSON.stringify(studio?'studio-token':'token')+')===null'),'S28_LOGOUT_TOKEN_RETAINED');
     check(await b.evaluate("document.activeElement.matches('h1,h2')"),'S28_LOGOUT_FOCUS_LOST');
   }
   async function rowFor(b,id){

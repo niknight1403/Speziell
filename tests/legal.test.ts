@@ -97,7 +97,7 @@ describe('Legal configuration',()=>{
       expect(page).not.toContain('NEVER_PUBLIC_TEST_');
       expect(page).not.toContain('AUTH_SECRET');
     }
-    expect(privacy).toContain('localStorage');
+    expect(privacy).toContain('sessionStorage');
     expect(privacy).toContain('PDF');
     expect(privacy).toContain('Credit');
   });

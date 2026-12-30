@@ -4,7 +4,8 @@ const msg = document.getElementById('msg');
 const logout = document.getElementById('logout');
 const a11y=window.SpeziellA11y;
 const notice=(text,error=false,moveFocus=error)=>a11y.announce(msg,text,error,moveFocus);
-let token = localStorage.getItem('token');
+try{localStorage.removeItem('token');}catch{}
+let token = sessionStorage.getItem('token');
 let preferredNiche='',preferredPiece='';
 let sessionEpoch=0, destination='home';
 let craftGalleryRequest=0;
@@ -252,7 +253,7 @@ function form(fields, label, submit) {
   return a11y.bindForm(node,label);
 }
 
-function clearLocalSession(preserveStored=false){window.SpeziellCraft.clear();sessionEpoch++;token=null;if(!preserveStored)localStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
+function clearLocalSession(preserveStored=false){window.SpeziellCraft.clear();sessionEpoch++;token=null;if(!preserveStored)sessionStorage.removeItem('token');delete msg.dataset.logoutStatus;notice('');showLogin(true);return sessionEpoch;}
 window.addEventListener('storage',event=>{if(event.key==='token'&&token&&event.newValue!==token){clearLocalSession(true);notice('Sitzung in einem anderen Tab gewechselt. Bitte neu anmelden.',true);}});
 async function signOut(){
   const previous=token;
@@ -278,7 +279,7 @@ function showLogin(moveFocus=false) {
   const enter = async (path, data) => {
     token = (await api('POST', path, data)).token;
     sessionEpoch++;delete msg.dataset.logoutStatus;notice('');
-    localStorage.setItem('token', token);
+    sessionStorage.setItem('token', token);
     const epoch=sessionEpoch;try{if(destination==='pieces')await showPieces();else if(destination==='wishes')await showWishes();else await showHome();}catch(err){if(epoch===sessionEpoch&&err.code!=='STALE_SESSION'){showRecovery();notice(err.message,true);}}
   };
   const registration = form([['email', 'E-Mail', 'email'], ['password', 'Passwort (mind. 10 Zeichen)', 'password'],

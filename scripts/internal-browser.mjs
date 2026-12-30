@@ -99,13 +99,13 @@ export async function withInternalBrowser(base,work) {
         check(await role()===account.role,'ACTUAL_LOGIN_ROLE_WRONG');
       }
       catch(err){
-        const flags=await evaluate("(()=>{const s=(document.getElementById('msg')||document.getElementById('message'))?.textContent||'';return {rate:s.includes('Zu viele'),credentials:s.includes('Passwort')&&s.includes('falsch'),network:s.includes('Keine Verbindung'),invalid:!!document.querySelector('[aria-invalid=true]'),disabled:!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Anmelden'&&b.disabled),token:!!(localStorage.getItem('token')||sessionStorage.getItem('studio-token'))}})()");
+        const flags=await evaluate("(()=>{const s=(document.getElementById('msg')||document.getElementById('message'))?.textContent||'';return {rate:s.includes('Zu viele'),credentials:s.includes('Passwort')&&s.includes('falsch'),network:s.includes('Keine Verbindung'),invalid:!!document.querySelector('[aria-invalid=true]'),disabled:!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Anmelden'&&b.disabled),token:!!(sessionStorage.getItem('token')||sessionStorage.getItem('studio-token'))}})()");
         console.log('Fixture login diagnostic '+JSON.stringify({...flags,requests:loginRequests.length-baseline,httpStatus:loginRequests[baseline]?.status??null}));
         throw err;
       }
     };
     const logout=async (storageKey,expected='confirmed')=>{
-      const storage=storageKey==='studio-token'?'sessionStorage':'localStorage';
+      const storage='sessionStorage';
       await evaluate("document.getElementById('logout').click()");
       await waitFor(()=>visible('input[type=email]'),'LOGOUT_FORM_MISSING');
       check(await evaluate(storage+'.getItem('+JSON.stringify(storageKey)+')===null'),'LOCAL_SESSION_NOT_CLEARED');
@@ -113,8 +113,9 @@ export async function withInternalBrowser(base,work) {
       await waitFor(()=>evaluate('document.getElementById('+JSON.stringify(statusId)+').dataset.logoutStatus==='+JSON.stringify(expected)),'SERVER_LOGOUT_STATUS_NOT_CONFIRMED');
     };
     // Only role/status booleans leave the browser. The token stays in JS.
-    const role=()=>evaluate("(async()=>{const studio=location.pathname==='/studio';const t=studio?sessionStorage.getItem('studio-token'):localStorage.getItem('token');if(!t)return null;const r=await fetch(studio?'/studio/me':'/me',{headers:{authorization:'Bearer '+t}});return r.ok?(await r.json()).role:null;})()");
-    const pilotStatus=()=>evaluate("(async()=>{const t=location.pathname==='/studio'?sessionStorage.getItem('studio-token'):localStorage.getItem('token');const r=await fetch('/studio/pilot',{headers:t?{authorization:'Bearer '+t}:{}});return r.status;})()");
+    const role=()=>evaluate("(async()=>{const studio=location.pathname==='/studio';const t=sessionStorage.getItem(studio?'studio-token':'token');if(!t)return null;const r=await fetch(studio?'/studio/me':'/me',{headers:{authorization:'Bearer '+t}});return r.ok?(await r.json()).role:null;})()");
+    const pilotStatus=()=>evaluate("(async()=>{const t=sessionStorage.getItem(location.pathname==='/studio'?'studio-token':'token');const r=await fetch('/studio/pilot',{headers:t?{authorization:'Bearer '+t}:{}});return r.status;})()");
+    const loginStatus=()=>loginRequests.at(-1)?.status??null;
     await cdp('Runtime.enable');
     await cdp('Page.enable');
     await cdp('Network.enable');
@@ -181,7 +182,7 @@ export async function withInternalBrowser(base,work) {
       const {nodes}=await cdp('Accessibility.getFullAXTree');
       return nodes.some(x=>!x.ignored&&x.role?.value===role&&x.name?.value===name);
     };
-    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,evaluate,visible,go,login,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
+    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,evaluate,visible,go,login,loginStatus,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

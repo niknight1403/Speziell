@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "test:auth-browser": "node scripts/test-auth-browser.mjs",
     "test:refund-policy": "node scripts/test-refund-policy.mjs",
     "test:quotas-media": "node scripts/test-quotas-media.mjs",
     "migrate": "node --env-file-if-exists=.env dist/db/migrate.js",
