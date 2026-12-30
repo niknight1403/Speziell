@@ -17,6 +17,9 @@ const jpeg = Buffer.concat([SOI, seg(0xe0, 'JFIF'), seg(0xe1, 'Exif GPS-GEHEIM')
 vi.mock('../src/studio/validateUpload.js',()=>({validateUpload:async(input:Buffer)=>checkFile(input)}));
 const genuineBase=Buffer.from(encode({width:8,height:8,data:Buffer.alloc(8*8*4,120)},85).data);
 const genuine=Buffer.concat([SOI,seg(0xe1,'Exif GPS-GEHEIM'),genuineBase.subarray(2),Buffer.from('ANHANG')]);
+const FRAME_MARKERS=new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf]);
+function frameMarkerOffset(input:Buffer){for(let i=2;i+1<input.length;i++)if(input[i]===0xff&&FRAME_MARKERS.has(input[i+1]!))return i;throw new Error('synthetic JPEG frame marker missing');}
+function withFrameDimensions(input:Buffer,width:number,height:number){const out=Buffer.from(input),offset=frameMarkerOffset(out);out.writeUInt16BE(height,offset+5);out.writeUInt16BE(width,offset+7);return out;}
 const KEY = '11111111-1111-4111-8111-111111111111.jpg';
 const USER = '22222222-2222-4222-8222-222222222222';
 
@@ -43,6 +46,17 @@ describe('Dateiprüfung', () => {
     expect(checkFile(Buffer.from('<svg onload=alert(1)>'))).toBe(null);
     expect(checkFile(Buffer.alloc(0))).toBe(null);
     expect(checkFile(Buffer.from('%PDF-1.7 x'))!.ext).toBe('pdf');
+  });
+  it('weist abgeschnittene Marker, ungültige Frame-Längen und übergroße Dimensionen vor dem Decode ab',()=>{
+    const eoi=genuine.indexOf(EOI);expect(eoi).toBeGreaterThan(0);
+    for(let end=2;end<eoi+2;end++)expect(checkFile(genuine.subarray(0,end))).toBeNull();
+    expect(checkFile(Buffer.concat([SOI,Buffer.from([0xff])]))).toBeNull();
+    expect(checkFile(Buffer.concat([SOI,Buffer.from([0xff,0xe0,0x00,0x10,0x00])]))).toBeNull();
+    const badLength=Buffer.from(genuine);badLength.writeUInt16BE(9,frameMarkerOffset(badLength)+2);
+    expect(checkFile(badLength)).toBeNull();
+    expect(checkFile(withFrameDimensions(genuine,0,8))).toBeNull();
+    expect(checkFile(withFrameDimensions(genuine,2001,8))).toBeNull();
+    expect(checkFile(withFrameDimensions(genuine,8,2001))).toBeNull();
   });
 });
 

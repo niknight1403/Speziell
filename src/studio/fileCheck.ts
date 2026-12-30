@@ -1,4 +1,35 @@
 import { decode, encode } from 'jpeg-js';
+
+const FRAME_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+
+/** Check the JPEG frame header before the decoder allocates its pixel buffer. */
+function readFrameDimensions(input: Buffer): { width: number; height: number } | null {
+  if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) return null;
+  let pos = 2;
+  while (pos < input.length) {
+    if (input[pos] !== 0xff) return null;
+    while (input[pos] === 0xff) pos += 1;
+    if (pos >= input.length) return null;
+    const marker = input[pos++]!;
+    if (marker === 0x00 || marker === 0xd9 || marker === 0xda) return null;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (pos + 2 > input.length) return null;
+    const length = input.readUInt16BE(pos);
+    if (length < 2 || pos + length > input.length) return null;
+    if (FRAME_MARKERS.has(marker)) {
+      if (length < 11) return null;
+      const components = input[pos + 7]!;
+      if (components < 1 || components > 4 || length !== 8 + components * 3) return null;
+      const height = input.readUInt16BE(pos + 3);
+      const width = input.readUInt16BE(pos + 5);
+      if (width < 1 || height < 1 || width > 2000 || height > 2000) return null;
+      return { width, height };
+    }
+    pos += length;
+  }
+  return null;
+}
+
 /**
  * Entfernt EXIF/GPS, XMP und Kommentare und verwirft alles nach dem Bildende.
  * Liefert null, wenn die Datei kein vollständiges JPEG ist.
@@ -41,13 +72,14 @@ export function cleanJpeg(input: Buffer): Buffer | null {
 /** Entscheidet nach dem Inhalt, nicht nach Dateiname oder angegebenem Typ. */
 export function checkFile(input: Buffer): { mime: 'image/jpeg' | 'application/pdf'; ext: 'jpg' | 'pdf'; data: Buffer } | null {
   if(input.length<1||input.length>5*1024*1024)return null;
+  const frame = readFrameDimensions(input);
   const jpeg = cleanJpeg(input);
-  if (jpeg) {
+  if (jpeg && frame) {
     try {
       // Decode real pixels (not markers), bound resource use, and re-encode
       // only pixels so no original EXIF, XMP, ICC, comments or trailer survive.
       const pixels=decode(jpeg,{tolerantDecoding:false,maxResolutionInMP:4,maxMemoryUsageInMB:64});
-      if(!pixels.width||!pixels.height||pixels.width>2000||pixels.height>2000)return null;
+      if(pixels.width!==frame.width||pixels.height!==frame.height)return null;
       const data=Buffer.from(encode({data:pixels.data,width:pixels.width,height:pixels.height},85).data);
       if(!data.length||data.length>5*1024*1024)return null;
       return {mime:'image/jpeg',ext:'jpg',data};
