@@ -61,6 +61,6 @@ export async function testCraftDiscovery({db,base,accounts,fakeAccount}){
   const after=await call('GET',query('cards',{...params,limit:'24'}),ct);
   check(after.cards.length===7&&!after.cards.some(c=>c.id===cards[0].id||c.id===pending.id),'S35_WITHDRAWN_VISIBLE');
   check(!(await call('GET',query('collections',{...params,limit:'24'}),ct)).collections.some(c=>c.id===groups[0].id),'S35_WITHDRAWN_GROUP_LEAK');
-  const denied=await fetch(base+'/craft/cards/'+cards[0].id+'/media',{headers:{authorization:'Bearer '+ct}});check(denied.status===404,'S35_WITHDRAWN_MEDIA_LEAK');
+  const denied=await fetch(base+'/craft/cards/'+cards[0].id+'/media?revision='+cards[0].revision,{headers:{authorization:'Bearer '+ct}});check(denied.status===404,'S35_WITHDRAWN_MEDIA_LEAK');
   console.log('PASS S35 actual PostgreSQL literal multi-word/category search and microsecond keyset ties with concurrent insert, independent collection cursor, real customer mobile search/load-more, hidden and pending content/media denied.');
 }

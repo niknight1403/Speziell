@@ -91,7 +91,7 @@ export async function testCraftModeration({db,base,accounts,fakeAccount}){
   const withdrawn=await cardRow(a.id,bt);
   check(withdrawn.status==='hidden'&&withdrawn.rights_withdrawn_at,'S39_RIGHTS_WITHDRAWAL_NOT_PERSISTED');
   await call('POST',card(a.id)+'/review',bt,reviewBody(withdrawn),409);
-  await call('GET',card(a.id)+'/media',ct,undefined,404);
+  await call('GET',card(a.id)+'/media?revision='+withdrawn.revision,ct,undefined,404);
   await call('PUT',card(a.id),ot,{...details,title:'S39 Veraltete Rechteprobe A',revision:withdrawn.revision,moderationRevision:withdrawn.moderation_revision-1},409);
   await call('PUT',card(a.id),ot,{...details,title:'S39 Neue Rechteprobe A',revision:withdrawn.revision,moderationRevision:withdrawn.moderation_revision});
   const edited=await cardRow(a.id,bt);check(edited.status==='pending'&&edited.rights_withdrawn_at===null&&edited.revision===withdrawn.revision+1,'S39_RIGHTS_RECONFIRMATION_FAILED');
@@ -103,7 +103,7 @@ export async function testCraftModeration({db,base,accounts,fakeAccount}){
   await call('POST',groupPath(group.id)+'/withdraw',ot,{revision:(await groupRow(group.id,bt)).revision});
   const withdrawnG=await groupRow(group.id,bt);
   await call('POST',groupPath(group.id)+'/review',bt,groupBody(withdrawnG),409);
-  check(!(await call('GET','/craft/collections?scope=feed',ct)).collections.some(x=>x.id===group.id)&&(await call('GET',card(a.id)+'/media',ct)).length>0,'S39_GROUP_OWNER_WITHDRAWAL');
+  check(!(await call('GET','/craft/collections?scope=feed',ct)).collections.some(x=>x.id===group.id)&&(await call('GET',card(a.id)+'/media?revision='+edited.revision,ct)).length>0,'S39_GROUP_OWNER_WITHDRAWAL');
   await call('DELETE',groupPath(group.id),ot);await call('DELETE',card(b.id),ot);
   const deleted=(await call('GET',card(b.id)+'/history',ot)).events;
   const groupHistory=(await call('GET',groupPath(group.id)+'/history',ot)).events;

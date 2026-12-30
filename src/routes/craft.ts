@@ -1,4 +1,4 @@
-import type {FastifyPluginAsync,FastifyRequest} from 'fastify';
+import type {FastifyPluginAsync,FastifyReply,FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import type {StudioRouteOptions} from './studio.js';
 import {CraftCollectionService} from '../craft/collections.js';
@@ -25,6 +25,16 @@ const Edit=z.object({...details,revision:Revision,moderationRevision:Revision}).
 const Reason=z.enum(['reviewed',...denialReasons]);
 const CollectionReview=z.object({approved:z.boolean(),revision:Revision,reason:Reason}).strict();
 const CardReview=CollectionReview.extend({moderationRevision:Revision}).strict();
+function sendAndHoldUntilComplete(reply:FastifyReply,send:()=>void):Promise<void>{
+  return new Promise((resolve,reject)=>{
+    let settled=false;
+    const cleanup=()=>{reply.raw.off('finish',finished);reply.raw.off('close',finished);reply.raw.off('error',failed);};
+    const finished=()=>{if(settled)return;settled=true;cleanup();resolve();};
+    const failed=(error:Error)=>{if(settled)return;settled=true;cleanup();reject(error);};
+    reply.raw.once('finish',finished);reply.raw.once('close',finished);reply.raw.once('error',failed);
+    try{send();}catch(error){failed(error instanceof Error?error:new Error('CRAFT_MEDIA_RESPONSE_FAILED'));}
+  });
+}
 export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=>{
   const service=new CraftService(opts.db), collections=new CraftCollectionService(opts.db), profiles=new CraftProfileService(opts.db), favorites=new CraftFavoritesService(opts.db), moderation=new CraftModerationService(opts.db), read=createRateLimiter(120,60000), write=createRateLimiter(10,60000);
   const parse=<T>(schema:z.ZodType<T>,val:unknown):T=>{const r=schema.safeParse(val);if(!r.success)throw new ShowcaseError(400,'VALIDATION_FAILED');return r.data;};
@@ -49,8 +59,8 @@ export const craftRoutes:FastifyPluginAsync<StudioRouteOptions>=async(app,opts)=
   app.delete('/craft/collections/:id',async(req)=>collections.remove(current(req),parse(ById,req.params).id));
   app.get('/craft/cards',async(req)=>{const a=current(req),{scope,...q}=parse(List,req.query);return service.list(a,scope,q);});
   app.post('/craft/cards',{bodyLimit:Math.ceil(MAX_INPUT/3)*4+10000},async(req,reply)=>reply.code(201).send(await service.create(current(req),parse(Create,req.body))));
-  app.get('/craft/cards/:id/media',{exposeHeadRoute:false},async(req,reply)=>{const query=parse(z.object({revision:QueryRevision.optional()}).strict(),req.query);const file=await service.media(current(req),parse(ById,req.params).id,query.revision??null);const disposition=contentDispositionForMedia(file.mime);return reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").header('content-disposition',disposition).send(file.data);});
-  app.head('/craft/cards/:id/media',async(req,reply)=>{const query=parse(z.object({revision:QueryRevision}).strict(),req.query);await service.mediaAccess(current(req),parse(ById,req.params).id,query.revision);return reply.code(204).send();});
+  app.get('/craft/cards/:id/media',{exposeHeadRoute:false},async(req,reply)=>{const query=parse(z.object({revision:QueryRevision}).strict(),req.query);const id=parse(ById,req.params).id;await service.media(current(req),id,query.revision,async file=>{const disposition=contentDispositionForMedia(file.mime);await sendAndHoldUntilComplete(reply,()=>{reply.type(file.mime).header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; sandbox").header('content-disposition',disposition).send(file.data);});});return reply;});
+  app.head('/craft/cards/:id/media',async(req,reply)=>{const query=parse(z.object({revision:QueryRevision}).strict(),req.query);await service.mediaAccess(current(req),parse(ById,req.params).id,query.revision,()=>sendAndHoldUntilComplete(reply,()=>{reply.code(204).send();}));return reply;});
   app.put('/craft/cards/:id',async(req)=>service.edit(current(req),parse(ById,req.params).id,parse(Edit,req.body)));
   app.post('/craft/cards/:id/review',async(req)=>{const review=parse(CardReview,req.body);return service.review(current(req),parse(ById,req.params).id,review.approved,review.revision,review.moderationRevision,review.reason);});
   app.post('/craft/cards/:id/withdraw',async(req)=>service.withdraw(current(req),parse(ById,req.params).id,parse(z.object({moderationRevision:Revision}).strict(),req.body).moderationRevision));

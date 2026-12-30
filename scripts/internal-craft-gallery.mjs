@@ -33,10 +33,10 @@ export async function testCraftGallery({db,base,accounts}){
     const photo=await call('POST','/craft/cards',st,sample,201);
     check(photo.status==='pending','S31_NOT_PENDING');
     await call('POST','/craft/cards',st,sample,409);
-    await call('GET','/craft/cards/'+photo.id+'/media',ct,undefined,404);
+    await call('GET','/craft/cards/'+photo.id+'/media?revision='+photo.revision,ct,undefined,404);
     await call('POST','/craft/cards/'+photo.id+'/review',st,{approved:true,revision:photo.revision},403);
     check((await call('GET','/craft/cards?scope=feed',ct)).cards.length===0,'S31_PENDING_VISIBLE');
-    const stored=await call('GET','/craft/cards/'+photo.id+'/media',st);
+    const stored=await call('GET','/craft/cards/'+photo.id+'/media?revision='+photo.revision,st);
     check(stored[0]===255&&stored[1]===216&&!stored.includes('EXIF'),'S31_INVALID_JPEG');
     const large=join(folder,'oversize.mp4'),long=join(folder,'overlength.mp4'),preview=join(folder,'preview.jpg');
     const encode=(path,size,seconds,quality='25')=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size='+size+':rate=30','-t',seconds,'-c:v','libx264','-preset','ultrafast','-crf',quality,'-threads','1','-metadata','comment=PRIVATE_FIXTURE',path],{timeout:20000});
@@ -78,7 +78,7 @@ export async function testCraftGallery({db,base,accounts}){
     const cleaned=join(folder,'clean.mp4');await writeFile(cleaned,video.data,{mode:0o600});
     const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-show_format','-of','json',cleaned],{encoding:'utf8'}));
     check(probe.streams.length===1&&probe.streams[0].codec_name==='h264'&&Number(probe.format.duration)>0,'S31_VIDEO_NOT_DECODABLE');
-    await call('GET','/craft/cards/'+video.id+'/media',ct,undefined,404);
+    await call('GET','/craft/cards/'+video.id+'/media?revision='+video.revision,ct,undefined,404);
     await call('POST','/craft/cards/'+photo.id+'/review',at,{approved:true,revision:photo.revision});
     await call('POST','/craft/cards/'+video.id+'/review',at,{approved:true,revision:video.revision});
     const feed=await call('GET','/craft/cards?scope=feed&category=bewegliche-boeden',ct);
@@ -104,11 +104,11 @@ export async function testCraftGallery({db,base,accounts}){
     });
     console.log('PASS S33 actual muted customer portrait playback, advancing time and changed decoded pixels; no eager download.');
     await call('POST','/craft/cards/'+video.id+'/review',at,{approved:false,revision:video.revision});
-    await call('GET','/craft/cards/'+video.id+'/media',ct,undefined,404);
+    await call('GET','/craft/cards/'+video.id+'/media?revision='+video.revision,ct,undefined,404);
     check((await call('GET','/craft/cards?scope=feed',ct)).cards.length===1,'S31_WITHDRAW_NOT_VISIBLE');
     await call('DELETE','/craft/cards/'+photo.id,ct,undefined,403);
     await call('DELETE','/craft/cards/'+photo.id,st);
-    await call('GET','/craft/cards/'+photo.id+'/media',ct,undefined,404);
+    await call('GET','/craft/cards/'+photo.id+'/media?revision='+photo.revision,ct,undefined,404);
     check((await db.query('SELECT count(*)::int AS n FROM craft_cards WHERE id=$1',[photo.id])).rows[0].n===0,'S31_DELETE_NOT_PERSISTED');
     const old=await retentionInventory(db,new Date(Date.now()+60_000));
     check(old.readOnly&&old.counts.oldCraftCards===1,'S31_RETENTION_INVENTORY_MISSING');

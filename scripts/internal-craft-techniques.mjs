@@ -39,7 +39,7 @@ export async function testCraftTechniques({db,base,accounts,fakeAccount}){
     await call('PUT',path,ot,{...original,revision:1},404);
     await call('PUT',path,st,{...original,revision:1,materials:'x'.repeat(201)},400);
     await call('PUT',path,st,{...original,revision:1,technique:'not valid\u0000'},400);
-    await call('GET',path+'/media',ct,undefined,404);
+    await call('GET',path+'/media?revision=1',ct,undefined,404);
     await call('POST',path+'/review',at,{approved:true},400); // revision required
     await call('POST',path+'/review',at,{approved:true,revision:1});
     await call('POST','/craft/cards/'+second.id+'/review',at,{approved:true,revision:1});
@@ -61,7 +61,7 @@ export async function testCraftTechniques({db,base,accounts,fakeAccount}){
     check(after.revision===2&&after.status==='pending'&&after.reviewed_at===null&&after.digest===row.digest&&after.bytes===row.bytes&&after.technique===revised.technique&&after.applications.includes('[Kontakt verborgen]')&&!after.applications.includes('example.invalid'),'S34_EDIT_INVARIANTS_FAILED');
     await call('PUT',path,st,{...original,revision:1},409);
     await call('POST',path+'/review',at,{approved:true,revision:1},409);
-    await call('GET',path+'/media',ct,undefined,404);
+    await call('GET',path+'/media?revision=1',ct,undefined,404);
     check(!(await call('GET','/craft/cards?scope=feed',ct)).cards.some(c=>c.id===row.id)&&!(await call('GET','/craft/collections?scope=feed',ct)).collections.some(c=>c.id===group.id),'S34_UNREVIEWED_EDIT_VISIBLE');
     // Existing admin review uses the displayed revision, not a stale request.
     await withInternalBrowser(base,async b=>{

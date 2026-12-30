@@ -89,16 +89,22 @@ export class CraftService {
       return {id,status:'pending',revision:row.revision,moderationRevision:row.moderation_revision};
     });
   }
-  async media(actor:Actor,id:string,revision:number|null=null) {
-    const {rows}=await this.db.query<{mime:string;data:Buffer}>(`SELECT c.mime,c.data FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND ($4::integer IS NULL OR c.revision=$4)`,[actor.userId,id,actor.role==='ADMIN',revision]);
-    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
-    return rows[0];
+  async media(actor:Actor,id:string,revision:number,respond:(file:{mime:string;data:Buffer})=>Promise<void>){
+    return inTransaction(this.db,async tx=>{
+      // Keep the exact visible revision stable until Fastify finishes or closes
+      // the HTTP response; edits and moderation need an incompatible row lock.
+      const {rows}=await tx.query<{mime:string;data:Buffer}>(`SELECT c.mime,c.data FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND c.revision=$4 FOR SHARE OF c`,[actor.userId,id,actor.role==='ADMIN',revision]);
+      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+      await respond(rows[0]);
+    });
   }
-  async mediaAccess(actor:Actor,id:string,revision:number){
-    // Revalidate after a body transfer, without reading or transferring its
-    // bytes again. Stale or hidden cards are indistinguishable from missing.
-    const {rows}=await this.db.query(`SELECT 1 FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND c.revision=$4`,[actor.userId,id,actor.role==='ADMIN',revision]);
-    if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+  async mediaAccess(actor:Actor,id:string,revision:number,respond:()=>Promise<void>){
+    return inTransaction(this.db,async tx=>{
+      // HEAD holds the same revision lock but never selects or transfers bytes.
+      const {rows}=await tx.query(`SELECT 1 FROM ${SOURCE} WHERE c.id=$2 AND (${OWN} OR $3::boolean OR c.status='approved') AND c.revision=$4 FOR SHARE OF c`,[actor.userId,id,actor.role==='ADMIN',revision]);
+      if(!rows[0])throw new ShowcaseError(404,'NOT_FOUND');
+      await respond();
+    });
   }
   async review(actor:Actor,id:string,approved:boolean,revision:number,moderationRevision:number,reason:ReviewReason) {
     if(actor.role!=='ADMIN')throw new ShowcaseError(403,'FORBIDDEN');

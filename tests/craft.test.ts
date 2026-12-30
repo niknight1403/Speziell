@@ -100,13 +100,14 @@ describe('Meisterstücke',()=>{
     const path='/craft/cards/'+card+'/media';
     expect((await app.inject({method:'HEAD',url:path+'?revision=1'})).statusCode).toBe(401);
     allowed=true;
-    for(const query of ['', '?revision=0','?revision=1.5','?revision=2147483648','?revision=1&extra=x'])expect((await app.inject({method:'HEAD',url:path+query})).statusCode).toBe(400);
+    for(const method of ['GET','HEAD'] as const)for(const query of ['', '?revision=0','?revision=1.5','?revision=2147483648','?revision=1&extra=x'])expect((await app.inject({method,url:path+query})).statusCode).toBe(400);
     expect(db.query).not.toHaveBeenCalled();
     for(let i=0;i<12;i++){
       const res=await app.inject({method:'HEAD',url:path+'?revision=2'});
       expect(res.statusCode).toBe(204);expect(res.body).toBe('');expect(res.headers['cache-control']).toBe('private, no-store');
     }
     expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining('SELECT 1 FROM craft_cards'),[user,card,false,2]);
+    expect(String(db.query.mock.calls.at(-1)?.[0])).toContain('FOR SHARE OF c');
     expect(db.query.mock.calls.every(([sql])=>!String(sql).includes('c.data'))).toBe(true);
     await app.close();
   });
@@ -114,7 +115,7 @@ describe('Meisterstücke',()=>{
     const bytes=Buffer.from('synthetic video');
     const db={query:vi.fn(async()=>({rows:[{mime:'video/mp4',data:bytes}],rowCount:1}))};
     const app=Fastify();await app.register(craftRoutes,{db,getAuthUser:async()=>({userId:user,role:'CUSTOMER'})});
-    const response=await app.inject('/craft/cards/'+card+'/media');
+    const response=await app.inject('/craft/cards/'+card+'/media?revision=1');
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-disposition']).toBe('inline; filename="speziell-video.mp4"');
     expect(response.headers['content-disposition']).not.toMatch(/[\r\n]/);
@@ -133,7 +134,7 @@ describe('Meisterstücke',()=>{
     expect((await app.inject({method:'PUT',url:'/craft/cards/'+card,payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',rights:true,revision:1,moderationRevision:1}})).statusCode).toBe(403);
     role='ADMIN';expect((await app.inject({method:'POST',url:'/craft/cards/'+card+'/review',payload:{approved:true}})).statusCode).toBe(400);role='CUSTOMER';
     expect((await app.inject({method:'POST',url:'/craft/cards',payload:{category:'led-licht',title:'Test title',description:'Synthetic controlled sample',mime:'image/jpeg',base64:'YQ==',rights:true}})).statusCode).toBe(403);
-    expect((await app.inject({url:'/craft/cards/'+card+'/media'})).statusCode).toBe(404);
+    expect((await app.inject({url:'/craft/cards/'+card+'/media?revision=1'})).statusCode).toBe(404);
     expect((await app.inject({url:'/craft/cards?scope=feed'})).statusCode).toBe(200);
     await app.close();
   });

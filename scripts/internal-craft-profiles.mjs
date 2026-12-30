@@ -30,7 +30,7 @@ export async function testCraftProfiles({db,base,accounts,fakeAccount}){
   check(second.cards.length===1&&!second.nextCursor&&first.cards[0].id!==second.cards[0].id&&second.cards[0].profile_id===profile,'S36_PROFILE_CURSOR');
   await call('GET',query('cards',pendingProfile,{limit:'1',cursor:first.nextCursor}),ct,undefined,400);
   check((await call('GET',query('cards',pendingProfile),ct)).cards.length===0,'S36_PENDING_PROFILE_LEAK');
-  await call('GET','/craft/cards/'+hidden.id+'/media',ct,undefined,404);await call('GET','/craft/cards/'+pending.id+'/media',ct,undefined,404);
+  await call('GET','/craft/cards/'+hidden.id+'/media?revision='+hidden.revision,ct,undefined,404);await call('GET','/craft/cards/'+pending.id+'/media?revision='+pending.revision,ct,undefined,404);
   check((await call('GET','/craft/cards?scope=feed&q=test-s36%40example.invalid',ct)).cards.length===0,'S36_MASKED_CONTACT_SEARCH_LEAK');
   const collection=(await call('GET',query('collections',profile),ct)).collections;
   check(collection.length===1&&collection[0].profile_id===profile&&collection[0].members.every(m=>m.profile_id===profile&&!m.company_name.includes('example.invalid')),'S36_COLLECTION_PROFILE_LINK');

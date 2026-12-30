@@ -8,12 +8,14 @@ import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFil
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
+import Fastify from 'fastify';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
 import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
 import { inspectMigrationPreflight } from '../dist/db/migrationPreflight.js';
 import { createDb } from '../dist/db/pool.js';
 import { CraftService } from '../dist/craft/service.js';
+import { craftRoutes } from '../dist/routes/craft.js';
 import { createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
@@ -1098,6 +1100,115 @@ try {
       && ![s80First.cards[0].id, s80Second.cards[0].id].includes(s80Rows[2].id),
     'S80_LITERAL_SEARCH_WILDCARD_MATCH_OR_BOUND_FAILED');
   console.log('PASS S80 PostgreSQL 16: percent, underscore, quotes and Unicode are literal bound search text; a SQL-LIKE wildcard lookalike is excluded, and two exact synthetic matches paginate one per page.');
+
+  const s86Service = new CraftService(privacyDb.db);
+  const s86Owner = { userId: s66CraftSpecialistUser, role: 'SPECIALIST' };
+  const s86Customer = { userId: s66Buyer, role: 'CUSTOMER' };
+  const s86Admin = { userId: s66Admin, role: 'ADMIN' };
+  const s86Id = randomUUID();
+  const s86Bytes = Buffer.from('S86_SYNTHETIC_MEDIA_BYTES');
+  const s86Digest = createHash('sha256').update(s86Bytes).digest('hex');
+  const s86Card = (await client.query(
+    `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status,revision,moderation_revision)
+     VALUES ($1,$2,'eigene-innovation','S86 Synthetic media card','Synthetic S86 response-lock fixture with no real media.','image/jpeg',$3,$4,now(),now(),'approved',1,1)
+     RETURNING id,revision,moderation_revision`,
+    [s86Id, s66CraftSpecialist, s86Bytes, s86Digest],
+  )).rows[0];
+  const s86Actors = new Map([
+    ['s86-customer', s86Customer],
+    ['s86-owner', s86Owner],
+    ['s86-admin', s86Admin],
+  ]);
+  const s86App = Fastify({ logger: false });
+  let s86Gate;
+  s86App.addHook('onSend', async (request, _reply, payload) => {
+    if (s86Gate && request.method === s86Gate.method && request.url.split('?')[0] === `/craft/cards/${s86Gate.id}/media`) {
+      s86Gate.arrived.resolve();
+      await s86Gate.release.promise;
+    }
+    return payload;
+  });
+  const s86Deferred = () => {
+    let resolveDeferred;
+    const promise = new Promise((resolvePromise) => { resolveDeferred = resolvePromise; });
+    return { promise, resolve: resolveDeferred };
+  };
+  const s86WaitFor = async (promise, code) => {
+    let timer;
+    try {
+      await Promise.race([promise, new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(code)), 5_000); })]);
+    } finally { clearTimeout(timer); }
+  };
+  const s86WaitForWriterLock = async (code) => {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const waiting = (await client.query(
+        "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query ILIKE '%FROM craft_cards%' AND query ILIKE '%FOR UPDATE%'",
+      )).rows[0].count;
+      if (waiting > 0) return;
+      await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+    }
+    throw new Error(code);
+  };
+  const s86MediaPath = `/craft/cards/${s86Id}/media`;
+  const s86Headers = { authorization: 'Bearer s86-customer' };
+  let s86Base;
+  const s86Stale = async (method, revision, code) => {
+    const response = await fetch(`${s86Base}${s86MediaPath}?revision=${revision}`, { method, headers: s86Headers });
+    const body = Buffer.from(await response.arrayBuffer());
+    check(response.status === 404 && !body.includes(s86Bytes), code);
+  };
+  try {
+    await s86App.register(craftRoutes, {
+      db: privacyDb.db,
+      getAuthUser: async (request) => s86Actors.get(String(request.headers.authorization ?? '').replace(/^Bearer /, '')) ?? null,
+    });
+    s86Base = await s86App.listen({ host: '127.0.0.1', port: await freeLoopbackPort() });
+    const s86InitialEdit = await s86Service.edit(s86Owner, s86Id, {
+      category: 'eigene-innovation', title: 'S86 First edited revision', description: 'Synthetic S86 edited fixture for stale reads.', rights: true,
+      revision: s86Card.revision, moderationRevision: s86Card.moderation_revision,
+    });
+    await s86Stale('GET', s86Card.revision, 'S86_WRITER_FIRST_STALE_GET_SERVED');
+    await s86Stale('HEAD', s86Card.revision, 'S86_WRITER_FIRST_STALE_HEAD_ALLOWED');
+    const s86FirstApproval = await s86Service.review(s86Admin, s86Id, true, s86InitialEdit.revision, s86InitialEdit.moderationRevision, 'reviewed');
+
+    const s86GetArrived = s86Deferred();
+    const s86GetRelease = s86Deferred();
+    s86Gate = { id: s86Id, method: 'GET', arrived: s86GetArrived, release: s86GetRelease };
+    const s86GetPromise = fetch(`${s86Base}${s86MediaPath}?revision=${s86InitialEdit.revision}`, { headers: s86Headers })
+      .then(async (response) => ({ status: response.status, bytes: Buffer.from(await response.arrayBuffer()) }));
+    await s86WaitFor(s86GetArrived.promise, 'S86_GET_ONSEND_GATE_NOT_REACHED');
+    const s86EditWhileGet = s86Service.edit(s86Owner, s86Id, {
+      category: 'eigene-innovation', title: 'S86 Response-held edit', description: 'Synthetic S86 response-lock edit fixture.', rights: true,
+      revision: s86InitialEdit.revision, moderationRevision: s86FirstApproval.moderationRevision,
+    });
+    await s86WaitForWriterLock('S86_EDIT_DID_NOT_WAIT_FOR_GET_ROW_LOCK');
+    s86GetRelease.resolve();
+    const [s86GetResult, s86Edited] = await Promise.all([s86GetPromise, s86EditWhileGet]);
+    s86Gate = undefined;
+    check(s86GetResult.status === 200 && s86GetResult.bytes.equals(s86Bytes), 'S86_GET_RESPONSE_BYTES_OR_STATUS_WRONG');
+    await s86Stale('GET', s86InitialEdit.revision, 'S86_EDITED_REVISION_STALE_GET_SERVED');
+    await s86Stale('HEAD', s86InitialEdit.revision, 'S86_EDITED_REVISION_STALE_HEAD_ALLOWED');
+
+    const s86SecondApproval = await s86Service.review(s86Admin, s86Id, true, s86Edited.revision, s86Edited.moderationRevision, 'reviewed');
+    const s86HeadArrived = s86Deferred();
+    const s86HeadRelease = s86Deferred();
+    s86Gate = { id: s86Id, method: 'HEAD', arrived: s86HeadArrived, release: s86HeadRelease };
+    const s86HeadPromise = fetch(`${s86Base}${s86MediaPath}?revision=${s86Edited.revision}`, { method: 'HEAD', headers: s86Headers })
+      .then(async (response) => ({ status: response.status, bytes: Buffer.from(await response.arrayBuffer()) }));
+    await s86WaitFor(s86HeadArrived.promise, 'S86_HEAD_ONSEND_GATE_NOT_REACHED');
+    const s86WithdrawWhileHead = s86Service.review(s86Admin, s86Id, false, s86Edited.revision, s86SecondApproval.moderationRevision, 'quality');
+    await s86WaitForWriterLock('S86_WITHDRAWAL_DID_NOT_WAIT_FOR_HEAD_ROW_LOCK');
+    s86HeadRelease.resolve();
+    const [s86HeadResult, s86Withdrawn] = await Promise.all([s86HeadPromise, s86WithdrawWhileHead]);
+    s86Gate = undefined;
+    check(s86HeadResult.status === 204 && s86HeadResult.bytes.length === 0 && s86Withdrawn.reviewed, 'S86_HEAD_RESPONSE_OR_WITHDRAWAL_WRONG');
+    await s86Stale('GET', s86Edited.revision, 'S86_WITHDRAWN_REVISION_GET_SERVED');
+    await s86Stale('HEAD', s86Edited.revision, 'S86_WITHDRAWN_REVISION_HEAD_ALLOWED');
+  } finally {
+    if (s86Gate) s86Gate.release.resolve();
+    await s86App.close();
+  }
+  console.log('PASS S86 real loopback PostgreSQL HTTP: committed edits reject stale GET/HEAD; GET and HEAD hold FOR SHARE through onSend, and concurrent edit/revoke wait until response completion.');
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

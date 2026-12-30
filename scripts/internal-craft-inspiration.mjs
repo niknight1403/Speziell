@@ -71,7 +71,7 @@ export async function testCraftInspiration({db,base,accounts,fakeAccount}){
   check(current.available&&current.title===details.title&&current.intent===masked&&!('specialist_id' in current)&&!('card_id' in current),'S38_CURRENT_PROVENANCE_LEAK');
   await call('PUT','/craft/cards/'+source.id,ot,{...details,title:'S38 Neue Fassung A',revision:1});
   const edited=(await call('GET',origin,ct)).inspiration;check(!edited.available&&edited.title===null&&edited.intent===masked&&edited.revision===1,'S38_EDITED_SOURCE_LEAK');
-  await call('GET','/craft/cards/'+source.id+'/media',ct,undefined,404);
+  await call('GET','/craft/cards/'+source.id+'/media?revision='+source.revision,ct,undefined,404);
   await call('POST','/inquiries',ct,payload(source),409);
   await review(2);
   check(!(await call('GET',origin,ct)).inspiration.available,'S38_NEW_REVISION_RESURRECTED_OLD');
