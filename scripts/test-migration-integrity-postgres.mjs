@@ -1980,6 +1980,99 @@ try {
               && !s94Capabilities.text.includes('S94_SYNTHETIC_ROUTING_TOKEN_NOT_REAL'),
             'S94_CAPABILITY_CONFIGURATION_LEAKED_TO_UI');
           console.log('PASS S94 Chromium/Capability Registry: local, unconfigured, disabled, blocked, and configured-unverified states are distinct; synthetic endpoint/token values stay hidden and the loopback-only browser observed no provider request.');
+
+          const s95Call = (session, method, url, payload) => {
+            const contentType = payload === undefined ? '' : "headers['content-type']='application/json';";
+            const body = payload === undefined ? '' : `,body:${JSON.stringify(JSON.stringify(payload))}`;
+            return session.evaluate(
+              `(async()=>{const headers={authorization:'Bearer '+sessionStorage.getItem('studio-token')};${contentType}const r=await fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers${body}});return {status:r.status,body:await r.json()}})()`,
+            );
+          };
+          const s95RequestId = randomUUID();
+          const s95Payload = {
+            requestId: s95RequestId, capability: 'build',
+            brief: 'Synthetic S95 parallel queue item.', source: null, confirmed: true,
+          };
+          const s95WorkPath = '/studio/control-work';
+          let s95OwnerAWorkId;
+          await withInternalBrowser(s90UiBase, async (browserA2) => {
+            await browserA2.go('/studio');
+            await browserA2.login(s92Admin);
+            await waitFor(() => browserA2.visible('#control-work-section'), 'S95_SECOND_ADMIN_SESSION_MISSING');
+            const duplicateCreates = await Promise.all([
+              s95Call(browser, 'POST', s95WorkPath, s95Payload),
+              s95Call(browserA2, 'POST', s95WorkPath, s95Payload),
+            ]);
+            const duplicateIds = duplicateCreates.map((result) => result.body.item?.id);
+            check(duplicateCreates.map((result) => result.status).sort().join(',') === '200,201'
+                && new Set(duplicateIds).size === 1
+                && duplicateCreates.some((result) => result.body.replayed === true)
+                && duplicateCreates.some((result) => result.body.replayed === false),
+              'S95_CONCURRENT_CREATE_NOT_IDEMPOTENT');
+            s95OwnerAWorkId = duplicateIds[0];
+            const s95OwnerACount = (await client.query(
+              'SELECT count(*)::int AS count FROM control_work_items WHERE owner_user_id=$1 AND request_id=$2',
+              [s92Admin.id, s95RequestId],
+            )).rows[0].count;
+            check(s95OwnerACount === 1, 'S95_DUPLICATE_REQUEST_ROW_CREATED');
+
+            const s95ActionUrl = `${s95WorkPath}/${s95OwnerAWorkId}/action`;
+            const racedActions = await Promise.all([
+              s95Call(browser, 'POST', s95ActionUrl, { revision: 1, action: 'prepare' }),
+              s95Call(browserA2, 'POST', s95ActionUrl, { revision: 1, action: 'review' }),
+            ]);
+            const successfulAction = racedActions.find((result) => result.status === 200);
+            const rejectedAction = racedActions.find((result) => result.status === 409);
+            check(!!successfulAction && !!rejectedAction
+                && successfulAction.body.item.state === 'draft_ready'
+                && successfulAction.body.item.revision === 2
+                && ['CONTROL_REVISION_CONFLICT', 'CONTROL_WORK_STATE'].includes(rejectedAction.body.error),
+              'S95_PARALLEL_ACTION_JUMPED_OR_DUPLICATED_STATE');
+            const s95AfterRace = await s95Call(browserA2, 'GET', `${s95WorkPath}/${s95OwnerAWorkId}`);
+            check(s95AfterRace.status === 200 && s95AfterRace.body.item.state === 'draft_ready'
+                && s95AfterRace.body.item.revision === 2, 'S95_PARALLEL_ACTION_REVISION_NOT_EXACT');
+            const s95StaleReview = await s95Call(browserA2, 'POST', s95ActionUrl, { revision: 1, action: 'review' });
+            check(s95StaleReview.status === 409 && s95StaleReview.body.error === 'CONTROL_REVISION_CONFLICT',
+              'S95_STALE_REVISION_WAS_ACCEPTED');
+            const s95CurrentReview = await s95Call(browser, 'POST', s95ActionUrl, { revision: 2, action: 'review' });
+            check(s95CurrentReview.status === 200 && s95CurrentReview.body.item.state === 'reviewed'
+                && s95CurrentReview.body.item.revision === 3, 'S95_CURRENT_REVISION_REVIEW_FAILED');
+            const s95Events = (await client.query(
+              'SELECT revision,event,actor_role FROM control_work_events WHERE work_id=$1 AND owner_user_id=$2 ORDER BY revision',
+              [s95OwnerAWorkId, s92Admin.id],
+            )).rows.map((row) => [row.revision, row.event, row.actor_role]);
+            check(JSON.stringify(s95Events) === JSON.stringify([[1, 'created', 'ADMIN'], [2, 'prepared', 'ADMIN'], [3, 'reviewed', 'ADMIN']]),
+              'S95_EVENT_HISTORY_DUPLICATED_OR_SKIPPED');
+          });
+
+          const s95AdminB = await s92CreateAccount('s95-owner-b', 'ADMIN');
+          await withInternalBrowser(s90UiBase, async (browserB) => {
+            await browserB.go('/studio');
+            await browserB.login(s95AdminB);
+            await waitFor(() => browserB.visible('#control-work-section'), 'S95_SECOND_ADMIN_OWNER_SCREEN_MISSING');
+            const s95OwnerBCreate = await s95Call(browserB, 'POST', s95WorkPath, s95Payload);
+            check(s95OwnerBCreate.status === 201 && s95OwnerBCreate.body.replayed === false
+                && s95OwnerBCreate.body.item.id !== s95OwnerAWorkId,
+              'S95_REQUEST_ID_NOT_SCOPED_TO_OWNER');
+            const s95OwnerBWorkId = s95OwnerBCreate.body.item.id;
+            const [s95OwnerAList, s95OwnerBList] = await Promise.all([
+              s95Call(browser, 'GET', s95WorkPath), s95Call(browserB, 'GET', s95WorkPath),
+            ]);
+            check(s95OwnerAList.status === 200 && s95OwnerBList.status === 200
+                && s95OwnerAList.body.items.map((item) => item.id).join(',') === s95OwnerAWorkId
+                && s95OwnerBList.body.items.map((item) => item.id).join(',') === s95OwnerBWorkId,
+              'S95_QUEUE_OWNER_SCOPE_LEAKED');
+            const [s95CrossReadA, s95CrossReadB, s95CrossActionA, s95CrossActionB] = await Promise.all([
+              s95Call(browser, 'GET', `${s95WorkPath}/${s95OwnerBWorkId}`),
+              s95Call(browserB, 'GET', `${s95WorkPath}/${s95OwnerAWorkId}`),
+              s95Call(browser, 'POST', `${s95WorkPath}/${s95OwnerBWorkId}/action`, { revision: 1, action: 'stop' }),
+              s95Call(browserB, 'POST', `${s95WorkPath}/${s95OwnerAWorkId}/action`, { revision: 3, action: 'stop' }),
+            ]);
+            check([s95CrossReadA, s95CrossReadB, s95CrossActionA, s95CrossActionB]
+                .every((result) => result.status === 404 && result.body.error === 'NOT_FOUND'),
+              'S95_CROSS_OWNER_READ_OR_MUTATION_ALLOWED');
+            console.log('PASS S95 PostgreSQL/Fastify/two Chromium ADMIN sessions: concurrent same-owner creates replay one item; concurrent prepare/review accepts only the exact queued transition and records one event per revision; a second owner gets an independent same-key item and cannot read or mutate the first owner’s queue.');
+          });
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
