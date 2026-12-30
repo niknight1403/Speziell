@@ -23,6 +23,7 @@ import { unikateRoutes } from '../dist/routes/unikate.js';
 import { coreRoutes, createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, hashPassword, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
+import { ControlWorkService } from '../dist/control-center/work.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 import { withInternalBrowser, waitFor } from './internal-browser.mjs';
 import { syntheticJpeg } from './synthetic-jpeg.mjs';
@@ -2073,6 +2074,143 @@ try {
               'S95_CROSS_OWNER_READ_OR_MUTATION_ALLOWED');
             console.log('PASS S95 PostgreSQL/Fastify/two Chromium ADMIN sessions: concurrent same-owner creates replay one item; concurrent prepare/review accepts only the exact queued transition and records one event per revision; a second owner gets an independent same-key item and cannot read or mutate the first owner’s queue.');
           });
+
+          const s96Db = createDb(isolatedDsn(target));
+          try {
+            const s96WorkService = new ControlWorkService(s96Db.db, {});
+            const s96Actor = { userId: s92Admin.id, role: 'ADMIN' };
+            const s96CreateCraftSource = async (label) => {
+              const id = randomUUID();
+              const bytes = Buffer.from(`S96_SYNTHETIC_CRAFT_${label}_${id}`);
+              await client.query(
+                `INSERT INTO craft_cards(id,specialist_id,category,title,description,mime,data,digest,submitted_at,reviewed_at,status,revision,moderation_revision)
+                 VALUES($1,$2,'eigene-innovation',$3,'Synthetic S96 source for internal draft invalidation.','image/jpeg',$4,$5,now(),now(),'approved',1,1)`,
+                [id, s66CraftSpecialist, `S96 ${label} source`, bytes, createHash('sha256').update(bytes).digest('hex')],
+              );
+              return { kind: 'craft', id, revision: 1, reviewRevision: 1 };
+            };
+            const s96CreateUnikateSource = async (label) => {
+              const listing = await s90CreateListing(`S96 ${label}`, 12000, 1);
+              return { kind: 'unikate', id: listing.id, revision: listing.revision, reviewRevision: null };
+            };
+            const s96Cases = [
+              { key: 'CRAFT_PREPARE_CHANGE', kind: 'craft', action: 'prepare', withdraw: false },
+              { key: 'CRAFT_REVIEW_WITHDRAW', kind: 'craft', action: 'review', withdraw: true },
+              { key: 'UNIKATE_PREPARE_CHANGE', kind: 'unikate', action: 'prepare', withdraw: false },
+              { key: 'UNIKATE_REVIEW_WITHDRAW', kind: 'unikate', action: 'review', withdraw: true },
+            ];
+            for (const testCase of s96Cases) {
+              const source = testCase.kind === 'craft'
+                ? await s96CreateCraftSource(testCase.key)
+                : await s96CreateUnikateSource(testCase.key);
+              const created = await s96WorkService.create(s96Actor, {
+                requestId: randomUUID(), capability: 'content', brief: `S96 ${testCase.key} internal draft.`,
+                source, confirmed: true,
+              });
+              check(created.item.state === 'queued' && created.item.revision === 1,
+                `S96_${testCase.key}_SOURCE_WORK_NOT_CREATED`);
+              let expectedRevision = 1;
+              if (testCase.action === 'review') {
+                const prepared = await s96WorkService.action(s96Actor, created.item.id, { revision: 1, action: 'prepare' });
+                check(prepared.item.state === 'draft_ready' && prepared.item.revision === 2,
+                  `S96_${testCase.key}_INITIAL_DRAFT_NOT_PREPARED`);
+                expectedRevision = 2;
+              }
+
+              const blocker = new pg.Client({ connectionString: isolatedDsn(target), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+              const changer = new pg.Client({ connectionString: isolatedDsn(target), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+              let blockerInTransaction = false;
+              let actionPromise;
+              let changePromise;
+              try {
+                await blocker.connect();
+                await assertSchemaConnection(blocker, target);
+                await blocker.query('BEGIN');
+                blockerInTransaction = true;
+                await blocker.query('SELECT id FROM control_work_items WHERE id=$1 FOR UPDATE', [created.item.id]);
+                actionPromise = s96WorkService.action(s96Actor, created.item.id, {
+                  revision: expectedRevision, action: testCase.action,
+                }).then((value) => ({ value }), (error) => ({ error }));
+                await waitFor(async () => (await client.query(
+                  "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND state='active' AND wait_event_type='Lock' AND query LIKE '%FOR UPDATE OF w%'",
+                )).rows[0].count > 0, `S96_${testCase.key}_ACTION_DID_NOT_REACH_LOCK_ORDER`);
+
+                await changer.connect();
+                await assertSchemaConnection(changer, target);
+                await changer.query('BEGIN');
+                const changeSql = testCase.kind === 'craft'
+                  ? testCase.withdraw
+                    ? "UPDATE craft_cards SET status='hidden',rights_withdrawn_at=now() WHERE id=$1"
+                    : 'UPDATE craft_cards SET revision=revision+1 WHERE id=$1'
+                  : testCase.withdraw
+                    ? "UPDATE unikate_listings SET state='hidden',revision=revision+1,reviewed_at=now(),review_reason='owner_withdrawn',rights_withdrawn_at=now(),updated_at=now() WHERE id=$1"
+                    : "UPDATE unikate_listings SET title=title||' revised',state='draft',revision=revision+1,submitted_at=NULL,reviewed_at=NULL,review_reason=NULL,updated_at=now() WHERE id=$1";
+                changePromise = (async () => {
+                  const result = await changer.query(changeSql, [source.id]);
+                  check(result.rowCount === 1, `S96_${testCase.key}_SOURCE_CHANGE_MISSED`);
+                  await changer.query('COMMIT');
+                  return true;
+                })().then((value) => ({ value }), (error) => ({ error }));
+                await waitFor(async () => (await client.query(
+                  "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND state='active' AND wait_event_type='Lock' AND query LIKE $1",
+                  [`%${testCase.kind === 'craft' ? 'UPDATE craft_cards SET' : 'UPDATE unikate_listings SET'}%`],
+                )).rows[0].count > 0, `S96_${testCase.key}_SOURCE_CHANGE_DID_NOT_WAIT_FOR_PREPARE_OR_REVIEW`);
+                const sourceChangeBlockers = await client.query(
+                  `SELECT COALESCE(array_agg(blocker.query),ARRAY[]::text[]) AS blocker_queries
+                   FROM pg_stat_activity waiting
+                   CROSS JOIN LATERAL unnest(pg_blocking_pids(waiting.pid)) AS blocked_by(pid)
+                   JOIN pg_stat_activity blocker ON blocker.pid=blocked_by.pid
+                   WHERE waiting.datname=current_database() AND waiting.state='active' AND waiting.wait_event_type='Lock'
+                     AND waiting.query LIKE $1`,
+                  [`%${testCase.kind === 'craft' ? 'UPDATE craft_cards SET' : 'UPDATE unikate_listings SET'}%`],
+                );
+                check(sourceChangeBlockers.rows[0].blocker_queries.some((query) => query.includes('FOR UPDATE OF w')),
+                  `S96_${testCase.key}_SOURCE_CHANGE_NOT_BLOCKED_BY_ACTION_SOURCE_LOCK`);
+
+                await blocker.query('COMMIT');
+                blockerInTransaction = false;
+                const [actionResult, changeResult] = await Promise.all([actionPromise, changePromise]);
+                if (actionResult.error || changeResult.error
+                    || actionResult.value.item.state !== (testCase.action === 'prepare' ? 'draft_ready' : 'reviewed')
+                    || actionResult.value.item.revision !== expectedRevision + 1) {
+                  console.log('S96 safe race diagnostic ' + JSON.stringify({
+                    case: testCase.key,
+                    actionError: actionResult.error ? { name: actionResult.error.name, status: actionResult.error.status, code: actionResult.error.code } : null,
+                    changeError: changeResult.error ? { name: changeResult.error.name, code: changeResult.error.code } : null,
+                    item: actionResult.value?.item ? { state: actionResult.value.item.state, revision: actionResult.value.item.revision } : null,
+                  }));
+                }
+                check(!actionResult.error && !changeResult.error
+                    && actionResult.value.item.state === (testCase.action === 'prepare' ? 'draft_ready' : 'reviewed')
+                    && actionResult.value.item.revision === expectedRevision + 1,
+                  `S96_${testCase.key}_ACTION_FAILED_OR_USED_STALE_SOURCE`);
+                const finalWork = (await client.query(
+                  'SELECT state,revision,brief,result_kind,result_text FROM control_work_items WHERE id=$1 AND owner_user_id=$2',
+                  [created.item.id, s92Admin.id],
+                )).rows[0];
+                const expectedEvents = testCase.action === 'prepare'
+                  ? [[1, 'created'], [2, 'prepared'], [3, 'source_invalidated']]
+                  : [[1, 'created'], [2, 'prepared'], [3, 'reviewed'], [4, 'source_invalidated']];
+                const actualEvents = (await client.query(
+                  'SELECT revision,event FROM control_work_events WHERE work_id=$1 AND owner_user_id=$2 ORDER BY revision',
+                  [created.item.id, s92Admin.id],
+                )).rows.map((row) => [row.revision, row.event]);
+                check(finalWork.state === 'blocked' && finalWork.revision === expectedRevision + 2
+                    && finalWork.brief === null && finalWork.result_kind === null && finalWork.result_text === null
+                    && JSON.stringify(actualEvents) === JSON.stringify(expectedEvents),
+                  `S96_${testCase.key}_STALE_DRAFT_OR_RESULT_SURVIVED`);
+              } finally {
+                if (blockerInTransaction) await blocker.query('ROLLBACK').catch(() => {});
+                if (actionPromise) await actionPromise;
+                if (changePromise) await changePromise;
+                await changer.query('ROLLBACK').catch(() => {});
+                await Promise.allSettled([blocker.end(), changer.end()]);
+              }
+            }
+            console.log('PASS S96 PostgreSQL 16: Craft and Unikate sources changed or had rights withdrawn while prepare/review held the source snapshot; source updates waited, then invalidation cleared draft text/results, blocked work, advanced exact revisions and recorded one system event.');
+          } finally {
+            await s96Db.pool.end();
+          }
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
