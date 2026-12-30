@@ -1921,6 +1921,40 @@ try {
           check(s92AdminDirect.status === 200 && Array.isArray(s92AdminDirect.body.proofs)
               && Array.isArray(s92AdminDirect.body.leads), 'S92_ADMIN_SCREEN_API_NOT_AVAILABLE');
           console.log('PASS S92 real loopback Chromium: CUSTOMER and SPECIALIST see only their Studio screens; direct /studio/admin requests return cache-safe 403 without counts, while ADMIN sees the review screen and authorized queue.');
+
+          const s93HealthyCenter = await browser.evaluate(
+            "(()=>({metrics:document.querySelectorAll('#control-center [data-control-metric]').length,observed:!!document.querySelector('#control-center .center-time')}))()",
+          );
+          check(s93HealthyCenter.metrics > 0 && s93HealthyCenter.observed, 'S93_HEALTHY_CENTER_SNAPSHOT_MISSING');
+          let s93TableRenamed = false;
+          try {
+            await client.query(`ALTER TABLE ${schemaIdentifier(schema)}.pilot_candidates RENAME TO pilot_candidates_s93_unavailable`);
+            s93TableRenamed = true;
+            const s93ApiFailure = await browser.evaluate(
+              "(async()=>{const r=await fetch('/studio/control-center',{headers:{authorization:'Bearer '+sessionStorage.getItem('studio-token')}});const b=await r.json();return {status:r.status,error:b.error||null}})()",
+            );
+            check(s93ApiFailure.status === 503 && s93ApiFailure.error === 'CONTROL_CENTER_UNAVAILABLE',
+              'S93_REAL_DATABASE_FAILURE_NOT_BOUNDED');
+            await browser.evaluate("document.querySelector('#control-center button')?.click();true");
+            await waitFor(() => browser.evaluate(
+              "document.querySelector('#control-center')?.innerText.includes('Systemdaten derzeit nicht verfügbar. Keine Kennzahlen geschätzt.')",
+            ), 'S93_UI_FAILURE_STATUS_MISSING');
+            const s93FailureUi = await browser.evaluate(
+              "(()=>({metrics:document.querySelectorAll('#control-center [data-control-metric]').length,observed:!!document.querySelector('#control-center .center-time'),text:document.querySelector('#control-center')?.innerText||''}))()",
+            );
+            check(s93FailureUi.metrics === 0 && !s93FailureUi.observed
+                && s93FailureUi.text.includes('Systemdaten derzeit nicht verfügbar. Keine Kennzahlen geschätzt.')
+                && !s93FailureUi.text.includes('Stand:'), 'S93_STALE_METRICS_PRESENTED_AS_CURRENT');
+          } finally {
+            if (s93TableRenamed) {
+              await client.query(`ALTER TABLE ${schemaIdentifier(schema)}.pilot_candidates_s93_unavailable RENAME TO pilot_candidates`);
+            }
+          }
+          await browser.evaluate("document.querySelector('#control-center button')?.click();true");
+          await waitFor(() => browser.evaluate(
+            "document.querySelectorAll('#control-center [data-control-metric]').length>0&&!!document.querySelector('#control-center .center-time')",
+          ), 'S93_CENTER_DID_NOT_RECOVER_AFTER_DATABASE_RESTORATION');
+          console.log('PASS S93 PostgreSQL/Chromium: an actual table-query failure returns a bounded 503; the refreshed UI shows no stale metrics or current timestamp, then reloads the live snapshot after database restoration.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
