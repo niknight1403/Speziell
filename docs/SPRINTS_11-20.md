@@ -1,5 +1,7 @@
 # Sprints 11-20
 
+> **Historischer Sprint-Snapshot** — Stand: `2026-12-30`; geprüft auf Revision `337655aae5d9bdff39f987e4bf5c795f0393fca0`. Diese Funktionsübersicht beschreibt einen früheren Projektstand und ist kein aktueller Test- oder Betriebsnachweis. Siehe [aktuelle Testbefehle und Einordnung](sprint-history.md).
+
 | Sprint | Funktion | Endpunkt / Datei |
 |---|---|---|
 | 11 | Eigene Anfragen, seitenweise | GET /inquiries?limit=&cursor= |

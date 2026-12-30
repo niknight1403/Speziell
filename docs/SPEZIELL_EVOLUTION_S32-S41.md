@@ -1,5 +1,7 @@
 # Speziell Evolution – Handwerk, das nicht jeder kann.
 
+> **Historischer Sprint-Snapshot** — Stand: `2026-12-30`; geprüft auf Revision `337655aae5d9bdff39f987e4bf5c795f0393fca0`. Die Planungs- und Evidence-Angaben unten sind historisch und bestätigen keine aktuellen Tests oder Betriebsfreigaben. Siehe [aktuelle Testbefehle und Einordnung](sprint-history.md).
+
 Owner requested 10 autonomous sequential new sprints on 28 Dec 2026. S31 establishes the photo/video innovation gallery and brand motto. Preserve the private €0 test; do not activate public registration, outreach, payments, credits, or commercial launch. Keep Main and the working Beta 3 untouched while Railway's exact plan and capacity are unverified. No invented works, companies, prices or qualifications. Draft development and exact candidate evidence are separate from live deployment and a physical handset acceptance.
 
 | Sprint | Functional goal | Acceptance (actual test, not checklist-only) |
@@ -15,7 +17,7 @@ Owner requested 10 autonomous sequential new sprints on 28 Dec 2026. S31 establi
 | S40 | Mobile quality, performance and privacy | 320/390/844 landscape, 200% text, keyboard, errors/offline, bounded assets, real DB backup/restore. |
 | S41 | Overall internal Android candidate | Two independent complete E2E and real emulator cycles on exact signed candidate; actual live update only if exact Railway scope/cost is verified. Preserve previous installs. |
 
-## Evidence checkpoint
+## Evidence checkpoint (historical evidence only; not a current test report)
 
 - S31 draft head `fbca7b7e4f5b4eb8a07326d076091c7960ae04d1`: push CI 52399420412 and PR CI 52399428519 successful, actual web/PG and candidate gallery. Android job 52399428510 failed the native live guest UI despite host legal gate and install OK; native source is unchanged from earlier exact 5349bdf with two successful emulator cycles. No current Android pass, no merge. This is a separate final release blocker, not a reason to stop the reversible web development plan.
 - S32 exact `fce90bf879e7885775b64d6edbcca3e9d3a8c797` passed push CI 52401780553, PR CI 52401787816 and Android 52401787734, including isolated DB/browser/restore twice, signed APK and two real guest cycles. No merge or live update. The successful guest test used the awake/keyguard fix.
