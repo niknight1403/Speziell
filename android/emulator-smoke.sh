@@ -140,6 +140,24 @@ PY
 fi
 grep -Fq 'Interner Test · 0.1.0-beta.4' "$OUT/app-live.xml"
 grep -Fq 'Anfragen' "$OUT/app-live.xml"
+# S108: verify the actual candidate hierarchy in landscape; this is an
+# isolated emulator check, not a physical-device claim.
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+rm -f "$OUT/app-landscape.xml"
+landscape_ready=0
+for attempt in $(seq 1 18); do
+  adb shell uiautomator dump /sdcard/speziell-ui.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/speziell-ui.xml "$OUT/app-landscape.xml" >/dev/null 2>&1 || true
+  if [[ -s "$OUT/app-landscape.xml" ]] && node scripts/internal-android-candidate.mjs "$OUT/app-landscape.xml" 320 >/dev/null 2>&1; then
+    landscape_ready=1
+    break
+  fi
+  sleep 1
+done
+[[ "$landscape_ready" == 1 ]]
+node scripts/internal-android-candidate.mjs "$OUT/app-landscape.xml" 320
+adb shell settings put system user_rotation 0
 wait_ui 'Konto anlegen' signup-ui down
 python3 - "$OUT/signup-ui.xml" <<'PY'
 import sys,xml.etree.ElementTree as ET

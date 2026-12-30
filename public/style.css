@@ -3,7 +3,7 @@
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;font:1rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--paper);color:var(--ink)}
 .app-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.5rem 1rem;padding:.75rem max(1rem,calc((100% - 928px)/2));background:var(--paper);border-bottom:1px solid var(--line);min-height:64px}
-.brand{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;min-width:0;max-width:100%;font:italic 700 1.65rem/1.2 var(--serif);letter-spacing:-.04em;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
+.brand{display:inline-flex;align-items:center;gap:.5rem;min-height:48px;min-width:0;max-width:100%;font:italic 700 1.65rem/1.2 var(--serif);letter-spacing:-.04em;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
 .brand-mark{width:24px;height:24px;flex-shrink:0;color:var(--green)}
 .app-header button{margin:0;background:transparent;color:var(--ink);border:1px solid var(--line)}
 main{flex:1;width:100%;max-width:960px;margin:0 auto;padding:1rem;display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));align-content:start;align-items:start}
@@ -12,7 +12,7 @@ h1,h2,h3{color:inherit;line-height:1.2;overflow-wrap:anywhere}
 h2{font-size:1.2rem;margin:0 0 .75rem;letter-spacing:-.025em}
 p{margin:.65rem 0}
 label{display:block;margin:.75rem 0;font-weight:650;font-size:.95rem;overflow-wrap:anywhere}
-input,select,textarea,button{font:inherit;min-width:0;max-width:100%;min-height:44px;padding:.65rem .8rem;border-radius:10px;border:1px solid #748576}
+input,select,textarea,button{font:inherit;min-width:0;max-width:100%;min-height:48px;padding:.65rem .8rem;border-radius:10px;border:1px solid #748576}
 input,select,textarea{display:block;width:100%;margin-top:.25rem;background:#fff;color:var(--ink);font-weight:400}
 textarea{resize:vertical}
 input[type=file]{padding:.5rem .3rem;overflow-wrap:anywhere}
@@ -45,7 +45,7 @@ a{color:var(--green)}
 .section-title,.project-guide h2,.inquiry-list h2{font-size:1.25rem;line-height:1.2;font-weight:750;letter-spacing:-.03em;padding:0;margin:0 0 .35rem}
 .field-hint{margin:0 0 .6rem;color:var(--muted);font-size:.82rem}
 .niche-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.6rem),1fr));gap:.5rem}
-.niche-chip{display:flex;align-items:center;gap:.5rem;padding:.45rem .65rem;margin:0;min-height:44px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:11px;cursor:pointer;font-size:.86rem;line-height:1.3}
+.niche-chip{display:flex;align-items:center;gap:.5rem;padding:.45rem .65rem;margin:0;min-height:48px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:11px;cursor:pointer;font-size:.86rem;line-height:1.3}
 .niche-chip input{width:17px;height:17px;min-height:17px;flex-shrink:0;order:3;margin:0;padding:0;accent-color:var(--green)}
 .niche-chip .ui-icon{color:var(--green);width:20px;height:20px}
 .niche-chip span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -135,7 +135,7 @@ input,textarea,select,button,summary{scroll-margin-bottom:7rem}
 .piece strong{color:var(--green)}
 .description{white-space:pre-line}
 .editor{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin-top:1rem}
-summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;padding:.65rem 0}
+summary{cursor:pointer;color:var(--green);font-weight:700;min-height:48px;padding:.65rem 0}
 .consent input{display:inline;width:20px;height:20px;min-height:0;vertical-align:middle;accent-color:var(--green)}
 @media(max-width:620px){
  .auth-layout .welcome-panel,.atelier-hero,.gallery-head{background-image:linear-gradient(15deg,#061915 2%,#091c18ba 49%,#08161233),url('/atelier.webp');background-position:66% center}
@@ -156,7 +156,7 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
  .gallery .filters select{padding-inline:.4rem}
 }
 .discovery-controls{display:flex;align-items:center;gap:.45rem 1.3rem;flex-wrap:wrap;margin:1rem 0 .45rem}
-.discovery-controls label{display:flex;align-items:center;gap:.55rem;margin:0;min-height:44px}
+.discovery-controls label{display:flex;align-items:center;gap:.55rem;margin:0;min-height:48px}
 .discovery-controls select{width:auto;margin:0}
 .gallery>small{color:var(--muted)}
 .piece-body .save-piece{float:right;margin:0 0 .6rem .5rem;background:var(--paper);color:var(--green);font-size:.87rem;border-radius:2rem;padding:.45rem .8rem}
@@ -184,7 +184,7 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
 .craft-rights .craft-checkbox{width:24px;min-height:24px;flex-shrink:0;margin:.15rem 0 0;accent-color:var(--green)}
 .craft-collection{border:2px solid var(--line);border-radius:16px;background:var(--surface);padding:.9rem;margin:.75rem 0;min-width:0;overflow-wrap:anywhere}
 .craft-collection h3{margin:.5rem 0;font:700 1.25rem/1.3 var(--serif)}
-.craft-collection-detail summary{font-weight:700;cursor:pointer;min-height:44px;padding:.65rem .15rem;color:var(--green)}
+.craft-collection-detail summary{font-weight:700;cursor:pointer;min-height:48px;padding:.65rem .15rem;color:var(--green)}
 .craft-picks{border:1px solid var(--line);border-radius:12px;padding:.7rem;min-width:0;margin:.7rem 0}
 
 /* S33 Local-only draft preview and explicit transfer states. */
@@ -203,7 +203,7 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
 .craft-facts dd{margin:0 0 .55rem;overflow-wrap:anywhere;white-space:pre-wrap}
 .craft-facts dd:last-child{margin-bottom:0}
 .craft-edit{margin-top:.65rem;border-top:1px solid var(--line);min-width:0}
-.craft-edit summary{cursor:pointer;padding:.65rem 0;min-height:44px;font-weight:700;color:var(--green)}
+.craft-edit summary{cursor:pointer;padding:.65rem 0;min-height:48px;font-weight:700;color:var(--green)}
 
 /* S35 discover: compact actual search, independent bounded groups/cards. */
 .craft-discovery-filter{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.5rem;padding:.7rem;background:var(--paper);border:1px solid var(--line);border-radius:13px;margin:1rem 0}
@@ -262,7 +262,7 @@ summary{cursor:pointer;color:var(--green);font-weight:700;min-height:44px;paddin
 .unikate-hero button:focus-visible{outline-color:white}
 .unikate-own{min-width:0}
 .unikate-edit{min-width:0;border:1px solid var(--line);border-radius:.7rem;padding:.7rem;margin:.75rem 0}
-.unikate-edit summary{cursor:pointer;min-height:44px;font-weight:700;overflow-wrap:anywhere;align-content:center}
+.unikate-edit summary{cursor:pointer;min-height:48px;font-weight:700;overflow-wrap:anywhere;align-content:center}
 .unikate-editor{min-width:0;padding:.3rem 0}
 .unikate-editor-grid,.unikate-dimensions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:0 .7rem}
 .unikate-dimensions label{min-width:0}

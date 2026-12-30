@@ -19,7 +19,7 @@ button.quiet{background:var(--pale);color:var(--ink);border-color:var(--line)}
 .pilot-metric{padding:.65rem;border:1px solid var(--line);border-radius:11px;background:var(--pale);min-width:0;overflow-wrap:anywhere}
 .pilot-metric strong{display:block;font-size:1.35rem}
 .pilot-detail{border-top:1px solid var(--line);padding:.65rem 0;overflow-wrap:anywhere}
-.pilot-detail summary{font-weight:650;cursor:pointer;min-height:44px;padding:.55rem .15rem}
+.pilot-detail summary{font-weight:650;cursor:pointer;min-height:48px;padding:.55rem .15rem}
 section p,section button,section li,section summary{overflow-wrap:anywhere}
 section ul,section ol{padding-inline-start:1.25rem}
 @media(max-width:360px){main{padding:.8rem}main section{padding:.8rem}.brand{font-size:1.25rem}}
@@ -61,5 +61,5 @@ section ul,section ol{padding-inline-start:1.25rem}
 .center-work-state{font-weight:750;color:var(--green)}
 .center-work-card[data-control-work-state=blocked] .center-work-state,.center-work-card[data-control-work-state=stopped] .center-work-state{color:var(--muted)}
 .center-work-result,.center-work-history{padding:.5rem 0;min-width:0;border-top:1px solid var(--line)}
-.center-work-result summary,.center-work-history summary{min-height:44px;cursor:pointer;font-weight:650;align-content:center}
+.center-work-result summary,.center-work-history summary{min-height:48px;cursor:pointer;font-weight:650;align-content:center}
 .center-work-result pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;max-width:100%;margin:.5rem 0;font:inherit}

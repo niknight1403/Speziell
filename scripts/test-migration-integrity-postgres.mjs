@@ -2735,6 +2735,7 @@ try {
             await browser.setReducedMotion(false);
             await browser.go(path);
             await waitFor(() => browser.evaluate('!!document.querySelector(' + JSON.stringify(statusSelector) + ')'), 'S107_' + label + '_STATUS_REGION_MISSING');
+            await waitFor(() => browser.evaluate("getComputedStyle(document.documentElement).colorScheme==='light'"), 'S107_' + label + '_STYLESHEET_NOT_READY');
             const fixtureReady = await browser.evaluate("(()=>{const status=document.querySelector(" + JSON.stringify(statusSelector) + ");if(!status)return false;status.textContent='S107 Fortschritt bleibt sichtbar.';status.dataset.phase='progress';const probe=document.createElement('div');probe.id='s107-motion-probe';probe.style.animationDuration='8s';probe.style.animationIterationCount='infinite';probe.style.transitionDuration='8s';probe.style.scrollBehavior='smooth';document.body.append(probe);return true})()");
             check(fixtureReady, 'S107_' + label + '_FIXTURE_MISSING');
             const before = await browser.evaluate("(()=>{const style=getComputedStyle(document.getElementById('s107-motion-probe'));return {animationDuration:style.animationDuration,animationIterationCount:style.animationIterationCount,transitionDuration:style.transitionDuration,scrollBehavior:style.scrollBehavior}})()");
