@@ -19,6 +19,7 @@ import { CraftCollectionService } from '../dist/craft/collections.js';
 import { CraftFavoritesService } from '../dist/craft/favorites.js';
 import { CraftInspirationService } from '../dist/craft/inspiration.js';
 import { craftRoutes } from '../dist/routes/craft.js';
+import { unikateRoutes } from '../dist/routes/unikate.js';
 import { coreRoutes, createGetAuthUser } from '../dist/routes/core.js';
 import { createToken, hashPassword, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
@@ -1581,6 +1582,198 @@ try {
       { userId: s89UiCustomerId, role: 'CUSTOMER' }, s89UiInquiryId,
     );
     check(s89UiRead.inspiration?.available === true, 'S89_UI_ORIGIN_NOT_READABLE_AFTER_BROWSER_SUBMIT');
+
+    const s90OwnerId = randomUUID();
+    const s90Email = `s90-catalog-${randomUUID()}@example.invalid`;
+    const s90Password = randomBytes(24).toString('base64url');
+    await client.query('INSERT INTO users(id,email,password_hash,role) VALUES($1,$2,$3,\'CUSTOMER\')',
+      [s90OwnerId, s90Email, await hashPassword(s90Password)]);
+    await client.query('INSERT INTO unikate_seller_profiles(owner_user_id,display_label,region) VALUES($1,$2,$3)',
+      [s90OwnerId, 'S90 Testatelier', 'Heinsberg']);
+    const s90CreateListing = async (label, priceCents, quantityAvailable, approved = true) => {
+      const id = randomUUID();
+      const bytes = Buffer.from(`S90_SYNTHETIC_UNIKATE_MEDIA_${label}_${randomUUID()}`);
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      await client.query(
+        `INSERT INTO unikate_listings(id,owner_user_id,category,title,description,materials,price_cents,piece_kind,quantity_total,quantity_available,pickup,shipping)
+         VALUES($1,$2,'tische',$3,$4,'Testholz',$5,'unique',1,$6,true,false)`,
+        [id, s90OwnerId, `S90 Filter ${label}`, `Synthetic private catalog fixture ${label}.`, priceCents, quantityAvailable],
+      );
+      await client.query(
+        'INSERT INTO unikate_media(listing_id,owner_user_id,mime,data,digest) VALUES($1,$2,\'image/jpeg\',$3,$4)',
+        [id, s90OwnerId, bytes, digest],
+      );
+      await client.query(
+        `UPDATE unikate_listings SET state='pending',revision=revision+1,submitted_at=now(),reviewed_at=NULL,review_reason=NULL,
+           seller_kind='private',safety_confirmed_at=now(),safety_revision=revision+1,updated_at=now() WHERE id=$1`, [id],
+      );
+      if (approved) {
+        await client.query(
+          `UPDATE unikate_listings SET state='approved',revision=revision+1,reviewed_at=now(),review_reason='reviewed',
+             safety_revision=revision+1,updated_at=now() WHERE id=$1`, [id],
+        );
+      }
+      return (await client.query('SELECT id,revision,state FROM unikate_listings WHERE id=$1', [id])).rows[0];
+    };
+    const s90Lower = await s90CreateListing('Lower edge', 10000, 1);
+    const s90Upper = await s90CreateListing('Upper edge', 15000, 1);
+    const s90OutOfStock = await s90CreateListing('Unavailable', 12500, 0);
+    const s90Below = await s90CreateListing('Below range', 9999, 1);
+    const s90Above = await s90CreateListing('Above range', 15001, 1);
+    const s90Pending = await s90CreateListing('Pending only', 12000, 1, false);
+    const s90ListingIds = [s90Lower.id, s90Upper.id, s90OutOfStock.id, s90Below.id, s90Above.id, s90Pending.id];
+    await client.query(
+      "UPDATE unikate_listings SET updated_at=statement_timestamp()-interval '5 minutes' WHERE id=ANY($1::uuid[])",
+      [s90ListingIds],
+    );
+
+    const s90Api = Fastify({ logger: false });
+    const s90ApiToken = { owner: 'S90_OWNER', viewer: 'S90_VIEWER', admin: 'S90_ADMIN' };
+    const s90Actors = {
+      [s90ApiToken.owner]: { userId: s90OwnerId, role: 'CUSTOMER' },
+      [s90ApiToken.viewer]: { userId: s66Buyer, role: 'CUSTOMER' },
+      [s90ApiToken.admin]: { userId: s66Admin, role: 'ADMIN' },
+    };
+    const s90Headers = (token) => ({ authorization: `Bearer ${token}` });
+    const s90Call = async (method, url, token, payload, expected) => {
+      const response = await s90Api.inject({
+        method, url, headers: s90Headers(token), ...(payload === undefined ? {} : { payload }),
+      });
+      check(response.statusCode === expected, `S90_HTTP_${method}_${expected}_GOT_${response.statusCode}`);
+      return response.body ? response.json() : undefined;
+    };
+    try {
+      await s90Api.register(unikateRoutes, {
+        db: privacyDb.db,
+        getAuthUser: async (request) => s90Actors[String(request.headers.authorization ?? '').replace(/^Bearer /, '')] ?? null,
+      });
+      const s90Range = '/unikate/catalog?q=S90%20Filter&category=tische&min=10000&max=15000&available=1';
+      const s90Initial = await s90Call('GET', s90Range, s90ApiToken.viewer, undefined, 200);
+      const s90InitialIds = s90Initial.listings.map((row) => row.id).sort();
+      check(JSON.stringify(s90InitialIds) === JSON.stringify([s90Lower.id, s90Upper.id].sort())
+          && s90Initial.listings.every((row) => row.state === 'approved')
+          && s90Initial.listings.find((row) => row.id === s90Lower.id)?.priceCents === 10000
+          && s90Initial.listings.find((row) => row.id === s90Upper.id)?.priceCents === 15000,
+        'S90_PRICE_BOUNDARIES_AVAILABILITY_OR_APPROVAL_FILTER_FAILED');
+      const s90IncludingUnavailable = await s90Call(
+        'GET', '/unikate/catalog?q=S90%20Filter&category=tische&min=10000&max=15000', s90ApiToken.viewer, undefined, 200,
+      );
+      check(s90IncludingUnavailable.listings.some((row) => row.id === s90OutOfStock.id)
+          && !s90IncludingUnavailable.listings.some((row) => row.id === s90Below.id || row.id === s90Above.id || row.id === s90Pending.id),
+        'S90_PRICE_FILTER_OR_NONAPPROVED_ROW_LEAK');
+      const s90PageOne = await s90Call('GET', `${s90Range}&limit=1`, s90ApiToken.viewer, undefined, 200);
+      check(s90PageOne.listings.length === 1 && typeof s90PageOne.nextCursor === 'string', 'S90_FIRST_CURSOR_PAGE_MISSING');
+      const s90PageTwo = await s90Call(
+        'GET', `${s90Range}&limit=1&cursor=${encodeURIComponent(s90PageOne.nextCursor)}`,
+        s90ApiToken.viewer, undefined, 200,
+      );
+      check(s90PageTwo.listings.length === 1 && s90PageTwo.nextCursor === null
+          && s90PageTwo.listings[0].id !== s90PageOne.listings[0].id,
+        'S90_VALID_CURRENT_FILTER_CURSOR_PAGE_FAILED');
+      const s90WrongFilterCursor = Buffer.from(JSON.stringify([
+        1, '2026-12-25T09:00:00.123456Z', s90Lower.id, '0'.repeat(24),
+      ])).toString('base64url');
+      for (const cursor of ['', 'not-valid', s90WrongFilterCursor]) {
+        const invalid = await s90Api.inject({
+          method: 'GET', url: `/unikate/catalog?cursor=${encodeURIComponent(cursor)}`, headers: s90Headers(s90ApiToken.viewer),
+        });
+        check(invalid.statusCode === 400 && invalid.json().error === 'UNIKATE_CURSOR_INVALID',
+          'S90_INVALID_CURSOR_NOT_REJECTED');
+      }
+
+      const s90BeforeEdit = (await s90Call(
+        'GET', `/unikate/listings/${s90Lower.id}`, s90ApiToken.owner, undefined, 200,
+      )).draft;
+      const s90Edit = await s90Call('PUT', `/unikate/listings/${s90Lower.id}`, s90ApiToken.owner, {
+        category: 'tische', title: 'S90 Filter Lower current revision',
+        description: 'Synthetic current revision after a private listing edit.', materials: 'Testholz', dimensions: null,
+        priceCents: 11000, pieceKind: 'unique', quantityTotal: 1, quantityAvailable: 1,
+        pickup: true, shipping: false, rights: true, revision: s90BeforeEdit.revision,
+      }, 200);
+      check(s90Edit.draft.state === 'draft' && s90Edit.draft.revision === s90BeforeEdit.revision + 1,
+        'S90_EDIT_DID_NOT_REVOKE_PREVIOUS_APPROVAL');
+      const s90AfterEdit = await s90Call('GET', s90Range, s90ApiToken.viewer, undefined, 200);
+      check(s90AfterEdit.listings.length === 1 && s90AfterEdit.listings[0].id === s90Upper.id,
+        'S90_STALE_APPROVED_REVISION_REMAINED_IN_CATALOG');
+      const s90Submitted = await s90Call('POST', `/unikate/listings/${s90Lower.id}/submit`, s90ApiToken.owner, {
+        revision: s90Edit.draft.revision, rights: true, safety: true, sellerKind: 'private',
+      }, 200);
+      check(s90Submitted.state === 'pending', 'S90_EDITED_REVISION_NOT_PENDING');
+      const s90AfterSubmit = await s90Call('GET', s90Range, s90ApiToken.viewer, undefined, 200);
+      check(s90AfterSubmit.listings.length === 1 && s90AfterSubmit.listings[0].id === s90Upper.id,
+        'S90_PENDING_REVISION_LEAKED_INTO_CATALOG');
+      const s90Approved = await s90Call('POST', `/unikate/listings/${s90Lower.id}/review`, s90ApiToken.admin, {
+        revision: s90Submitted.revision, approved: true, reason: 'reviewed',
+      }, 200);
+      const s90CurrentRange = await s90Call(
+        'GET', '/unikate/catalog?q=S90%20Filter&category=tische&min=11000&max=15000&available=1',
+        s90ApiToken.viewer, undefined, 200,
+      );
+      const s90CurrentLower = s90CurrentRange.listings.find((row) => row.id === s90Lower.id);
+      check(s90CurrentRange.listings.length === 2 && s90CurrentLower?.priceCents === 11000
+          && s90CurrentLower.revision === s90Approved.revision && s90CurrentLower.state === 'approved',
+        'S90_CURRENT_APPROVED_REVISION_NOT_RETURNED');
+
+      const s90UiPort = await freeLoopbackPort();
+      const s90UiBase = `http://127.0.0.1:${s90UiPort}`;
+      const s90UiSecret = randomBytes(48).toString('hex');
+      const s90UiEnv = {
+        ...safeEnv(), NODE_ENV: 'test', DATABASE_URL: isolatedDsn(target), AUTH_SECRET: s90UiSecret,
+        PORT: String(s90UiPort), BIND_HOST: '127.0.0.1', PUBLIC_URL: s90UiBase,
+        MEDIA_URL: `${s90UiBase}/media`, INTAKE_URL: `${s90UiBase}/anfrage`, TRUST_PROXY_CIDRS: '',
+        STRIPE_WEBHOOK_SECRET: '', LEGAL_IMPRINT_APPROVED: 'false', LEGAL_PRIVACY_APPROVED: 'false', PUBLIC_SIGNUP_APPROVED: 'false',
+      };
+      const s90UiServer = spawn(process.execPath, [resolve('dist/server.js')], {
+        cwd: process.cwd(), env: s90UiEnv, stdio: ['ignore', 'ignore', 'ignore'],
+      });
+      let s90UiServerFailed = false;
+      s90UiServer.on('error', () => { s90UiServerFailed = true; });
+      try {
+        await waitFor(async () => {
+          if (s90UiServerFailed || s90UiServer.exitCode !== null) return false;
+          try {
+            const response = await fetch(`${s90UiBase}/health/ready`, { signal: AbortSignal.timeout(1_000) });
+            return response.ok && (await response.json()).status === 'ok';
+          } catch { return false; }
+        }, 'S90_UI_LOOPBACK_SERVER_NOT_READY', 30_000);
+        await withInternalBrowser(s90UiBase, async (browser) => {
+          await browser.go('/');
+          await browser.login({ id: s90OwnerId, email: s90Email, password: s90Password, role: 'CUSTOMER' });
+          await waitFor(() => browser.visible('[data-nav=unikate]'), 'S90_UI_UNIKATE_NAV_MISSING');
+          await browser.evaluate("document.querySelector('[data-nav=unikate]').click()");
+          await waitFor(() => browser.visible('#unikate-filter'), 'S90_UI_FILTER_FORM_MISSING');
+          await browser.evaluate("(()=>{const f=document.querySelector('#unikate-filter');f.elements.q.value='S90 Filter';f.elements.category.value='tische';f.elements.min.value='110,00';f.elements.max.value='150,00';f.elements.available.checked=true;f.querySelector('button[type=submit]').click();return true})()");
+          await waitFor(
+            () => browser.evaluate("document.querySelector('#unikate-filter')?.dataset.appliedQuery==='S90 Filter'&&document.querySelectorAll('#unikate-catalog-grid [data-unikate-id]').length===2"),
+            'S90_UI_BOUNDARY_FILTER_RESULTS_MISMATCH',
+          );
+          const s90UiCards = await browser.evaluate(
+            "Array.from(document.querySelectorAll('#unikate-catalog-grid [data-unikate-id]')).map(card=>({id:card.dataset.unikateId,text:card.innerText}))",
+          );
+          const s90UiLower = s90UiCards.find((card) => card.id === s90Lower.id);
+          check(s90UiLower?.text.includes(`Fassung ${s90Approved.revision}`)
+              && s90UiLower.text.includes('110,00')
+              && s90UiCards.some((card) => card.id === s90Upper.id)
+              && !s90UiCards.some((card) => card.id === s90OutOfStock.id),
+            'S90_UI_DID_NOT_SHOW_CURRENT_APPROVED_FILTERED_ROWS');
+        });
+      } finally {
+        if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
+          const stopped = new Promise((resolveStop) => s90UiServer.once('exit', resolveStop));
+          s90UiServer.kill('SIGTERM');
+          await Promise.race([stopped, new Promise((resolveWait) => setTimeout(resolveWait, 5_000))]);
+        }
+        if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
+          const killed = new Promise((resolveStop) => s90UiServer.once('exit', resolveStop));
+          s90UiServer.kill('SIGKILL');
+          await Promise.race([killed, new Promise((resolveWait) => setTimeout(resolveWait, 1_000))]);
+        }
+        check(s90UiServer.exitCode !== null || s90UiServer.signalCode !== null, 'S90_UI_SERVER_STOP_UNVERIFIED');
+      }
+      console.log('PASS S90 PostgreSQL-16/Fastify/Chromium: price boundaries are inclusive, availability and approval filters exclude the right rows, invalid cursors fail closed, edits hide the old revision, and the re-approved current revision appears in the real customer filter UI.');
+    } finally {
+      await s90Api.close();
+    }
 
     // Restore the complete synthetic schema after S89 mutations and re-run the
     // application reads against the restored database, not copied assumptions.
