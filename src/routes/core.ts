@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { createToken, hashPassword, readAuthorization, verifyPassword } from '../auth/auth.js';
+import { accountEmailSchema } from '../auth/accountIdentifier.js';
 import { loginRateLimitKey } from '../auth/loginRateLimit.js';
 import { inTransaction, type DbExecutor } from '../billing/entitlementService.js';
 import type { Actor } from '../marketplace/marketplaceService.js';
@@ -27,9 +28,8 @@ export function createGetAuthUser(db: DbExecutor, secret: string) {
   };
 }
 
-const email = z.string().trim().toLowerCase().email().max(200);
-const Register = z.object({ email, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
-const Login = z.object({ email, password: z.string().min(1).max(200) }).strict();
+const Register = z.object({ email: accountEmailSchema, password: z.string().min(10).max(200), role: z.enum(['CUSTOMER', 'SPECIALIST']) }).strict();
+const Login = z.object({ email: accountEmailSchema, password: z.string().min(1).max(200) }).strict();
 const Inspiration=z.object({cardId:z.string().uuid(),revision:z.number().int().positive().max(2147483647),clientRequestId:z.string().uuid(),intent:z.string().trim().min(10).max(500),confirmed:z.literal(true)}).strict();
 const Inquiry = z.object({ nicheId: z.string().uuid(),inspiration:Inspiration.optional() }).strict();
 const InquiryId=z.object({id:z.string().uuid()}).strict();
