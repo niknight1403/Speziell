@@ -23,6 +23,33 @@ describe('Anmeldung',()=>{
     expect(readToken(token,'y'.repeat(32),1001)).toBe(null);
     expect(readToken('a'+token,SECRET,1001)).toBe(null);
   });
+  it('lehnt veränderte Claims und Signaturen unabhängig von syntaktischer Gültigkeit ab',()=>{
+    const token=createToken(USER,SECRET,1000);
+    const [payload,signature]=token.split('.');
+    const claims=JSON.parse(Buffer.from(payload!,'base64url').toString('utf8')) as Record<string,unknown>;
+    const alteredClaims=[
+      {...claims,sub:'22222222-2222-4222-8222-222222222202'},
+      {...claims,exp:(claims.exp as number)+1},
+      {...claims,jti:'AAAAAAAAAAAAAAAAAAAAAA'},
+    ];
+    for(const altered of alteredClaims){
+      const changedPayload=Buffer.from(JSON.stringify(altered)).toString('base64url');
+      expect(readSession(`${changedPayload}.${signature}`,SECRET,1001)).toBeNull();
+    }
+    const changedSignature=createToken(USER,'y'.repeat(32),1000).split('.')[1];
+    expect(readSession(`${payload}.${changedSignature}`,SECRET,1001)).toBeNull();
+  });
+  it('behandelt Ablauf und maximal erlaubte Zukunftszeit exakt an den Grenzen',()=>{
+    const token=createToken(USER,SECRET,1000);
+    const expiration=1000+12*3600;
+    expect(readSession(token,SECRET,expiration-1)?.userId).toBe(USER);
+    expect(readSession(token,SECRET,expiration)).toBeNull();
+    expect(readSession(token,SECRET,expiration+1)).toBeNull();
+    const maximumFuture=signed({sub:USER,exp:1000+12*3600+60});
+    const beyondFuture=signed({sub:USER,exp:1000+12*3600+61});
+    expect(readSession(maximumFuture,SECRET,1000)?.userId).toBe(USER);
+    expect(readSession(beyondFuture,SECRET,1000)).toBeNull();
+  });
   it('bewahrt alte tatsächlich gültige UUID-Token und trennt neue gleichzeitige Anmeldungen',()=>{
     const old=signed({sub:USER,exp:2000});
     expect(readToken(old,SECRET,1000)).toBe(USER);
