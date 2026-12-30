@@ -2309,6 +2309,74 @@ try {
               && s97FinalSourceRows.contact_phone === s97Contact.phone,
             'S97_STALE_REVIEW_CHANGED_OFFER_OR_CONTACT_DATA');
           console.log('PASS S97 PostgreSQL 16: a qualified synthetic inquiry created an internal quote-count draft; a new price revision invalidated it, a stale source could not create another, and a later quote-status change invalidated the current draft and blocked review without changing quote price/revision or contact fields.');
+
+          const s99Contact = {
+            name: 'S99 Synthetic Contact', email: `s99-${suffix}@example.invalid`, phone: '0000000000',
+          };
+          const s99InquiryId = (await client.query(
+            "INSERT INTO inquiries(customer_id,niche_id,status) VALUES($1,$2,'SUBMITTED') RETURNING id",
+            [s62Customer.id, nicheId],
+          )).rows[0].id;
+          await client.query(
+            `INSERT INTO inquiry_details(inquiry_id,tags,region,description,contact_name,contact_email,contact_phone)
+             VALUES($1,ARRAY['synthetic'],'S99 synthetic region','S99 synthetic inquiry for a private retry test',$2,$3,$4)`,
+            [s99InquiryId, s99Contact.name, s99Contact.email, s99Contact.phone],
+          );
+          const s99Actor = { userId: s92Admin.id, role: 'ADMIN' };
+          const s99Source = (await s67Business.dashboard(s99Actor)).sources.find((source) => source.id === s99InquiryId);
+          check(s99Source?.status === 'SUBMITTED', 'S99_SYNTHETIC_SOURCE_NOT_AVAILABLE');
+          const s99InitialRows = (await client.query(
+            'SELECT count(*)::int AS count FROM control_followups WHERE owner_user_id=$1 AND inquiry_id=$2',
+            [s92Admin.id, s99InquiryId],
+          )).rows[0].count;
+          check(s99InitialRows === 0, 'S99_FOLLOWUP_FIXTURE_ALREADY_EXISTS');
+          await browser.go('/studio');
+          await waitFor(() => browser.visible('#control-followup-create'), 'S99_FOLLOWUP_FORM_NOT_RENDERED');
+          const s99InquiryPrefix = s99InquiryId.slice(0, 8);
+          await waitFor(() => browser.evaluate(
+            `Array.from(document.querySelectorAll('#control-followup-create select[name="inquiry"] option')).some(option=>option.textContent.includes(${JSON.stringify(s99InquiryPrefix)}))`,
+          ), 'S99_SYNTHETIC_INQUIRY_NOT_IN_FORM');
+          check(browser.controlFollowupTraffic().length === 0, 'S99_FOLLOWUP_TRAFFIC_NOT_EMPTY');
+          browser.simulateControlFollowupResponseFailure();
+          await browser.evaluate(
+            `(()=>{const form=document.getElementById('control-followup-create');const option=Array.from(form.elements.inquiry.options).find(item=>item.textContent.includes(${JSON.stringify(s99InquiryPrefix)}));if(!option)throw Error('source');form.elements.inquiry.value=option.value;form.elements.confirmed.checked=true;const submit=form.querySelector('button[type="submit"]');submit.focus();submit.click();return true})()`,
+          );
+          const s99NetworkError = 'Keine Verbindung zum Server. Prüfe den aktuellen Stand, bevor du erneut sendest.';
+          await waitFor(() => browser.evaluate(
+            `(()=>{const status=document.getElementById('message');const submit=document.querySelector('#control-followup-create button[type="submit"]');return status?.textContent===${JSON.stringify(s99NetworkError)}&&!submit?.disabled&&document.activeElement===status})()`,
+          ), 'S99_NETWORK_ERROR_OR_FOCUS_NOT_RESTORED');
+          const s99Status = await browser.evaluate(
+            "(()=>{const n=document.getElementById('message');const b=document.querySelector('#control-followup-create button[type=submit]');return {role:n?.getAttribute('role'),live:n?.getAttribute('aria-live'),atomic:n?.getAttribute('aria-atomic'),tabindex:n?.getAttribute('tabindex'),kind:n?.dataset.kind,busy:b?.getAttribute('aria-busy'),disabled:b?.disabled}})()",
+          );
+          check(s99Status.role === 'status' && s99Status.live === 'polite' && s99Status.atomic === 'true'
+              && s99Status.tabindex === '-1' && s99Status.kind === 'error'
+              && s99Status.busy === null && s99Status.disabled === false
+              && await browser.axStatusContains(s99NetworkError),
+            'S99_ERROR_STATUS_NOT_FOCUSABLE_OR_SUBMIT_NOT_RESTORED');
+          await waitFor(() => browser.controlFollowupTraffic().length === 1, 'S99_FIRST_FORM_REQUEST_NOT_OBSERVED');
+          const s99AfterLostResponse = (await client.query(
+            'SELECT id,state,revision FROM control_followups WHERE owner_user_id=$1 AND inquiry_id=$2',
+            [s92Admin.id, s99InquiryId],
+          )).rows;
+          check(s99AfterLostResponse.length === 1 && s99AfterLostResponse[0].state === 'draft'
+              && s99AfterLostResponse[0].revision === 1,
+            'S99_MUTATION_DID_NOT_COMMIT_BEFORE_RESPONSE_DROP');
+          await new Promise((resolveWait) => setTimeout(resolveWait, 400));
+          check(browser.controlFollowupTraffic().length === 1, 'S99_FORM_RETRIED_WITHOUT_EXPLICIT_ACTION');
+          await browser.evaluate("document.querySelector('#control-followup-create button[type=submit]')?.click();true");
+          await waitFor(() => browser.evaluate(
+            "document.getElementById('message')?.textContent==='Interner Folgeentwurf gespeichert.'",
+          ), 'S99_EXPLICIT_RETRY_DID_NOT_REPLAY_SUCCESSFULLY');
+          await waitFor(() => browser.controlFollowupTraffic().length === 2
+            && browser.controlFollowupTraffic()[1].status === 200, 'S99_EXPLICIT_RETRY_NOT_REPLAYED');
+          const s99AfterRetry = (await client.query(
+            'SELECT id,state,revision FROM control_followups WHERE owner_user_id=$1 AND inquiry_id=$2',
+            [s92Admin.id, s99InquiryId],
+          )).rows;
+          check(s99AfterRetry.length === 1 && s99AfterRetry[0].id === s99AfterLostResponse[0].id
+              && s99AfterRetry[0].state === 'draft' && s99AfterRetry[0].revision === 1,
+            'S99_EXPLICIT_RETRY_CREATED_DUPLICATE_OR_CHANGED_DRAFT');
+          console.log('PASS S99 PostgreSQL/Chromium: the actual Studio follow-up form committed once before its loopback response was dropped; its focused accessible error restored an enabled submit button, no automatic retry occurred, and an explicit retry replayed HTTP 200 without a second row or revision.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
