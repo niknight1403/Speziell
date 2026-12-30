@@ -1,4 +1,4 @@
-"""Bind private beta3 evidence to one exact source revision and signed APK."""
+"""Bind private beta4 evidence to one exact source revision and signed APK."""
 import hashlib
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() 
 assert (out / "SOURCE_REVISION").read_text().strip() == expected
 tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
 assert re.fullmatch(r"[a-f0-9]{40}", tree)
-apk_name = "Speziell-0.1.0-beta.3-intern.apk"
+apk_name = "Speziell-0.1.0-beta.4-intern.apk"
 apk = out / apk_name
 def digest(path):
     assert path.is_file() and not path.is_symlink() and path.stat().st_size > 0
@@ -26,8 +26,19 @@ assert (out / "SHA256SUMS").read_text().split()[0] == apk_hash
 signature = (out / "signature.txt").read_text()
 match = re.search(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", signature, re.M)
 assert match and "Verified using v2 scheme (APK Signature Scheme v2): true" in signature
-assert "name='de.niknight1403.speziell.preview.beta3' versionCode='3' versionName='0.1.0-beta.3'" in (out / "package.txt").read_text()
+assert "name='de.niknight1403.speziell.preview.beta4' versionCode='4' versionName='0.1.0-beta.4'" in (out / "package.txt").read_text()
 
+prior = out / "prior-preview.txt"
+prior_text = prior.read_text()
+assert "previous_source_revision=981992e46df8906299f7ee871c58368fc776b8dd" in prior_text
+assert "previous_package=de.niknight1403.speziell.preview.beta3" in prior_text
+assert "signing=temporary-rebuild-not-user-installed-certificate" in prior_text
+prior_baseline = out / "prior-preview-baseline.txt"
+prior_checks = []
+for number in (1, 2):
+    proof = out / f"prior-preview-cycle{number}.txt"
+    assert proof.read_text() == prior_baseline.read_text() + f"PASS S41 separately installed prior Beta 3 unchanged after actual Beta 4 cycle{number}.\n"
+    prior_checks.append({"cycle": number, "proof": proof.name, "sha256": digest(proof)})
 backend = []
 android = []
 for number in (1, 2):
@@ -37,6 +48,17 @@ for number in (1, 2):
     restored = re.search(r"^PASS S29 actual pg_restore.*SHA256 ([a-f0-9]{64}) identical", report_text, re.M)
     assert archive and restored
     assert "PASS S29 original quiesced source canonical fingerprint unchanged" in report_text
+    assert "PASS S41 actual integrated customer-specialist-admin" in report_text
+    assert "PASS M01 actual PostgreSQL authenticated private Unikate drafts" in report_text
+    assert "PASS M02 actual PostgreSQL owner media and internal revision-bound review" in report_text
+    assert "PASS M03 actual PostgreSQL exact keyset filters" in report_text
+    assert "PASS M04 actual PostgreSQL exact safety declarations" in report_text
+    assert "PASS M05 actual integrated owner-admin-buyer Unikate lifecycle" in report_text
+    assert "PASS I01 actual admin-only PostgreSQL overview" in report_text
+    assert "PASS I05 actual integrated workshop proof" in report_text
+    assert "PASS I04 actual private inquiry and business" in report_text
+    assert "PASS I03 actual authenticated local service" in report_text
+    assert "PASS I02 actual owner-bound PostgreSQL queue" in report_text
     assert "PASS S29 ephemeral dedicated restore PostgreSQL container removed." in report_text
     backend.append({"cycle": number, "report": report.relative_to(out).as_posix(), "sha256": digest(report),
                     "synthetic_archive_sha256": archive[1], "synthetic_restore_fingerprint": restored[1]})
@@ -53,15 +75,28 @@ for number in (1, 2):
         "/studio/pilot 401 private, no-store", "/studio/pilot/evidence 401 private, no-store"]
     android.append({"cycle": number, "apk_sha256": apk_hash, "evidence_sha256": proof})
 assert backend[0]["synthetic_archive_sha256"] != backend[1]["synthetic_archive_sha256"]
+fixture = out / "media-fixture.txt"
+guest = out / "media-guest.txt"
+assert guest.read_text().startswith("PASS S40 dedicated fresh Android guest booted after browser-heavy E2Es; actual DocumentsUI intent resolves.")
+assert fixture.read_text().startswith("PASS S33 real Android system picker,")
+unikate_fixture=out / "unikate-media-fixture.txt"
+assert unikate_fixture.read_text().startswith("PASS M02 real Android Unikate system picker,")
+unikate_integrated = out / "unikate-integrated-fixture.txt"
+assert unikate_integrated.read_text().startswith("PASS M05 real Android Unikate picker-to-inquiry,")
+system_integrated = out / "system-integrated-fixture.txt"
+assert system_integrated.read_text().startswith("PASS I05 real Android Studio workflow navigation,")
 manifest = {
     "schema": 1, "source_revision": expected, "source_tree": tree,
-    "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test",
-    "version_name": "0.1.0-beta.3", "version_code": 3,
-    "package": "de.niknight1403.speziell.preview.beta3",
+    "github_run_id": run_id, "github_run_attempt": attempt, "distribution": "private-internal-test", "candidate_only": True,
+    "version_name": "0.1.0-beta.4", "version_code": 4,
+    "package": "de.niknight1403.speziell.preview.beta4",
     "apk": apk_name, "apk_size_bytes": apk.stat().st_size, "apk_sha256": apk_hash,
     "apk_signing_certificate_sha256": match[1], "signing": "ephemeral-preview-not-production",
     "transport_certificate_sha256": transport,
     "backend_acceptance": backend, "android_emulator_acceptance": android,
+    "prior_preview_coexistence": {"source_proof": prior.name, "source_sha256": digest(prior), "baseline_sha256": digest(prior_baseline), "checks": prior_checks, "actual_user_device_or_signer_verified": False},
+    "candidate_backend_scope": "actual isolated loopback E2E; signed guest uses unchanged read-only live service",
+    "isolated_android_media_fixture": {"proof": fixture.name, "sha256": digest(fixture), "fresh_guest_proof": guest.name, "fresh_guest_sha256": digest(guest), "production_apk": False, "unikate_media_proof": unikate_fixture.name, "unikate_media_sha256": digest(unikate_fixture), "unikate_integrated_proof": unikate_integrated.name, "unikate_integrated_sha256": digest(unikate_integrated), "system_integrated_proof": system_integrated.name, "system_integrated_sha256": digest(system_integrated)},
     "public_signup": False, "imprint_configured": False, "privacy_configured": False,
     "production_data_mutated": False, "physical_device_tested": False
 }
@@ -76,4 +111,4 @@ for path in sorted(out.rglob("*")):
         with path.open("rb") as file:
             entries.append(f"{hashlib.file_digest(file, 'sha256').hexdigest()}  {relative}")
 (out / "SHA256SUMS").write_text("\n".join(entries) + "\n")
-print(f"PASS private Beta 3 manifest exact revision {expected}, tree {tree}, APK SHA256 {apk_hash}, signer SHA256 {match[1]}, {len(entries)} evidence files.")
+print(f"PASS private Beta 4 manifest exact revision {expected}, tree {tree}, APK SHA256 {apk_hash}, signer SHA256 {match[1]}, {len(entries)} evidence files.")

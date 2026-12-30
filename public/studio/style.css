@@ -27,3 +27,35 @@ section ul,section ol{padding-inline-start:1.25rem}
 #pilot-evidence code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:.82rem;margin:.5rem 0}
 
 #message[data-kind=error]{color:var(--danger)}
+
+/* I01: operator-only system dashboard, no synthetic metrics or remote health. */
+.center-shell{min-width:0;display:grid;gap:.8rem}
+.center-intro{background:var(--green);color:var(--surface);padding:clamp(.85rem,3vw,1.3rem);border-radius:1rem;overflow-wrap:anywhere}
+.center-intro h3{font:700 clamp(1.35rem,5vw,1.8rem)/1.15 var(--serif);margin:.35rem 0}
+.center-intro .hint,.center-intro .center-time{color:#e1eadb}
+.center-eyebrow{font-size:.77rem;letter-spacing:.08em;font-weight:750;margin:0;color:#eadbb5}
+.center-time{font-size:.8rem}
+.center-group{border:1px solid var(--line);border-radius:1rem;padding:.8rem;min-width:0;overflow-wrap:anywhere}
+.center-group h3{margin-bottom:.65rem;color:var(--ink)}
+.center-metric-grid,.center-capability-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.5rem;min-width:0;margin:.6rem 0}
+.center-capability-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+.center-metric,.center-capability{border:1px solid var(--line);background:var(--pale);border-radius:.7rem;padding:.65rem;min-width:0;overflow-wrap:anywhere}
+.center-metric strong{display:block;color:var(--green);font:700 1.5rem/1.1 var(--serif)}
+.center-metric span{font-size:.84rem;color:var(--muted);font-weight:600}
+.center-capability h4{margin:0;font:700 1rem/1.15 var(--sans)}
+.center-capability .center-state{font-weight:750;margin:.3rem 0;color:var(--muted)}
+.center-capability[data-control-state=available_local] .center-state{color:var(--green)}
+.center-capability[data-control-state=blocked] .center-state{color:var(--danger)}
+.center-guard{padding:.75rem;border-radius:.7rem;background:#fff2d6;color:#644613;min-width:0}
+.center-guard .hint{color:inherit}
+
+/* I02: durable, private local tasks in the existing system center. */
+#control-work-create{min-width:0;border:1px solid var(--line);border-radius:.8rem;padding:.8rem;margin:.75rem 0}
+#control-work-create select,#control-work-create textarea{width:100%;min-width:0;max-width:100%}
+.center-work-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.65rem;min-width:0}
+.center-work-card{background:var(--pale);border:1px solid var(--line);border-radius:.8rem;padding:.8rem;min-width:0;overflow-wrap:anywhere}
+.center-work-state{font-weight:750;color:var(--green)}
+.center-work-card[data-control-work-state=blocked] .center-work-state,.center-work-card[data-control-work-state=stopped] .center-work-state{color:var(--muted)}
+.center-work-result,.center-work-history{padding:.5rem 0;min-width:0;border-top:1px solid var(--line)}
+.center-work-result summary,.center-work-history summary{min-height:44px;cursor:pointer;font-weight:650;align-content:center}
+.center-work-result pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;max-width:100%;margin:.5rem 0;font:inherit}

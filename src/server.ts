@@ -8,7 +8,12 @@ import { inquiriesWorkflowRoute } from './routes/inquiriesWorkflow.js';
 import { marketplaceRoutes } from './routes/marketplace.js';
 import { speziellRoutes } from './routes/speziell.js';
 import { pilotRoutes } from './routes/pilot.js';
+import { craftRoutes } from './routes/craft.js';
+import { unikateRoutes } from './routes/unikate.js';
 import { studioRoutes } from './routes/studio.js';
+import { controlCenterRoutes } from './routes/controlCenter.js';
+import { controlBusinessRoutes } from './routes/controlBusiness.js';
+import { controlWorkRoutes } from './routes/controlWork.js';
 import { webRoutes } from './routes/web.js';
 
 function required(name: string, minLength = 1): string {
@@ -36,6 +41,11 @@ await app.register(coreRoutes, { db, secret });
 await app.register(inquiriesWorkflowRoute, { db, getAuthUser });
 await app.register(marketplaceRoutes, { db, getAuthUser });
 await app.register(studioRoutes, { db, getAuthUser });
+await app.register(controlCenterRoutes, { db, getAuthUser });
+await app.register(controlWorkRoutes, { db, getAuthUser });
+await app.register(controlBusinessRoutes, { db, getAuthUser });
+await app.register(craftRoutes, { db, getAuthUser });
+await app.register(unikateRoutes, { db, getAuthUser });
 await app.register(pilotRoutes, { db, getAuthUser });
 await app.register(speziellRoutes, {
   db, getAuthUser, publicUrl,

@@ -64,7 +64,10 @@ public final class MainActivity extends Activity {
             return insets;
         });
         TextView title=new TextView(this); title.setText("Speziell"); title.setTextColor(Color.WHITE); title.setTextSize(24); title.setGravity(Gravity.CENTER_VERTICAL); title.setPadding(dp(16),dp(10),dp(16),dp(4)); root.addView(title);
-        TextView beta=new TextView(this); beta.setText("Interner Test · 0.1.0-beta.3"); beta.setTextColor(Color.WHITE); beta.setTextSize(13); beta.setPadding(dp(16),0,dp(16),dp(5)); root.addView(beta);
+        String installedVersion;
+        try { installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch(PackageManager.NameNotFoundException e) { installedVersion="Version unbekannt"; }
+        TextView beta=new TextView(this); beta.setText("Interner Test · "+installedVersion); beta.setTextColor(Color.WHITE); beta.setTextSize(13); beta.setPadding(dp(16),0,dp(16),dp(5)); root.addView(beta);
         LinearLayout nav=new LinearLayout(this); nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(8),0,dp(8),dp(6));
         nav.addView(button("Anfragen",v->navigate(OriginPolicy.ORIGIN+"/")),new LinearLayout.LayoutParams(0,-2,1));
         nav.addView(button("Studio",v->navigate(OriginPolicy.ORIGIN+"/studio")),new LinearLayout.LayoutParams(0,-2,1));
@@ -136,7 +139,7 @@ public final class MainActivity extends Activity {
         if(uri!=null&&"content".equals(uri.getScheme())&&OriginPolicy.allowed(web.getUrl())){
             try{
                 mime=getContentResolver().getType(uri);
-                if(pickerKinds!=null&&pickerKinds.contains(FileSelectionPolicy.Kind.JSON)){
+                if(pickerKinds!=null&&(pickerKinds.contains(FileSelectionPolicy.Kind.JSON)||pickerKinds.contains(FileSelectionPolicy.Kind.MP4))){
                     try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
                         if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);
                     }
