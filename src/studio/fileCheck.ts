@@ -36,6 +36,84 @@ function readFrameDimensions(input: Buffer): { width: number; height: number } |
   return null;
 }
 
+/** Read the single TIFF orientation tag from APP1/EXIF; malformed EXIF fails closed. */
+function readExifOrientation(input: Buffer): number | null {
+  if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) return null;
+  let pos = 2;
+  while (pos < input.length) {
+    if (input[pos] !== 0xff) return null;
+    while (input[pos] === 0xff) pos += 1;
+    if (pos >= input.length) return null;
+    const marker = input[pos++]!;
+    if (marker === 0x00) return null;
+    if (marker === 0xda || marker === 0xd9) return 1;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (pos + 2 > input.length) return null;
+    const length = input.readUInt16BE(pos);
+    if (length < 2 || pos + length > input.length) return null;
+    const end = pos + length;
+    const payload = pos + 2;
+    if (marker === 0xe1 && payload + 6 <= end && input.subarray(payload, payload + 6).toString('latin1') === 'Exif\0\0') {
+      const tiff = payload + 6;
+      if (tiff + 8 > end) return null;
+      const order = input.toString('latin1', tiff, tiff + 2);
+      if (order !== 'II' && order !== 'MM') return null;
+      const littleEndian = order === 'II';
+      const read16 = (offset: number): number | null => offset >= tiff && offset + 2 <= end
+        ? littleEndian ? input.readUInt16LE(offset) : input.readUInt16BE(offset)
+        : null;
+      const read32 = (offset: number): number | null => offset >= tiff && offset + 4 <= end
+        ? littleEndian ? input.readUInt32LE(offset) : input.readUInt32BE(offset)
+        : null;
+      if (read16(tiff + 2) !== 42) return null;
+      const ifdOffset = read32(tiff + 4);
+      if (ifdOffset === null) return null;
+      const ifd = tiff + ifdOffset;
+      const entries = read16(ifd);
+      if (entries === null || ifd + 2 + entries * 12 + 4 > end) return null;
+      for (let i = 0; i < entries; i += 1) {
+        const entry = ifd + 2 + i * 12;
+        if (read16(entry) !== 0x0112) continue;
+        if (read16(entry + 2) !== 3 || read32(entry + 4) !== 1) return null;
+        const orientation = read16(entry + 8);
+        return orientation !== null && orientation >= 1 && orientation <= 8 ? orientation : null;
+      }
+      return 1;
+    }
+    pos = end;
+  }
+  return 1;
+}
+
+function orientPixels(pixels: { data: Uint8Array; width: number; height: number }, orientation: number) {
+  if (orientation === 1) return pixels;
+  const { width, height } = pixels;
+  const swapsAxes = orientation >= 5;
+  const outWidth = swapsAxes ? height : width;
+  const outHeight = swapsAxes ? width : height;
+  const data = new Uint8Array(pixels.data.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let dx: number;
+      let dy: number;
+      switch (orientation) {
+        case 2: dx = width - 1 - x; dy = y; break;
+        case 3: dx = width - 1 - x; dy = height - 1 - y; break;
+        case 4: dx = x; dy = height - 1 - y; break;
+        case 5: dx = y; dy = x; break;
+        case 6: dx = height - 1 - y; dy = x; break;
+        case 7: dx = height - 1 - y; dy = width - 1 - x; break;
+        case 8: dx = y; dy = width - 1 - x; break;
+        default: return pixels;
+      }
+      const source = (y * width + x) * 4;
+      const target = (dy * outWidth + dx) * 4;
+      data.set(pixels.data.subarray(source, source + 4), target);
+    }
+  }
+  return { data, width: outWidth, height: outHeight };
+}
+
 /**
  * Entfernt EXIF/GPS, XMP und Kommentare und verwirft alles nach dem Bildende.
  * Liefert null, wenn die Datei kein vollständiges JPEG ist.
@@ -79,14 +157,16 @@ export function cleanJpeg(input: Buffer): Buffer | null {
 export function checkFile(input: Buffer): { mime: 'image/jpeg' | 'application/pdf'; ext: 'jpg' | 'pdf'; data: Buffer } | null {
   if(input.length<1||input.length>5*1024*1024)return null;
   const frame = readFrameDimensions(input);
+  const orientation = readExifOrientation(input);
   const jpeg = cleanJpeg(input);
-  if (jpeg && frame) {
+  if (jpeg && frame && orientation !== null) {
     try {
       // Decode real pixels (not markers), bound resource use, and re-encode
-      // only pixels so no original EXIF, XMP, ICC, comments or trailer survive.
+      // only oriented pixels so no original EXIF, XMP, ICC, comments or trailer survive.
       const pixels=decode(jpeg,{tolerantDecoding:false,maxResolutionInMP:4,maxMemoryUsageInMB:64});
       if(pixels.width!==frame.width||pixels.height!==frame.height)return null;
-      const data=Buffer.from(encode({data:pixels.data,width:pixels.width,height:pixels.height},85).data);
+      const oriented=orientPixels(pixels,orientation);
+      const data=Buffer.from(encode({data:oriented.data,width:oriented.width,height:oriented.height},85).data);
       if(!data.length||data.length>5*1024*1024)return null;
       return {mime:'image/jpeg',ext:'jpg',data};
     } catch { return null; }

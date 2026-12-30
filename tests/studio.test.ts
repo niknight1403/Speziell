@@ -6,7 +6,9 @@ import { checkFile, cleanJpeg } from '../src/studio/fileCheck.js';
 import { StudioService } from '../src/studio/studioService.js';
 
 const seg = (marker: number, data: string) => {
-  const body = Buffer.from(data, 'latin1');
+  return segBytes(marker,Buffer.from(data,'latin1'));
+};
+const segBytes = (marker:number,body:Buffer) => {
   return Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
 };
 const SOI = Buffer.from([0xff, 0xd8]);
@@ -16,7 +18,9 @@ const jpeg = Buffer.concat([SOI, seg(0xe0, 'JFIF'), seg(0xe1, 'Exif GPS-GEHEIM')
 // Unit tests use the same real decoder; integration exercises the bounded worker.
 vi.mock('../src/studio/validateUpload.js',()=>({validateUpload:async(input:Buffer)=>checkFile(input)}));
 const genuineBase=Buffer.from(encode({width:8,height:8,data:Buffer.alloc(8*8*4,120)},85).data);
-const genuine=Buffer.concat([SOI,seg(0xe1,'Exif GPS-GEHEIM'),genuineBase.subarray(2),Buffer.from('ANHANG')]);
+function exifBody(orientation:number){const tiff=Buffer.alloc(26);tiff.write('II',0,'latin1');tiff.writeUInt16LE(42,2);tiff.writeUInt32LE(8,4);tiff.writeUInt16LE(1,8);tiff.writeUInt16LE(0x0112,10);tiff.writeUInt16LE(3,12);tiff.writeUInt32LE(1,14);tiff.writeUInt16LE(orientation,18);tiff.writeUInt32LE(0,22);return Buffer.concat([Buffer.from('Exif\0\0','latin1'),tiff,Buffer.from('GPS-GEHEIM','latin1')]);}
+const genuine=Buffer.concat([SOI,segBytes(0xe1,exifBody(1)),genuineBase.subarray(2),Buffer.from('ANHANG')]);
+function orientedFixture(orientation:number){const width=64,height=32,data=Buffer.alloc(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const gray=y<height/2?(x<width/2?10:80):(x<width/2?170:240),offset=(y*width+x)*4;data[offset]=gray;data[offset+1]=gray;data[offset+2]=gray;data[offset+3]=255;}const image=Buffer.from(encode({width,height,data},100).data);return Buffer.concat([SOI,segBytes(0xe1,exifBody(orientation)),image.subarray(2)]);}
 const FRAME_MARKERS=new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf]);
 function frameMarkerOffset(input:Buffer){for(let i=2;i+1<input.length;i++)if(input[i]===0xff&&FRAME_MARKERS.has(input[i+1]!))return i;throw new Error('synthetic JPEG frame marker missing');}
 function withFrameDimensions(input:Buffer,width:number,height:number){const out=Buffer.from(input),offset=frameMarkerOffset(out);out.writeUInt16BE(height,offset+5);out.writeUInt16BE(width,offset+7);return out;}
@@ -65,6 +69,16 @@ describe('Dateiprüfung', () => {
     expect(accepted?.data.equals(headerOnly)).toBe(true);
     for(const fake of ['%PDF-','%PDF-1.x\nFake','%PDF-1.7 Fake','%PDF-not-a-document\n'])expect(checkFile(Buffer.from(fake))).toBeNull();
   });
+  it.each([
+    [1,[10,80,170,240]],[2,[80,10,240,170]],[3,[240,170,80,10]],[4,[170,240,10,80]],
+    [5,[10,170,80,240]],[6,[170,10,240,80]],[7,[240,80,170,10]],[8,[80,240,10,170]],
+  ])('übernimmt EXIF-Orientierung %i, entfernt GPS und kodiert die sichtbare Pixelanordnung neu',(orientation,expected)=>{
+    const result=checkFile(orientedFixture(orientation as number));expect(result?.mime).toBe('image/jpeg');expect(result?.data.toString('latin1').includes('GPS-GEHEIM')).toBe(false);
+    const image=decode(result!.data),swaps=(orientation as number)>=5;
+    expect(image.width).toBe(swaps?32:64);expect(image.height).toBe(swaps?64:32);
+    const cellWidth=image.width/2,cellHeight=image.height/2,points=[[cellWidth/2,cellHeight/2],[cellWidth+cellWidth/2,cellHeight/2],[cellWidth/2,cellHeight+cellHeight/2],[cellWidth+cellWidth/2,cellHeight+cellHeight/2]];
+    points.forEach(([x,y],index)=>{const actual=image.data[(y*image.width+x)*4]!,wanted=(expected as number[])[index]!;expect(actual).toBeGreaterThan(wanted-35);expect(actual).toBeLessThan(wanted+35);});
+  });
 });
 
 describe('Studio-Endpunkte', () => {
@@ -75,12 +89,13 @@ describe('Studio-Endpunkte', () => {
       if (sql.includes('INSERT INTO media_files')) return [{ key: KEY }];
       return [];
     });
-    const res = await post(app, genuine, { 'content-disposition': 'attachment; filename="spoof.pdf"' });
+    const res = await post(app, orientedFixture(6), { 'content-disposition': 'attachment; filename="spoof.pdf"' });
     expect(res.statusCode).toBe(201);
     expect(res.json().fileKey).toMatch(/^[0-9a-f-]{36}\.jpg$/);
     const insert = (query.mock?.calls ?? (query as any).calls).find(([sql]: [string]) => sql.includes('INSERT INTO media_files'));
     const data = insert[1][3] as Buffer;
     expect(data.toString('latin1').includes('GEHEIM')).toBe(false);
+    expect(decode(data)).toMatchObject({width:32,height:64});
   });
   it.each([[null, 401], ['CUSTOMER', 403]])('Upload als %s ergibt %s', async (role: string | null, status: number) => {
     const { app } = await setup(role, () => []);
