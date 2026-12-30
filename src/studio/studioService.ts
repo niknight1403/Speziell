@@ -24,10 +24,15 @@ export class StudioService {
     return rows[0].id;
   }
 
-  async upload(actor: Actor, body: unknown): Promise<{ fileKey: string }> {
+  async upload(actor: Actor, body: unknown, declaredMime: string | undefined, declaredLength?: string): Promise<{ fileKey: string }> {
     if (actor.role !== 'SPECIALIST') throw new ShowcaseError(403, 'FORBIDDEN');
     if(!Buffer.isBuffer(body)||body.length<4||body.length>5*1024*1024||
       (!(body[0]===0xff&&body[1]===0xd8)&&body.subarray(0,5).toString('latin1')!=='%PDF-'))throw new ShowcaseError(400,'INVALID_FILE');
+    const mime = declaredMime?.split(';', 1)[0]?.trim().toLowerCase();
+    if((mime !== 'image/jpeg' && mime !== 'application/pdf') ||
+      (declaredLength !== undefined && (!/^(?:0|[1-9][0-9]*)$/.test(declaredLength) || Number(declaredLength) !== body.length))) {
+      throw new ShowcaseError(400,'INVALID_FILE');
+    }
     return inTransaction(this.db, async (tx) => {
       const { rows: lockedUser } = await tx.query<{ id: string }>(
         'SELECT id FROM users WHERE id = $1::uuid FOR UPDATE', [actor.userId]);
@@ -36,7 +41,7 @@ export class StudioService {
         'SELECT count(*)::int AS count FROM media_files WHERE owner_user_id = $1::uuid', [actor.userId]);
       if (Number(countRows[0]?.count ?? 0) >= MAX_FILES_PER_USER) throw new ShowcaseError(409, 'FILE_LIMIT');
       const file=await validateUpload(body);
-      if(!file)throw new ShowcaseError(400,'INVALID_FILE');
+      if(!file||file.mime!==mime)throw new ShowcaseError(400,'INVALID_FILE');
       const key=`${randomUUID()}.${file.ext}`;
       const digest=file.mime==='image/jpeg'?createHash('sha256').update(file.data).digest('hex'):null;
       const { rows } = await tx.query<{ key: string }>(

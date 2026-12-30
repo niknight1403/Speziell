@@ -88,7 +88,11 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
     upload.post('/media', { bodyLimit: MAX_BYTES }, (request, reply) => guard(reply, async () => {
       reply.header('cache-control', 'private, no-store');
       const req = request as Req;
-      return reply.code(201).send(await service.upload(await user(req, allowUpload), req.body));
+      const contentType = req.headers['content-type'];
+      const contentLength = req.headers['content-length'];
+      return reply.code(201).send(await service.upload(await user(req, allowUpload), req.body,
+        typeof contentType === 'string' ? contentType : undefined,
+        typeof contentLength === 'string' ? contentLength : undefined));
     }));
   });
 };

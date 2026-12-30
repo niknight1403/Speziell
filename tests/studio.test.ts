@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { studioRoutes } from '../src/routes/studio.js';
 import { checkFile, cleanJpeg } from '../src/studio/fileCheck.js';
+import { StudioService } from '../src/studio/studioService.js';
 
 const seg = (marker: number, data: string) => {
   const body = Buffer.from(data, 'latin1');
@@ -26,7 +27,7 @@ async function setup(role: string | null, rowsFor: (sql: string) => unknown[]) {
   await app.ready();
   return { app, query };
 }
-const post = (app: any, payload: Buffer) => app.inject({ method: 'POST', url: '/media', headers: { 'content-type': 'image/jpeg' }, payload });
+const post = (app: any, payload: Buffer, extraHeaders: Record<string, string> = {}) => app.inject({ method: 'POST', url: '/media', headers: { 'content-type': 'image/jpeg', ...extraHeaders }, payload });
 
 describe('Dateiprüfung', () => {
   it('entfernt GPS, Kommentare und angehängte Daten, behält aber das Bild', () => {
@@ -53,7 +54,7 @@ describe('Studio-Endpunkte', () => {
       if (sql.includes('INSERT INTO media_files')) return [{ key: KEY }];
       return [];
     });
-    const res = await post(app, genuine);
+    const res = await post(app, genuine, { 'content-disposition': 'attachment; filename="spoof.pdf"' });
     expect(res.statusCode).toBe(201);
     expect(res.json().fileKey).toMatch(/^[0-9a-f-]{36}\.jpg$/);
     const insert = (query.mock?.calls ?? (query as any).calls).find(([sql]: [string]) => sql.includes('INSERT INTO media_files'));
@@ -74,6 +75,24 @@ describe('Studio-Endpunkte', () => {
     const full = await post(app, jpeg);
     expect(full.statusCode).toBe(409);
     expect(full.json()).toEqual({ error: 'FILE_LIMIT' });
+  });
+  it('weist Content-Type-Spoofing und abweichende deklarierte Länge vor dem INSERT ab', async () => {
+    const { app, query } = await setup('SPECIALIST', (sql) => {
+      if (sql.includes('FROM users')) return [{ id: USER }];
+      if (sql.includes('count(*)')) return [{ count: 0 }];
+      return [];
+    });
+    const spoofed = await post(app, genuine, { 'content-type': 'application/pdf' });
+    expect(spoofed.statusCode).toBe(400);
+    expect(spoofed.json()).toEqual({ error: 'INVALID_FILE' });
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO media_files'))).toBe(false);
+
+    const lengthQuery = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const service = new StudioService({ query: lengthQuery } as never);
+    await expect(service.upload({ userId: USER, role: 'SPECIALIST' }, genuine, 'image/jpeg', String(genuine.length + 1)))
+      .rejects.toMatchObject({ code: 'INVALID_FILE' });
+    expect(lengthQuery).not.toHaveBeenCalled();
+    await app.close();
   });
   it('verrät nicht, ob eine gesperrte Datei existiert', async () => {
     const { app } = await setup(null, () => []);
