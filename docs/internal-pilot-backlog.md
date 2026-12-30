@@ -8,6 +8,24 @@ Der vorhandene Pilotplan setzt bereits diese Ziele: 10 recherchierte Betriebe, g
 
 **Prioritäten:** P0 = vor jeder Verarbeitung realer Pilotdaten; P1 = für einen belastbaren 14-Tage-Lauf; P2 = nützliche technische Pflege ohne Pilot-Blocker. Schätzungen sind relativ (S/M/L), keine verbindlichen Termine.
 
+## S133 · Interne Pilot-Checkliste (Status-Snapshot, kein Startbeschluss)
+
+Stand: `2026-12-30`; geprüft auf Basisrevision `8aad1651bab40259d19dcb9e9b6288051b25749e`.
+
+Dieser Abschnitt macht bestehende Betreiber-Gates sichtbar. S133 trifft keine Pilotstartentscheidung, gibt keine Verarbeitung realer Pilotdaten frei und ändert weder Ziele, Zeitfenster noch Messregeln aus [`src/pilot/plan.ts`](../src/pilot/plan.ts).
+
+| Gate | Status in diesem Snapshot |
+|---|---|
+| Pilotziele und Messregeln | Unverändert; `src/pilot/plan.ts` bleibt die maßgebliche Quelle. |
+| Reale Kandidatendaten und Einwilligung | Für S133 keine realen Kandidatendaten verwendet und keine Einwilligungsbelege neu geprüft; Betreiberprüfung bleibt offen. |
+| Rechts-/Datenschutzprüfung und vorgesehene Umgebung | Nicht durch S133 bestätigt; erforderliche Betreiberprüfung bleibt offen. |
+| Sicherung, Aufbewahrung und tatsächlicher Restore-Postflight | S29 ist ein synthetischer Drill, kein Produktionsbackup. S126/S127 bleiben bis zu tatsächlichen Restore-Postflights blockiert. |
+| Vollständiger interner E2E-Lauf | Weiterhin am `S23_UPLOAD_STATUS_201_GOT_400` blockiert; kein grüner E2E-Nachweis. |
+| Öffentlicher Signup, Showcase und Release | Bleiben gesperrt; diese Checkliste löst keine Veröffentlichung oder Bereitstellung aus. |
+| Betreiber-Issues | #22 und #23 bleiben offen. |
+
+**Ergebnis:** kein Startbeschluss und keine Freigabe. Offene Betreiber-Gates müssen separat von den zuständigen Personen entschieden und belegt werden.
+
 ## P0 – vor Pilotstart
 
 ### S31 · Betriebsfreigabe und sichere Ausgangslage
