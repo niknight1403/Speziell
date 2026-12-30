@@ -879,7 +879,7 @@ function pieceCard(p,role,observer,onSaved,profile=false){
     function update(){
       save.textContent=p.saved?'♥ Gemerkt':'♡ Merken';
       save.setAttribute('aria-pressed',String(p.saved));
-      save.setAttribute('aria-label',p.title+' merken');
+      save.setAttribute('aria-label',(p.saved?'Aus Merkliste entfernen: ':'Merken: ')+p.title);
     }
     save.className='save-piece';update();body.prepend(save);
     if(p.total)body.append(el('p',{className:'stars'},'★ '+p.stars.toLocaleString('de-DE',{minimumFractionDigits:1})+' / 5 · '+p.total+(p.total===1?' bewerteter Auftrag':' bewertete Aufträge')));

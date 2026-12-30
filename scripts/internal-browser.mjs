@@ -189,9 +189,14 @@ export async function withInternalBrowser(base,work) {
       await waitFor(()=>evaluate("navigator.onLine==="+String(!value)),'S28_OFFLINE_STATE_NOT_OBSERVED');
     };
     const axNamed=async(role,name)=>{
-      if(!['button','textbox','radio','link','form','heading'].includes(role)||typeof name!=='string'||name.length>200)throw new Error('S28_AX_QUERY_INVALID');
+      if(!['button','textbox','radio','link','form','heading','image'].includes(role)||typeof name!=='string'||name.length>200)throw new Error('S28_AX_QUERY_INVALID');
       const {nodes}=await cdp('Accessibility.getFullAXTree');
       return nodes.some(x=>!x.ignored&&x.role?.value===role&&x.name?.value===name);
+    };
+    const axState=async(role,name,state,value)=>{
+      if(!['button','checkbox','radio','link'].includes(role)||typeof name!=='string'||name.length>200||!['pressed','current','checked','expanded','disabled'].includes(state)||!(typeof value==='boolean'||typeof value==='string')||typeof value==='string'&&value.length>32)throw new Error('AX_STATE_QUERY_INVALID');
+      const {nodes}=await cdp('Accessibility.getFullAXTree');
+      return nodes.some(node=>!node.ignored&&node.role?.value===role&&node.name?.value===name&&node.properties?.some(property=>property.name===state&&String(property.value?.value)===String(value)));
     };
     const axStatusContains=async text=>{
       if(typeof text!=='string'||!text.length||text.length>200)throw new Error('AX_STATUS_QUERY_INVALID');
@@ -204,7 +209,7 @@ export async function withInternalBrowser(base,work) {
       }
       return false;
     };
-    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,axStatusContains,evaluate,visible,go,login,loginStatus,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,simulateControlFollowupResponseFailure,controlFollowupTraffic,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
+    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,axState,axStatusContains,evaluate,visible,go,login,loginStatus,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,simulateControlFollowupResponseFailure,controlFollowupTraffic,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;

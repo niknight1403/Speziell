@@ -2686,6 +2686,40 @@ try {
           await waitFor(() => browser.visible('#pilot-audit-history'), 'S104_STUDIO_PILOT_MISSING');
           await testReflowLayout(browser, 'STUDIO_PILOT');
           console.log('PASS S104 Chromium reflow: no clipped forms, controls, or actions at 100%/200% text sizing across 320/390 px portrait and 844 px landscape on App/Studio login, customer, admin, and Pilot views.');
+          const s105Title = 'S105 Synthetische Bildprobe';
+          const s105Owner = await s92CreateAccount('s105-owner', 'SPECIALIST');
+          const s105OwnerLogin = await fetch(`${s90UiBase}/auth/login`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email: s105Owner.email, password: s105Owner.password }),
+          });
+          check(s105OwnerLogin.status === 200, 'S105_OWNER_LOGIN_FAILED');
+          const { token: s105OwnerToken } = await s105OwnerLogin.json();
+          const s105PieceResponse = await fetch(`${s90UiBase}/pieces`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${s105OwnerToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              title: s105Title, details: 'Rein synthetische Bild- und Aktionsprobe.', category: 'Kunst', cents: 18500,
+              photo: syntheticJpeg(105).toString('base64'),
+            }),
+          });
+          check(s105PieceResponse.status === 201, 'S105_SYNTHETIC_PIECE_CREATE_FAILED');
+          await browser.evaluate('sessionStorage.clear();true');
+          await browser.go('/');
+          await browser.login(s104Customer);
+          await waitFor(() => browser.visible('[data-nav=pieces]'), 'S105_PIECES_NAV_MISSING');
+          check(await browser.axNamed('link', 'Speziell'), 'S105_AX_BRAND_LINK_NAME_MISSING');
+          check(await browser.axNamed('button', 'Unikate entdecken'), 'S105_AX_ICON_NAV_NAME_MISSING');
+          await browser.evaluate("document.querySelector('[data-nav=pieces]')?.click();true");
+          await waitFor(() => browser.visible('button.save-piece'), 'S105_FAVORITE_ACTION_MISSING');
+          await waitFor(() => browser.axNamed('image', s105Title), 'S105_AX_PIECE_IMAGE_ALT_MISSING');
+          const s105AvailableName = 'Merken: ' + s105Title;
+          check(await browser.axNamed('button', s105AvailableName), 'S105_AX_FAVORITE_ROLE_OR_NAME_MISSING');
+          check(await browser.axState('button', s105AvailableName, 'pressed', false), 'S105_AX_FAVORITE_UNPRESSED_STATE_MISSING');
+          await browser.evaluate("document.querySelector('button.save-piece')?.click();true");
+          const s105SavedName = 'Aus Merkliste entfernen: ' + s105Title;
+          await waitFor(() => browser.axNamed('button', s105SavedName), 'S105_AX_FAVORITE_SAVED_NAME_MISSING');
+          check(await browser.axState('button', s105SavedName, 'pressed', true), 'S105_AX_FAVORITE_PRESSED_STATE_MISSING');
+          console.log('PASS S105 Chromium AX tree: icon navigation and brand link have names; synthetic piece image has alt text; bookmark remains role=button with action-specific name and pressed=false/true state.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
