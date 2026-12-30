@@ -1860,6 +1860,67 @@ try {
           } finally {
             await rm(s91FixtureDir, { recursive: true, force: true });
           }
+
+          const s92CreateAccount = async (label, role) => {
+            const id = randomUUID();
+            const email = `s92-${label}-${randomUUID()}@example.invalid`;
+            const password = randomBytes(24).toString('base64url');
+            await client.query('INSERT INTO users(id,email,password_hash,role) VALUES($1,$2,$3,$4)',
+              [id, email, await hashPassword(password), role]);
+            if (role === 'SPECIALIST') {
+              await client.query(
+                `INSERT INTO specialist_profiles(user_id,company_name,postal_code,city,latitude,longitude,service_radius_km)
+                 VALUES($1,'S92 Synthetic Studio','00000','Testort',50.9,6.1,10)`, [id],
+              );
+            }
+            return { id, email, password, role };
+          };
+          const s92Specialist = await s92CreateAccount('specialist', 'SPECIALIST');
+          const s92Admin = await s92CreateAccount('admin', 'ADMIN');
+          const s92DirectAdminCheck = async () => browser.evaluate(
+            "(async()=>{const r=await fetch('/studio/admin',{headers:{authorization:'Bearer '+sessionStorage.getItem('studio-token')}});return {status:r.status,cache:r.headers.get('cache-control'),body:await r.json()}})()",
+          );
+          const s92NoAdminScreen = async (label) => {
+            const screen = await browser.evaluate(
+              "(()=>({adminSection:!!document.querySelector('#control-center,#center-craft-review'),text:document.getElementById('main')?.innerText||''}))()",
+            );
+            check(!screen.adminSection && !screen.text.includes('Nachweise prüfen')
+                && !screen.text.includes('Speziell Systemzentrale'), `S92_${label}_ADMIN_SCREEN_LEAK`);
+          };
+          await browser.go('/studio');
+          await browser.login({ id: s90OwnerId, email: s90Email, password: s90Password, role: 'CUSTOMER' });
+          await waitFor(() => browser.evaluate("document.querySelector('#main h2')?.textContent==='Projekte freigeben'"),
+            'S92_CUSTOMER_STUDIO_SCREEN_MISSING');
+          await s92NoAdminScreen('CUSTOMER');
+          const s92CustomerDirect = await s92DirectAdminCheck();
+          check(s92CustomerDirect.status === 403 && s92CustomerDirect.cache === 'private, no-store'
+              && JSON.stringify(s92CustomerDirect.body) === JSON.stringify({ error: 'FORBIDDEN' }),
+            'S92_CUSTOMER_ADMIN_DEEP_LINK_OR_COUNTS_LEAKED');
+          await browser.logout('studio-token');
+
+          await browser.login(s92Specialist);
+          const s92SpecialistOverview = await browser.evaluate(
+            "(async()=>{const r=await fetch('/studio/overview',{headers:{authorization:'Bearer '+sessionStorage.getItem('studio-token')}});const b=await r.json();return {status:r.status,error:b.error||null}})()",
+          );
+          check(s92SpecialistOverview.status === 200, 'S92_SPECIALIST_OVERVIEW_NOT_AVAILABLE');
+          await waitFor(() => browser.evaluate(
+            "Array.from(document.querySelectorAll('#main h2')).some(h=>h.textContent==='S92 Synthetic Studio')",
+          ), 'S92_SPECIALIST_STUDIO_SCREEN_MISSING');
+          await s92NoAdminScreen('SPECIALIST');
+          const s92SpecialistDirect = await s92DirectAdminCheck();
+          check(s92SpecialistDirect.status === 403 && s92SpecialistDirect.cache === 'private, no-store'
+              && JSON.stringify(s92SpecialistDirect.body) === JSON.stringify({ error: 'FORBIDDEN' }),
+            'S92_SPECIALIST_ADMIN_DEEP_LINK_OR_COUNTS_LEAKED');
+          await browser.logout('studio-token');
+
+          await browser.login(s92Admin);
+          await waitFor(() => browser.evaluate(
+            "!!document.querySelector('#control-center')&&!!document.querySelector('#center-craft-review')&&document.getElementById('main').innerText.includes('Nachweise prüfen')",
+          ), 'S92_ADMIN_SCREEN_NOT_RENDERED');
+          const s92AdminDirect = await s92DirectAdminCheck();
+          check(s92AdminDirect.status === 200 && Array.isArray(s92AdminDirect.body.proofs)
+              && Array.isArray(s92AdminDirect.body.leads), 'S92_ADMIN_SCREEN_API_NOT_AVAILABLE');
+          console.log('PASS S92 real loopback Chromium: CUSTOMER and SPECIALIST see only their Studio screens; direct /studio/admin requests return cache-safe 403 without counts, while ADMIN sees the review screen and authorized queue.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {

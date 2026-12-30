@@ -154,9 +154,36 @@ describe('Studio-Endpunkte', () => {
     expect(rejected.headers['cache-control']).toBe('private, no-store');
     await invalid.app.close();
   });
-  it('lässt nur Admins an die Prüfliste', async () => {
-    const { app } = await setup('CUSTOMER', () => []);
-    expect((await app.inject({ method: 'GET', url: '/studio/admin' })).statusCode).toBe(403);
+  it('verweigert direkte Admin-Prüflistenaufrufe vor jedem Query für Anonyme und Nicht-Admins', async () => {
+    let role: 'CUSTOMER' | 'SPECIALIST' | 'ADMIN' | null = null;
+    const query = vi.fn(async () => ({ rows: [] }));
+    const app = Fastify();
+    await app.register(studioRoutes, {
+      db: { query } as never,
+      getAuthUser: async () => role ? { userId: USER, role } as never : null,
+    });
+    try {
+      const anonymous = await app.inject({ method: 'GET', url: '/studio/admin' });
+      expect(anonymous.statusCode).toBe(401);
+      expect(anonymous.json()).toEqual({ error: 'UNAUTHORIZED' });
+      expect(anonymous.headers['cache-control']).toBe('private, no-store');
+
+      for (role of ['CUSTOMER', 'SPECIALIST'] as const) {
+        const denied = await app.inject({ method: 'GET', url: '/studio/admin' });
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json()).toEqual({ error: 'FORBIDDEN' });
+        expect(denied.headers['cache-control']).toBe('private, no-store');
+      }
+      expect(query).not.toHaveBeenCalled();
+
+      role = 'ADMIN';
+      const allowed = await app.inject({ method: 'GET', url: '/studio/admin' });
+      expect(allowed.statusCode).toBe(200);
+      expect(allowed.json()).toEqual({ proofs: [], leads: [] });
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
   });
   it('verlangt vor dem Studio ein Betriebsprofil', async () => {
     const { app } = await setup('SPECIALIST', () => []);
