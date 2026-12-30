@@ -4,11 +4,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { Writable } from 'node:stream';
 import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
 import Fastify from 'fastify';
+import { marketplaceRoutes } from '../dist/routes/marketplace.js';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
 import { assertExactRelationInventory, compareRelationInventories, compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
@@ -120,6 +122,53 @@ async function waitForDatabase(connectionString) {
   throw new Error('S42_LOCAL_POSTGRES_NOT_READY');
 }
 
+async function testPoolTimeoutRecovery(connectionString) {
+  const pool = new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 1_000, idleTimeoutMillis: 1_000, statement_timeout: 250 });
+  let stallStarted = false;
+  let recoveryQueryStarted = false;
+  let timeoutCode;
+  const logs = [];
+  const stream = new Writable({ write(chunk, _encoding, callback) { logs.push(Buffer.from(chunk).toString('utf8')); callback(); } });
+  const db = {
+    query: async (sql, params) => {
+      if (sql === 'SELECT 1' && !stallStarted) {
+        stallStarted = true;
+        try { return await pool.query('SELECT pg_sleep(1.5)'); }
+        catch (error) { timeoutCode = error?.code; throw error; }
+      }
+      if (sql === 'SELECT 1' && stallStarted) recoveryQueryStarted = true;
+      return pool.query(sql, params);
+    },
+  };
+  const app = Fastify({ logger: { level: 'error', stream } });
+  let base;
+  try {
+    await app.register(marketplaceRoutes, { db, getAuthUser: async () => null });
+    base = await app.listen({ host: '127.0.0.1', port: 0 });
+    check(new URL(base).hostname === '127.0.0.1', 'S128_HEALTH_SERVER_NOT_LOOPBACK');
+    const stalledRequest = fetch(base + '/health/ready', { signal: AbortSignal.timeout(5_000) });
+    for (let attempt = 0; attempt < 200 && !stallStarted; attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    check(stallStarted, 'S128_DATABASE_STALL_NOT_STARTED');
+    const recoveryRequest = fetch(base + '/health/ready', { signal: AbortSignal.timeout(5_000) });
+    for (let attempt = 0; attempt < 200 && !recoveryQueryStarted; attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    check(recoveryQueryStarted && pool.waitingCount === 1, 'S128_RECOVERY_REQUEST_NOT_PENDING');
+    const [stalled, recovered] = await Promise.all([stalledRequest, recoveryRequest]);
+    const [stalledBody, recoveredBody] = await Promise.all([stalled.json(), recovered.json()]);
+    check(timeoutCode === '57014' && stalled.status === 503 && stalled.headers.get('cache-control') === 'no-store' &&
+      stalledBody.status === 'unavailable' && Object.keys(stalledBody).length === 1, 'S128_TIMEOUT_RESPONSE_UNSAFE');
+    check(recovered.status === 200 && recovered.headers.get('cache-control') === 'no-store' &&
+      recoveredBody.status === 'ok' && Object.keys(recoveredBody).length === 1, 'S128_RECOVERY_FAILED');
+    check(pool.totalCount === 1 && pool.idleCount === 1 && pool.waitingCount === 0, 'S128_POOL_CLIENT_LEAK');
+    const logText = logs.join('');
+    check(logText.includes('Datenbank nicht erreichbar') && !logText.includes(connectionString) &&
+      !logText.includes('pg_sleep') && !logText.includes('57014'), 'S128_TIMEOUT_LOG_LEAK');
+    console.log('PASS S128 real PostgreSQL statement-timeout on loopback, safe 503, queued recovery 200 and returned pool client.');
+  } finally {
+    if (base) await app.close();
+    await pool.end();
+  }
+}
+
 async function runMigrator(script, cwd, databaseUrl) {
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -218,6 +267,7 @@ try {
   client = new pg.Client({ connectionString: databaseUrl, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
   await client.connect();
   await assertSchemaConnection(client, target);
+  await testPoolTimeoutRecovery(databaseUrl);
   await mkdir(workspace, { mode: 0o700 });
   await cp(resolve('migrations'), join(workspace, 'migrations'), { recursive: true, errorOnExist: true });
   const migrationScript = resolve('dist/db/migrate.js');
