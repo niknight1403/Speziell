@@ -2211,6 +2211,104 @@ try {
           } finally {
             await s96Db.pool.end();
           }
+          const s97Actor = { userId: s66Admin, role: 'ADMIN' };
+          const s97Contact = {
+            name: 'S97 Synthetic Contact', email: `s97-${suffix}@example.invalid`, phone: '0000000000',
+          };
+          const s97InquiryId = (await client.query(
+            "INSERT INTO inquiries(customer_id,niche_id,status) VALUES($1,$2,'QUOTED') RETURNING id",
+            [s62Customer.id, nicheId],
+          )).rows[0].id;
+          await client.query(
+            `INSERT INTO inquiry_details(inquiry_id,tags,region,description,contact_name,contact_email,contact_phone,qualified_at)
+             VALUES($1,ARRAY['synthetic'],'S97 synthetic region','S97 synthetic qualified inquiry',$2,$3,$4,now())`,
+            [s97InquiryId, s97Contact.name, s97Contact.email, s97Contact.phone],
+          );
+          const s97InitialQuoteRevision = randomUUID();
+          const s97MatchId = (await client.query(
+            `INSERT INTO inquiry_matches(inquiry_id,specialist_id,status,quoted_amount_eur,quote_revision)
+             VALUES($1,$2,'QUOTED',1234.56,$3) RETURNING id`,
+            [s97InquiryId, s62Profile, s97InitialQuoteRevision],
+          )).rows[0].id;
+          const s97Business = s67Business;
+          const s97OriginalSource = (await s97Business.dashboard(s97Actor)).sources.find((source) => source.id === s97InquiryId);
+          check(s97OriginalSource?.status === 'QUOTED' && s97OriginalSource.qualified === true
+              && s97OriginalSource.quoteCount === 1,
+            'S97_QUALIFIED_QUOTED_SOURCE_NOT_FOUND');
+          const s97OriginalDraft = await s97Business.create(s97Actor, {
+            requestId: randomUUID(), inquiryId: s97InquiryId, sourceVersion: s97OriginalSource.sourceVersion, confirmed: true,
+          });
+          check(s97OriginalDraft.item.state === 'draft' && s97OriginalDraft.item.revision === 1
+              && s97OriginalDraft.item.template.includes('Anfrage ist im internen Datenstand qualifiziert.')
+              && s97OriginalDraft.item.template.includes('1 aktuelle Angebotsfassungen')
+              && !s97OriginalDraft.item.template.includes(s97Contact.email)
+              && !s97OriginalDraft.item.template.includes(s97Contact.phone),
+            'S97_QUALIFIED_DRAFT_TEMPLATE_OR_CONTACT_ISOLATION_FAILED');
+
+          const s97ChangedQuoteRevision = randomUUID();
+          await client.query(
+            'UPDATE inquiry_matches SET quoted_amount_eur=1299.00,quote_revision=$2 WHERE id=$1',
+            [s97MatchId, s97ChangedQuoteRevision],
+          );
+          const s97AfterPrice = await s97Business.dashboard(s97Actor);
+          const s97ChangedPriceSource = s97AfterPrice.sources.find((source) => source.id === s97InquiryId);
+          const s97StalePriceDraft = s97AfterPrice.followups.find((item) => item.id === s97OriginalDraft.item.id);
+          check(s97ChangedPriceSource?.sourceVersion !== s97OriginalSource.sourceVersion
+              && s97ChangedPriceSource?.quoteCount === 1
+              && s97StalePriceDraft?.state === 'stale' && s97StalePriceDraft.revision === 2
+              && s97StalePriceDraft.template === null,
+            'S97_PRICE_REVISION_DID_NOT_STALE_AND_CLEAR_OLD_DRAFT');
+          const s97StaleRequestId = randomUUID();
+          let s97StaleCreateCode = null;
+          try {
+            await s97Business.create(s97Actor, {
+              requestId: s97StaleRequestId, inquiryId: s97InquiryId, sourceVersion: s97OriginalSource.sourceVersion, confirmed: true,
+            });
+          } catch (error) {
+            s97StaleCreateCode = error?.code;
+          }
+          const s97StaleCreateRows = (await client.query(
+            'SELECT count(*)::int AS count FROM control_followups WHERE owner_user_id=$1 AND request_id=$2',
+            [s66Admin, s97StaleRequestId],
+          )).rows[0].count;
+          check(s97StaleCreateCode === 'FOLLOWUP_SOURCE_STALE' && s97StaleCreateRows === 0,
+            'S97_STALE_SOURCE_CREATED_A_FOLLOWUP');
+
+          const s97CurrentSource = s97ChangedPriceSource;
+          const s97StatusDraft = await s97Business.create(s97Actor, {
+            requestId: randomUUID(), inquiryId: s97InquiryId, sourceVersion: s97CurrentSource.sourceVersion, confirmed: true,
+          });
+          check(s97StatusDraft.item.state === 'draft' && s97StatusDraft.item.revision === 1,
+            'S97_CURRENT_PRICE_SNAPSHOT_DRAFT_NOT_CREATED');
+          await client.query("UPDATE inquiry_matches SET status='DECLINED' WHERE id=$1", [s97MatchId]);
+          const s97AfterStatus = await s97Business.dashboard(s97Actor);
+          const s97StatusSource = s97AfterStatus.sources.find((source) => source.id === s97InquiryId);
+          const s97StaleStatusDraft = s97AfterStatus.followups.find((item) => item.id === s97StatusDraft.item.id);
+          check(s97StatusSource?.sourceVersion !== s97CurrentSource.sourceVersion && s97StatusSource?.quoteCount === 0
+              && s97StaleStatusDraft?.state === 'stale' && s97StaleStatusDraft.revision === 2
+              && s97StaleStatusDraft.template === null,
+            'S97_QUOTE_STATUS_CHANGE_DID_NOT_STALE_AND_CLEAR_DRAFT');
+          let s97ReviewCode = null;
+          try {
+            await s97Business.action(s97Actor, s97StatusDraft.item.id, { revision: 1, action: 'review', confirmed: true });
+          } catch (error) {
+            s97ReviewCode = error?.code;
+          }
+          const s97FinalSourceRows = (await client.query(
+            `SELECT m.status,m.quote_revision,m.quoted_amount_eur::text AS quoted_amount_eur,
+                    d.contact_name,d.contact_email,d.contact_phone
+             FROM inquiry_matches m JOIN inquiry_details d ON d.inquiry_id=m.inquiry_id WHERE m.id=$1`,
+            [s97MatchId],
+          )).rows[0];
+          check(s97ReviewCode === 'FOLLOWUP_REVISION_CONFLICT'
+              && s97FinalSourceRows.status === 'DECLINED'
+              && s97FinalSourceRows.quote_revision === s97ChangedQuoteRevision
+              && Number(s97FinalSourceRows.quoted_amount_eur) === 1299
+              && s97FinalSourceRows.contact_name === s97Contact.name
+              && s97FinalSourceRows.contact_email === s97Contact.email
+              && s97FinalSourceRows.contact_phone === s97Contact.phone,
+            'S97_STALE_REVIEW_CHANGED_OFFER_OR_CONTACT_DATA');
+          console.log('PASS S97 PostgreSQL 16: a qualified synthetic inquiry created an internal quote-count draft; a new price revision invalidated it, a stale source could not create another, and a later quote-status change invalidated the current draft and blocked review without changing quote price/revision or contact fields.');
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {
