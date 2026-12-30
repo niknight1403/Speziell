@@ -11,6 +11,7 @@ import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
 import Fastify from 'fastify';
 import { marketplaceRoutes } from '../dist/routes/marketplace.js';
+import { inquiriesWorkflowRoute } from '../dist/routes/inquiriesWorkflow.js';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
 import { assertExactRelationInventory, compareRelationInventories, compareSchemaInventories } from '../dist/db/schemaInventory.js';
 import { sortMigrationFiles } from '../dist/db/migrationIntegrity.js';
@@ -172,6 +173,134 @@ async function testPoolTimeoutRecovery(connectionString) {
   } finally {
     if (base) await app.close();
     await pool.end();
+  }
+}
+
+async function testMaintenanceConcurrency(connectionString) {
+  const fixedNow = new Date('2026-12-31T00:00:00.000Z');
+  const customerId = randomUUID();
+  const specialistUserId = randomUUID();
+  const specialistId = randomUUID();
+  const staleId = randomUUID();
+  const recentId = randomUUID();
+  const bookedId = randomUUID();
+  const nicheId = '33333333-3333-4333-8333-333333333301';
+  const namedDsn = (applicationName) => {
+    const url = new URL(connectionString);
+    url.searchParams.set('application_name', applicationName);
+    return url.href;
+  };
+  const webDb = createDb(namedDsn('s130_web_action'));
+  const blocker = new pg.Client({ connectionString: namedDsn('s130_lock_owner'), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  const app = Fastify({ logger: false });
+  const workerFile = resolve('scripts/test-maintenance-worker.mjs');
+  const workerEnv = { ...safeEnv(), DATABASE_URL: namedDsn('s130_maintenance'), S130_FIXED_NOW: fixedNow.toISOString() };
+  const runWorker = () => command(process.execPath, [workerFile], { cwd: process.cwd(), env: workerEnv, timeout: 20_000 });
+  let base;
+  let blockerConnected = false;
+  let transactionOpen = false;
+  let maintenancePromise;
+  let webPromise;
+
+  const waitForLock = async (applicationName, queryMarker, code) => {
+    for (let attempt = 0; attempt < 250; attempt += 1) {
+      const waiting = await client.query(
+        `SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1
+           AND state='active' AND wait_event_type='Lock' AND query ILIKE $2 LIMIT 1`,
+        [applicationName, `%${queryMarker}%`],
+      );
+      if (waiting.rows.length === 1) return;
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
+    throw new Error(code);
+  };
+  const assertWorkerResult = (result, expectedChanged, code) => {
+    check(result.code === 0, `${code}_EXIT`);
+    let output;
+    try { output = JSON.parse(result.stdout.trim()); }
+    catch { throw new Error(`${code}_OUTPUT_INVALID`); }
+    check(output.applied === true && output.changed === expectedChanged, code);
+  };
+
+  try {
+    await blocker.connect();
+    blockerConnected = true;
+    await client.query(
+      `INSERT INTO users (id,email,password_hash,role) VALUES
+       ($1,$2,'s130-synthetic-hash','CUSTOMER'),($3,$4,'s130-synthetic-hash','SPECIALIST')`,
+      [customerId, `s130-customer-${customerId}@example.invalid`, specialistUserId, `s130-specialist-${specialistUserId}@example.invalid`],
+    );
+    await client.query(
+      `INSERT INTO specialist_profiles (id,user_id,company_name,postal_code,city,latitude,longitude,service_radius_km)
+       VALUES ($1,$2,'S130 synthetic specialist','52525','Teststadt',0,0,25)`,
+      [specialistId, specialistUserId],
+    );
+    await client.query(
+      `INSERT INTO inquiries (id,customer_id,niche_id,status,created_at,updated_at) VALUES
+       ($1,$2,$5,'SUBMITTED',$6::timestamptz-interval '45 days',$6::timestamptz-interval '45 days'),
+       ($3,$2,$5,'SUBMITTED',$6::timestamptz-interval '45 days',$6::timestamptz-interval '1 day'),
+       ($4,$2,$5,'BOOKED',$6::timestamptz-interval '60 days',$6::timestamptz-interval '45 days')`,
+      [staleId, customerId, recentId, bookedId, nicheId, fixedNow],
+    );
+    await client.query('INSERT INTO inquiry_matches (inquiry_id,specialist_id,status) VALUES ($1,$2,\'PENDING\')', [staleId, specialistId]);
+
+    await app.register(inquiriesWorkflowRoute, {
+      db: webDb.db,
+      getAuthUser: async () => ({ userId: customerId, role: 'CUSTOMER' }),
+    });
+    base = await app.listen({ host: '127.0.0.1', port: 0 });
+    check(new URL(base).hostname === '127.0.0.1', 'S130_WEB_SERVER_NOT_LOOPBACK');
+
+    await blocker.query('BEGIN');
+    transactionOpen = true;
+    await blocker.query('SELECT id FROM inquiries WHERE id=$1 FOR UPDATE', [staleId]);
+    maintenancePromise = runWorker();
+    await waitForLock('s130_maintenance', 'WITH expired', 'S130_MAINTENANCE_LOCK_WAIT_MISSING');
+    webPromise = fetch(`${base}/inquiries/${staleId}/transition`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ targetStatus: 'CANCELED', expectedStatus: 'SUBMITTED' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    await waitForLock('s130_web_action', 'FOR UPDATE', 'S130_WEB_ACTION_LOCK_WAIT_MISSING');
+    await blocker.query('COMMIT');
+    transactionOpen = false;
+
+    const [firstWorker, webResponse] = await Promise.all([maintenancePromise, webPromise]);
+    assertWorkerResult(firstWorker, 1, 'S130_MAINTENANCE_FIRST_APPLY_MISMATCH');
+    const webBody = await webResponse.json();
+    check(webResponse.status === 409 && webBody.error === 'INVALID_TRANSITION', 'S130_WEB_ACTION_NOT_SERIALIZED');
+
+    const finalState = (await client.query(
+      `SELECT i.status,i.updated_at,m.status AS match_status,
+         (SELECT count(*)::int FROM inquiry_status_history h WHERE h.inquiry_id=i.id
+           AND h.from_status='SUBMITTED' AND h.to_status='CANCELED') AS cancel_events
+       FROM inquiries i JOIN inquiry_matches m ON m.inquiry_id=i.id WHERE i.id=$1`,
+      [staleId],
+    )).rows[0];
+    check(finalState.status === 'CANCELED' && finalState.match_status === 'DECLINED' &&
+      finalState.cancel_events === 1 && new Date(finalState.updated_at).getTime() === fixedNow.getTime(),
+    'S130_SINGLE_SERIALIZED_TRANSITION_MISMATCH');
+
+    const untouched = (await client.query(
+      'SELECT id,status,updated_at FROM inquiries WHERE id=ANY($1::uuid[])', [[recentId, bookedId]],
+    )).rows;
+    const untouchedById = new Map(untouched.map((row) => [row.id, row]));
+    check(untouched.length === 2 && untouchedById.get(recentId)?.status === 'SUBMITTED' &&
+      untouchedById.get(recentId)?.updated_at.getTime() === fixedNow.getTime() - 24 * 60 * 60 * 1_000 &&
+      untouchedById.get(bookedId)?.status === 'BOOKED' &&
+      untouchedById.get(bookedId)?.updated_at.getTime() === fixedNow.getTime() - 45 * 24 * 60 * 60 * 1_000,
+    'S130_UNRELATED_ROWS_CHANGED');
+
+    const repeatedWorker = await runWorker();
+    assertWorkerResult(repeatedWorker, 0, 'S130_MAINTENANCE_REPLAY_NOT_IDEMPOTENT');
+    console.log('PASS S130 two isolated local processes serialized fixed-clock maintenance against the real HTTP cancellation route; one transition, idempotent replay and unrelated rows unchanged.');
+  } finally {
+    if (transactionOpen) await blocker.query('ROLLBACK').catch(() => {});
+    await Promise.all([maintenancePromise?.catch(() => {}), webPromise?.catch(() => {})]);
+    if (base) await app.close().catch(() => {});
+    await webDb.pool.end().catch(() => {});
+    if (blockerConnected) await blocker.end().catch(() => {});
   }
 }
 
@@ -2946,6 +3075,7 @@ try {
     await s89App.close();
   }
   console.log('PASS S89 PostgreSQL 16 and real Fastify API: exact source review snapshots become unavailable after withdrawal/re-approval, legacy snapshotless origins fail closed, favorites stay removed, and a revision-only card update invalidates favorites while approval remains unchanged.');
+  await testMaintenanceConcurrency(databaseUrl);
   completed = true;
 } finally {
   if (restoredClient) await restoredClient.end().catch(() => {});

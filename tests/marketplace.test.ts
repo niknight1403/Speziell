@@ -151,6 +151,19 @@ describe('Sprints 14-19', () => {
     expect(seen.includes("SET status = 'CANCELED'")).toBe(true);
     await expect(expireStaleInquiries(db, 1)).rejects.toMatchObject({ name: 'RangeError' });
   });
+  it('S130 verwendet eine feste Test-Uhr für Ablaufgrenze und Zustandsstempel', async () => {
+    const fixedNow = new Date('2026-12-31T00:00:00.000Z');
+    let seenSql = '';
+    let seenParams: unknown[] | undefined;
+    const db: DbExecutor = {
+      query: async (sql, params) => { seenSql = sql; seenParams = params; return { rows: [{ id: INQ }] as never[], rowCount: 1 }; },
+    };
+    expect(await expireStaleInquiries(db, 30, { apply: true, now: fixedNow })).toEqual({ applied: true, inquiryIds: [INQ] });
+    expect(seenSql).toContain("updated_at = $2::timestamptz WHERE i.status IN ('SUBMITTED', 'MATCHED', 'QUOTED')");
+    expect(seenSql).toContain('i.updated_at < $2::timestamptz - make_interval(days => $1::int)');
+    expect(seenParams).toEqual([30, fixedNow]);
+    await expect(expireStaleInquiries(db, 30, { now: new Date('invalid') })).rejects.toMatchObject({ name: 'RangeError' });
+  });
   it('Gebührenbericht nur für ADMIN und centgenau', async () => {
     await expect(new MarketplaceService(scripted().db).platformFees('2026-12', customer)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const { db } = scripted(['WITH done', [{ fee_eur: '0.10' }, { fee_eur: '0.20' }]]);
