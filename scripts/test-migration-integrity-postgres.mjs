@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import pg from 'pg';
 import { assertDedicatedEmptyDb, assertSchemaConnection, internalTarget, isolatedDsn, schemaIdentifier } from './internal-fixture-guard.mjs';
+import { compareSchemaInventories } from '../dist/db/schemaInventory.js';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -107,6 +108,18 @@ async function runMigrator(script, cwd, databaseUrl) {
   return command(process.execPath, [script], { cwd, env, timeout: 60_000 });
 }
 
+async function readSchemaInventory(client) {
+  const tables = (await client.query(
+    "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind IN ('r','p') AND c.relname<>'schema_migrations' ORDER BY c.relname",
+  )).rows.map((row) => row.name);
+  const constraints = (await client.query(
+    "SELECT t.relname AS table_name,k.conname AS name,k.contype::text AS kind FROM pg_constraint k JOIN pg_class t ON t.oid=k.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND t.relname<>'schema_migrations' ORDER BY t.relname,k.conname,k.contype",
+  )).rows.map((row) => `${row.table_name}.${row.name}:${row.kind}`);
+  return { tables, constraints };
+}
+
+const quoteIdentifier = (value) => `"${value.replaceAll('"', '""')}"`;
+
 const bin = await postgresBinDirectory();
 const root = await mkdtemp(join(tmpdir(), 'speziell-s42-pg-'));
 const marker = randomBytes(16).toString('hex');
@@ -124,6 +137,7 @@ const pgCtl = join(bin, 'pg_ctl');
 let started = false;
 let admin;
 let client;
+let referenceClient;
 let completed = false;
 
 try {
@@ -292,8 +306,69 @@ try {
     await parallelClient.end().catch(() => {});
   }
   console.log(`PASS S46 two concurrent migrator processes serialized on an isolated PostgreSQL 16 database: ${parallelFiles.length} files applied once with matching digests.`);
+
+  const referenceDatabase = `speziell_internal_test_reference_${suffix}`;
+  const referenceSchema = `speziell_internal_test_reference_${randomBytes(10).toString('hex')}`;
+  admin = new pg.Client({ connectionString: adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE "${referenceDatabase}"`);
+  await admin.end();
+  admin = undefined;
+
+  const referenceBaseDsn = `postgres://${role}:${password}@127.0.0.1:${port}/${referenceDatabase}`;
+  const referenceTarget = internalTarget({
+    SPEZIELL_INTERNAL_TEST: '1',
+    SPEZIELL_INTERNAL_TEST_DATABASE_URL: referenceBaseDsn,
+    SPEZIELL_INTERNAL_TEST_SCHEMA: referenceSchema,
+  });
+  admin = new pg.Client({ connectionString: referenceTarget.adminDsn, connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await admin.connect();
+  await assertDedicatedEmptyDb(admin, referenceTarget);
+  await admin.query(`CREATE SCHEMA ${schemaIdentifier(referenceSchema)}`);
+  await admin.end();
+  admin = undefined;
+
+  referenceClient = new pg.Client({ connectionString: isolatedDsn(referenceTarget), connectionTimeoutMillis: 3_000, statement_timeout: 15_000 });
+  await referenceClient.connect();
+  await assertSchemaConnection(referenceClient, referenceTarget);
+  await referenceClient.query(`SET search_path TO ${schemaIdentifier(referenceSchema)}, public`);
+  for (const name of migrationFiles) {
+    await referenceClient.query(await readFile(join(migrationDirectory, name), 'utf8'));
+  }
+
+  const expectedInventory = await readSchemaInventory(referenceClient);
+  const actualInventory = await readSchemaInventory(client);
+  const isExactInventory = (difference) => Object.values(difference).every((values) => values.length === 0);
+  check(isExactInventory(compareSchemaInventories(expectedInventory, actualInventory)), 'S47_SCHEMA_INVENTORY_MISMATCH');
+
+  const extraTable = `s47_unexpected_${suffix}`;
+  await client.query(`CREATE TABLE ${quoteIdentifier(extraTable)} (id integer PRIMARY KEY)`);
+  try {
+    const difference = compareSchemaInventories(expectedInventory, await readSchemaInventory(client));
+    check(difference.unexpectedTables.includes(extraTable), 'S47_UNEXPECTED_TABLE_NOT_DETECTED');
+  } finally {
+    await client.query(`DROP TABLE IF EXISTS ${quoteIdentifier(extraTable)}`);
+  }
+
+  const removable = (await client.query(
+    "SELECT t.relname AS table_name,k.conname AS name,k.contype::text AS kind,pg_get_constraintdef(k.oid) AS definition FROM pg_constraint k JOIN pg_class t ON t.oid=k.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND t.relname<>'schema_migrations' ORDER BY t.relname,k.conname,k.contype LIMIT 1",
+  )).rows[0];
+  check(removable, 'S47_NO_NAMED_CONSTRAINT_TO_PROBE');
+  const constraintKey = `${removable.table_name}.${removable.name}:${removable.kind}`;
+  await client.query(`ALTER TABLE ${quoteIdentifier(schema)}.${quoteIdentifier(removable.table_name)} DROP CONSTRAINT ${quoteIdentifier(removable.name)}`);
+  try {
+    const difference = compareSchemaInventories(expectedInventory, await readSchemaInventory(client));
+    check(difference.missingConstraints.includes(constraintKey), 'S47_MISSING_CONSTRAINT_NOT_DETECTED');
+  } finally {
+    await client.query(`ALTER TABLE ${quoteIdentifier(schema)}.${quoteIdentifier(removable.table_name)} ADD CONSTRAINT ${quoteIdentifier(removable.name)} ${removable.definition}`);
+  }
+  check(isExactInventory(compareSchemaInventories(expectedInventory, await readSchemaInventory(client))), 'S47_SCHEMA_NOT_RESTORED');
+  await referenceClient.end();
+  referenceClient = undefined;
+  console.log(`PASS S47 compared ${expectedInventory.tables.length} tables and ${expectedInventory.constraints.length} named constraints against direct migration replay; unexpected-table and missing-constraint probes were detected and restored.`);
   completed = true;
 } finally {
+  if (referenceClient) await referenceClient.end().catch(() => {});
   if (client) await client.end().catch(() => {});
   if (admin) await admin.end().catch(() => {});
   if (started) {
