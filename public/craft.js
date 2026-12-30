@@ -84,7 +84,7 @@
   function draftMedia(input,el,statusId='craft-media-status'){
     const host=el('div',{className:'craft-preview craft-draft-preview'});
     const status=el('p',{className:'craft-draft-status',textContent:'Noch keine Datei gewählt.'});
-    status.id=statusId;status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    status.id=statusId;status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
     input.setAttribute('aria-describedby',status.id);
     const cancel=el('button',{type:'button',className:'quiet',textContent:'Dateiauswahl entfernen',hidden:true});
     const panel=el('div',{className:'craft-draft'},status,host,cancel);

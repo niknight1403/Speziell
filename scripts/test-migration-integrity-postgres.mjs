@@ -25,6 +25,7 @@ import { createToken, hashPassword, tokenDigest } from '../dist/auth/auth.js';
 import { ControlBusiness } from '../dist/control-center/business.js';
 import { accountInventory, collectReviewExport, eraseUnusedAccount, retentionInventory } from '../dist/privacy/requests.js';
 import { withInternalBrowser, waitFor } from './internal-browser.mjs';
+import { syntheticJpeg } from './synthetic-jpeg.mjs';
 
 const role = 'speziell_internal_test';
 const check = (condition, code) => { if (!condition) throw new Error(code); };
@@ -1756,6 +1757,109 @@ try {
               && s90UiCards.some((card) => card.id === s90Upper.id)
               && !s90UiCards.some((card) => card.id === s90OutOfStock.id),
             'S90_UI_DID_NOT_SHOW_CURRENT_APPROVED_FILTERED_ROWS');
+          await browser.evaluate("(()=>{const f=document.querySelector('#unikate-filter');f.elements.min.value='200,00';f.elements.max.value='100,00';f.querySelector('button[type=submit]').click();return true})()");
+          const s91ErrorMessage = 'Der Mindestpreis darf den Höchstpreis nicht überschreiten.';
+          await waitFor(
+            () => browser.evaluate(`document.getElementById('msg')?.textContent===${JSON.stringify(s91ErrorMessage)}`),
+            'S91_ERROR_STATUS_MESSAGE_MISSING',
+          );
+          const s91ErrorStatus = await browser.evaluate(
+            "(()=>{const n=document.getElementById('msg');return {text:n.textContent,role:n.getAttribute('role'),live:n.getAttribute('aria-live'),atomic:n.getAttribute('aria-atomic'),kind:n.dataset.kind}})()",
+          );
+          check(s91ErrorStatus.role === 'status' && s91ErrorStatus.live === 'polite' && s91ErrorStatus.atomic === 'true'
+              && s91ErrorStatus.kind === 'error' && await browser.axStatusContains(s91ErrorMessage),
+            'S91_ERROR_STATUS_NOT_IN_ACCESSIBILITY_TREE');
+
+          const s91Created = await s90Call('POST', '/unikate/listings', s90ApiToken.owner, {
+            category: 'tische', title: 'S91 Accessibility upload fixture',
+            description: 'Synthetic private draft for accessibility status checks.', materials: 'Testholz', dimensions: null,
+            priceCents: 13500, pieceKind: 'unique', quantityTotal: 1, quantityAvailable: 1,
+            pickup: true, shipping: false, rights: true, clientRequestId: randomUUID(),
+          }, 201);
+          const s91Id = s91Created.draft.id;
+          const s91FixtureDir = await mkdtemp(join(tmpdir(), 'speziell-m05-'));
+          const s91FixturePath = join(s91FixtureDir, 'photo.jpg');
+          await writeFile(s91FixturePath, syntheticJpeg(91), { mode: 0o600 });
+          try {
+            await browser.evaluate("document.querySelector('[data-nav=unikate]').click()");
+            const s91OwnCard = `[data-unikate-id="${s91Id}"][data-unikate-mode="own"]`;
+            await waitFor(
+              () => browser.evaluate(`!!document.querySelector(${JSON.stringify(s91OwnCard)}+' .unikate-draft-badge')`),
+              'S91_DRAFT_CARD_MISSING',
+            );
+            const s91DraftStatus = await browser.evaluate(
+              `(()=>{const n=document.querySelector(${JSON.stringify(s91OwnCard+' .unikate-draft-badge')});return {text:n?.textContent.trim(),role:n?.getAttribute('role'),live:n?.getAttribute('aria-live'),atomic:n?.getAttribute('aria-atomic')}})()`,
+            );
+            check(s91DraftStatus.text === 'Privater Entwurf' && s91DraftStatus.role === 'status'
+                && s91DraftStatus.live === 'polite' && s91DraftStatus.atomic === 'true'
+                && await browser.axStatusContains('Privater Entwurf'),
+              'S91_DRAFT_STATUS_NOT_IN_ACCESSIBILITY_TREE');
+            await browser.evaluate(
+              `(()=>{const card=document.querySelector(${JSON.stringify(s91OwnCard)});const details=Array.from(card.querySelectorAll('details')).find(x=>x.querySelector('summary')?.textContent.trim()==='Foto oder Video hinzufügen');if(!details)throw Error('upload');details.open=true;return true})()`,
+            );
+            const s91UploadSelector = `form[data-unikate-upload="${s91Id}"] input[type=file]`;
+            await browser.setFixtureFile(s91UploadSelector, s91FixturePath);
+            const s91MediaStatusSelector = `#unikate-media-status-${s91Id}`;
+            await waitFor(
+              () => browser.evaluate(`document.querySelector(${JSON.stringify(s91MediaStatusSelector)})?.textContent.startsWith('Bereit:')`),
+              'S91_MEDIA_READY_STATUS_MISSING',
+            );
+            const s91MediaStatus = await browser.evaluate(
+              `(()=>{const n=document.querySelector(${JSON.stringify(s91MediaStatusSelector)});return {text:n?.textContent,role:n?.getAttribute('role'),live:n?.getAttribute('aria-live'),atomic:n?.getAttribute('aria-atomic')}})()`,
+            );
+            check(s91MediaStatus.role === 'status' && s91MediaStatus.live === 'polite' && s91MediaStatus.atomic === 'true'
+                && await browser.axStatusContains('Bereit:'),
+              'S91_MEDIA_STATUS_NOT_IN_ACCESSIBILITY_TREE');
+            await browser.evaluate(
+              `(()=>{const f=document.querySelector(${JSON.stringify(`form[data-unikate-upload="${s91Id}"]`)});f.elements.mediaRights.checked=true;f.querySelector('button[type=submit]').click();return true})()`,
+            );
+            const s91UploadMessage = 'Eigenes Medium gespeichert. Interne Prüfung erforderlich.';
+            await waitFor(
+              () => browser.evaluate(`document.getElementById('msg')?.textContent===${JSON.stringify(s91UploadMessage)}`),
+              'S91_UPLOAD_RESULT_STATUS_MISSING',
+            );
+            check(await browser.axStatusContains(s91UploadMessage), 'S91_UPLOAD_RESULT_NOT_ANNOUNCED');
+            const s91Traffic = await browser.craftTraffic();
+            check(s91Traffic.unikateMediaPosts === 1 && s91Traffic.unikateMediaStatuses.includes(201),
+              'S91_REAL_MEDIA_UPLOAD_NOT_CONFIRMED');
+
+            const s91CurrentDraft = (await s90Call(
+              'GET', `/unikate/listings/${s91Id}`, s90ApiToken.owner, undefined, 200,
+            )).draft;
+            const s91Submitted = await s90Call('POST', `/unikate/listings/${s91Id}/submit`, s90ApiToken.owner, {
+              revision: s91CurrentDraft.revision, rights: true, safety: true, sellerKind: 'private',
+            }, 200);
+            await browser.evaluate("document.querySelector('[data-nav=unikate]').click()");
+            await waitFor(
+              () => browser.evaluate(`document.querySelector(${JSON.stringify(s91OwnCard+' .unikate-draft-badge')})?.textContent.trim()==='Interne Prüfung ausstehend'`),
+              'S91_REVIEW_PENDING_STATUS_MISSING',
+            );
+            check(await browser.axStatusContains('Interne Prüfung ausstehend'), 'S91_REVIEW_PENDING_NOT_ANNOUNCED');
+            const s91Approved = await s90Call('POST', `/unikate/listings/${s91Id}/review`, s90ApiToken.admin, {
+              revision: s91Submitted.revision, approved: true, reason: 'reviewed',
+            }, 200);
+            await browser.evaluate("document.querySelector('[data-nav=unikate]').click()");
+            await waitFor(
+              () => browser.evaluate(`document.querySelector(${JSON.stringify(s91OwnCard+' .unikate-draft-badge')})?.textContent.trim()==='Intern freigegeben'`),
+              'S91_REVIEW_APPROVED_STATUS_MISSING',
+            );
+            check(s91Approved.state === 'approved' && await browser.axStatusContains('Intern freigegeben'),
+              'S91_REVIEW_APPROVED_NOT_ANNOUNCED');
+            const s91Withdrawn = await s90Call('POST', `/unikate/listings/${s91Id}/withdraw`, s90ApiToken.owner, {
+              revision: s91Approved.revision,
+            }, 200);
+            await browser.evaluate("document.querySelector('[data-nav=unikate]').click()");
+            await waitFor(
+              () => browser.evaluate(`document.querySelector(${JSON.stringify(s91OwnCard+' .unikate-draft-badge')})?.textContent.trim()==='Ausgeblendet'`),
+              'S91_WITHDRAWN_STATUS_MISSING',
+            );
+            check(s91Withdrawn.state === 'hidden'
+                && await browser.axStatusContains('Ausgeblendet')
+                && await browser.axStatusContains('Darstellungsrechte zurückgezogen.'),
+              'S91_WITHDRAWAL_STATUS_NOT_ANNOUNCED');
+          } finally {
+            await rm(s91FixtureDir, { recursive: true, force: true });
+          }
         });
       } finally {
         if (s90UiServer.exitCode === null && s90UiServer.signalCode === null) {

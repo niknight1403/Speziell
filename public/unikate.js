@@ -85,6 +85,7 @@
   }
   const states={draft:'Privater Entwurf',pending:'Interne Prüfung ausstehend',approved:'Intern freigegeben',hidden:'Ausgeblendet'};
   const reviewReasons={rights_unverified:'Rechte nicht geklärt',privacy:'Datenschutz',quality:'Darstellung unzureichend',other:'Sonstiger Prüfgrund',owner_withdrawn:'Darstellungsrechte zurückgezogen',safety:'Sicherheitsbedenken',restricted:'Unzulässiger Gegenstand',misleading:'Irreführende Angaben'};
+  function liveStatus(node){node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.setAttribute('aria-atomic','true');return node;}
   async function jpeg(file){
     let bitmap;try{bitmap=await createImageBitmap(file);}catch{throw new Error('Dieses Foto kann nicht gelesen werden. Bitte JPG oder PNG wählen.');}
     try{
@@ -133,10 +134,11 @@
     return el('details',{className:'unikate-edit unikate-upload-details'},el('summary',{textContent:'Foto oder Video hinzufügen'}),form);
   }
   function listingCard(row,{el,button,runControl,a11y,save,remove,upload,removeMedia,submit,withdraw,pause,load,review,openDetail,openSeller,setFavorite,mode='catalog'}){
-    const category=categories.find(([v])=>v===row.category)?.[1]??'Unikat';
+    const category=categories.find(([v,label])=>v===row.category)?.[1]??'Unikat';
     const facts=[['Material',row.materials],['Maße',row.dimensions?[row.dimensions.widthMm,row.dimensions.heightMm,row.dimensions.depthMm].join(' × ')+' mm':'Nicht angegeben'],
       ['Stückzahl',row.quantityAvailable+' von '+row.quantityTotal+' verfügbar'],['Übergabe',[row.pickup?'Abholung':null,row.shipping?'Versand':null].filter(Boolean).join(' · ')]];
-    const card=el('article',{className:'unikate-card'},el('div',{className:'unikate-card-labels'},el('span',{className:'craft-category',textContent:category}),el('span',{className:'unikate-draft-badge',textContent:states[row.state]??'Internes Unikat'})),
+    const state=liveStatus(el('span',{className:'unikate-draft-badge',textContent:states[row.state]??'Internes Unikat'}));
+    const card=el('article',{className:'unikate-card'},el('div',{className:'unikate-card-labels'},el('span',{className:'craft-category',textContent:category}),state),
       el('h3',{textContent:row.title}),el('p',{textContent:row.description}),el('strong',{className:'unikate-price',textContent:money(row.priceCents)}),el('p',{className:'field-hint',textContent:'Testpreis pro Stück · unverbindlich'}),
       el('dl',{className:'unikate-facts'},...facts.flatMap(([label,value])=>[el('dt',{textContent:label}),el('dd',{textContent:value})])),
       el('p',{className:'field-hint',textContent:'Fassung '+row.revision+' · '+(row.pieceKind==='unique'?'Einzelstück':'Kleinserie')}),
@@ -147,7 +149,7 @@
     card.dataset.unikateId=row.id;card.dataset.unikateMode=mode;
     if(mode==='own'){
       card.append(el('details',{className:'unikate-edit'},el('summary',{textContent:'Entwurf bearbeiten'}),el('p',{className:'field-hint',textContent:'Jede Änderung, auch am Preis, macht eine neue interne Prüfung erforderlich. Alte Anfragen bleiben unverbindlich und erhalten keine neuen Kontaktdaten.'}),editor(row,{el,runControl,save,a11y})));
-      if(row.rightsWithdrawnAt)card.append(el('p',{textContent:'Darstellungsrechte zurückgezogen. Erst nach einer neuen Bestätigung im Entwurf kannst du wieder einreichen.'}));
+      if(row.rightsWithdrawnAt)card.append(liveStatus(el('p',{textContent:'Darstellungsrechte zurückgezogen. Erst nach einer neuen Bestätigung im Entwurf kannst du wieder einreichen.'})));
       else{
         if(row.media.length<3)card.append(uploadForm(row,{el,runControl,a11y,upload}));
         if(row.state==='draft'){
@@ -189,7 +191,7 @@
     const panel=el('section',{id:'unikate-reports'},el('h2',{textContent:resolve?'Interne Unikate-Meldungen':'Meine internen Meldungen'}));
     if(!reports.length)panel.append(el('p',{textContent:'Keine Meldungen.'}));
     for(const row of reports){
-      const card=el('article',{className:'unikate-card'},el('h3',{textContent:row.listingTitle??'Frühere Fassung (nicht sichtbar)'}),el('p',{textContent:reportReasons[row.reason]+' · Fassung '+row.revision}),el('p',{className:'unikate-report-status',textContent:reportStates[row.status]}));card.dataset.unikateReport=row.id;
+      const card=el('article',{className:'unikate-card'},el('h3',{textContent:row.listingTitle??'Frühere Fassung (nicht sichtbar)'}),el('p',{textContent:reportReasons[row.reason]+' · Fassung '+row.revision}),liveStatus(el('p',{className:'unikate-report-status',textContent:reportStates[row.status]})));card.dataset.unikateReport=row.id;
       if(resolve&&row.status==='open'){
         card.append(button('Meldung als geprüft abschließen',()=>resolve(row,'reviewed')));
         if(row.listingTitle)card.append(button('Gemeldete Fassung ausblenden',()=>resolve(row,'hide')));
@@ -255,7 +257,7 @@
         el('h3',{textContent:row.listingTitle??'Nicht mehr sichtbares Unikat'}),el('p',{textContent:row.message}),
         el('p',{className:'field-hint',textContent:'Unverbindliche Preisidee: '+money(row.referencePriceCents)+' · Fassung '+row.listingRevision}),
         el('p',{textContent:row.state==='withdrawn'?'Anfrage zurückgezogen':row.listingAvailable?'Anfrage offen':'Eintrag nicht mehr verfügbar'}),
-        el('p',{className:'unikate-contact-state',textContent:row.contactGranted?'Kontaktfreigabe erteilt.':'Keine Kontaktfreigabe.'}));
+        liveStatus(el('p',{className:'unikate-contact-state',textContent:row.contactGranted?'Kontaktfreigabe erteilt.':'Keine Kontaktfreigabe.'})));
       card.dataset.unikateInquiry=row.id;
       if(row.contactGranted&&row.contact){
         card.append(el('div',{className:'unikate-contact'},el('p',{textContent:[row.contact.name,row.contact.email,row.contact.phone].filter(Boolean).join(' · ')})));

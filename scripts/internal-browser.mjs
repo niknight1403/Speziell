@@ -182,7 +182,18 @@ export async function withInternalBrowser(base,work) {
       const {nodes}=await cdp('Accessibility.getFullAXTree');
       return nodes.some(x=>!x.ignored&&x.role?.value===role&&x.name?.value===name);
     };
-    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,evaluate,visible,go,login,loginStatus,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
+    const axStatusContains=async text=>{
+      if(typeof text!=='string'||!text.length||text.length>200)throw new Error('AX_STATUS_QUERY_INVALID');
+      const {nodes}=await cdp('Accessibility.getFullAXTree');
+      for(const status of nodes.filter(node=>!node.ignored&&node.role?.value==='status')){
+        const descendants=new Set([status.nodeId]);let changed=true;
+        while(changed){changed=false;for(const node of nodes)if(node.parentId&&descendants.has(node.parentId)&&!descendants.has(node.nodeId)){descendants.add(node.nodeId);changed=true;}}
+        const value=nodes.filter(node=>descendants.has(node.nodeId)).map(node=>node.name?.value??node.value?.value??'').join(' ');
+        if(value.includes(text))return true;
+      }
+      return false;
+    };
+    const result=await work({craftTraffic:()=>({posts:craftPosts,mediaGets:craftMediaGets,mediaChecks:craftMediaChecks,unikateMediaPosts:unikateMediaRequests.length,unikateMediaStatuses:unikateMediaRequests.map(r=>r.status)}),keyboard,reflow,offline,axNamed,axStatusContains,evaluate,visible,go,login,loginStatus,logout,role,pilotStatus,setFixtureFile,prepareEvidenceDownload,readEvidenceDownload,simulateLogoutNetworkFailure,simulateLogoutProxyFailure,holdSessionRequests,waitHeldSessionRequest,releaseHeldSessionRequest,waitHeldSessionResponse});
     check(externalRequests===0&&interceptErrors===0,'NON_LOOPBACK_REQUEST_OR_INTERCEPTION_FAILURE');
     check(runtimeErrors===0,'BROWSER_RUNTIME_ERRORS');
     return result;
