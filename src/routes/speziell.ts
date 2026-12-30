@@ -98,7 +98,7 @@ export const speziellRoutes: FastifyPluginAsync<SpeziellRouteOptions> = async (a
   await app.register(async (hook: FastifyInstance) => {
     hook.removeContentTypeParser('application/json');
     hook.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
-    hook.post('/webhooks/stripe', (req, reply) => guard(reply, async () => {
+    hook.post('/webhooks/stripe', { bodyLimit: 1024 * 1024 }, (req, reply) => guard(reply, async () => {
       const raw = String(req.body);
       if (!verifySignature(raw, String(req.headers['stripe-signature'] ?? ''), opts.webhookSecret)) {
         return reply.code(400).send({ error: 'BAD_SIGNATURE' });

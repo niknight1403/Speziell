@@ -85,7 +85,7 @@ export const studioRoutes: FastifyPluginAsync<StudioRouteOptions> = async (app: 
   await app.register(async (upload: FastifyInstance) => {
     upload.addContentTypeParser(['image/jpeg', 'application/pdf'], { parseAs: 'buffer', bodyLimit: MAX_BYTES },
       (_request, body, done) => done(null, body));
-    upload.post('/media', (request, reply) => guard(reply, async () => {
+    upload.post('/media', { bodyLimit: MAX_BYTES }, (request, reply) => guard(reply, async () => {
       reply.header('cache-control', 'private, no-store');
       const req = request as Req;
       return reply.code(201).send(await service.upload(await user(req, allowUpload), req.body));

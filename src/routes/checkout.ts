@@ -84,7 +84,7 @@ export const checkoutRoutes:FastifyPluginAsync<Options>=async(app,opts)=>{
   await app.register(async hook=>{
     hook.removeContentTypeParser('application/json');
     hook.addContentTypeParser('application/json',{parseAs:'string'},(_req,body,done)=>done(null,body));
-    hook.post('/webhooks/stripe-test',async(req,reply)=>{
+    hook.post('/webhooks/stripe-test',{bodyLimit:1024*1024},async(req,reply)=>{
       if(!enabled)return reply.code(404).send({error:'NOT_FOUND'});
       const raw=String(req.body);
       if(!verifySignature(raw,String(req.headers['stripe-signature']??''),opts.testSecret!))
